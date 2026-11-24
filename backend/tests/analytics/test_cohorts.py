@@ -36,14 +36,14 @@ def test_weighted_mean_and_triangle_none():
         [(u, "2025-01-05") for u in range(100)]
         + [(u, "2025-02-07") for u in range(50)]
         + [(u, "2025-02-09") for u in range(100, 120)]  # new cohort Feb: 20 users
-        + [(u, "2025-03-01") for u in range(100, 110)]
+        + [(u, "2025-03-01") for u in range(100, 105)]
     )
     r = cohort_retention(pd.DataFrame(rows, columns=["id", "d"]), "id", "d")
     assert r.cohorts == ["2025-01", "2025-02"] and r.sizes == [100, 20]
-    assert r.matrix[1] == [100.0, 50.0, None]
-    assert r.matrix[0][2] is None or r.matrix[0][2] == 0.0
-    # offset 1 observed by both cohorts: (50 + 10) / 120
-    assert r.mean_curve[1] == 50.0
+    assert r.matrix[1] == [100.0, 25.0, None]
+    assert r.matrix[0] == [100.0, 50.0, 0.0]
+    # offset 1 observed by both cohorts: size-weighted (50 + 5) / 120 = 45.83 (unweighted would be 37.5)
+    assert r.mean_curve == [100.0, 45.83, 0.0]
 
 
 def test_weekly_and_quarterly_labels_and_bad_freq():
@@ -59,3 +59,11 @@ def test_nulls_dropped_and_empty():
     r = cohort_retention(df, "id", "d")
     assert r.sizes == [1]
     assert cohort_retention(df.iloc[0:0], "id", "d").cohorts == []
+
+
+def test_more_than_max_cohorts_keeps_most_recent():
+    dates = pd.date_range("2022-01-01", periods=30, freq="MS") + pd.Timedelta(days=14)
+    df = pd.DataFrame({"id": range(30), "d": dates})
+    r = cohort_retention(df, "id", "d")
+    assert len(r.cohorts) == 24 and r.truncated
+    assert r.cohorts[-1] == "2024-06" and r.cohorts[0] == "2022-07"
