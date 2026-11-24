@@ -95,3 +95,87 @@ def test_duplicate_carries_the_sample_database_into_its_own_folder(client, setti
     assert {t["name"] for t in sources["retail_sqlite"]["tables"]} >= {"customers"}
     client.delete(f"/api/workspaces/{w['id']}")
     assert client.get(f"/api/workspaces/{d['id']}/schema").status_code == 200
+
+
+def _sqlite_source(client, wid, tmp_path):
+    db = tmp_path / "ext.db"
+    import sqlite3
+
+    sqlite3.connect(db).execute("create table t(a int)").connection.commit()
+    body = {"name": "ext", "config": {"engine": "sqlite", "database": str(db)}}
+    assert client.post(f"/api/workspaces/{wid}/connections", json=body).status_code == 200
+
+
+def test_restart_reads_stored_source_back(client, settings, tmp_path):
+    from adsci.app.sessions import SessionManager
+
+    wid = client.post("/api/workspaces", json={"name": "P"}).json()["id"]
+    _sqlite_source(client, wid, tmp_path)
+    client.app.state.sessions.close(wid)
+    names = [s["name"] for s in client.get(f"/api/workspaces/{wid}/schema").json()["sources"]]
+    assert names == ["ext"]
+    fresh = SessionManager(settings, client.app.state.store)
+    assert "ext" in fresh.get(wid).sources
+    fresh.close_all()
+
+
+def test_unavailable_source_is_listed_and_workspace_opens(client, monkeypatch, tmp_path):
+    from adsci.app import sessions as mod
+    from adsci.data.databases import ConnectionFailed
+
+    wid = client.post("/api/workspaces", json={"name": "U"}).json()["id"]
+    _sqlite_source(client, wid, tmp_path)
+    client.app.state.sessions.close(wid)
+
+    def boom(*a, **k):
+        raise ConnectionFailed("Could not set up sqlite: nope.")
+
+    monkeypatch.setattr(mod, "SQLAlchemyDataSource", boom)
+    s = client.app.state.sessions.get(wid)
+    assert s.unavailable == {"ext": "Could not set up sqlite: nope."} and "ext" not in s.sources
+    assert client.get(f"/api/workspaces/{wid}/schema").status_code == 200
+
+
+def test_delete_stops_running_kernel_and_releases_pool_user(client):
+    mgr = client.app.state.sessions
+    wid = client.post("/api/workspaces", json={"name": "Kn"}).json()["id"]
+    s = mgr.get(wid)
+    stopped = []
+
+    class FakeKernel:
+        def close_sync(self):
+            stopped.append(True)
+
+    s.kernel = FakeKernel()
+    released = []
+    s.kernel_user = "k0"
+    mgr.kernel_pool.release = lambda u: released.append(u)
+    assert client.delete(f"/api/workspaces/{wid}").status_code == 204
+    assert stopped == [True] and released == ["k0"]
+
+
+def test_persist_writes_history_questions_insights(client):
+    from adsci.agent.orchestrator import QuestionRecord
+
+    mgr = client.app.state.sessions
+    wid = client.post("/api/workspaces", json={"name": "Pe"}).json()["id"]
+    s = mgr.get(wid)
+    s.history = [{"role": "user", "parts": [{"type": "text", "text": "hi"}]}]
+    s.questions = [QuestionRecord(id="q1", question="Why?", model_id="m", answer="Because")]
+    s.insights = [{"id": "i1", "title": "T"}]
+    mgr.persist(s)
+    st = client.app.state.store
+    assert st.load_messages(wid) == s.history
+    assert [q["id"] for q in st.questions(wid)] == ["q1"] and st.questions(wid)[0]["answer"] == "Because"
+    assert st.insights(wid) == [{"id": "i1", "title": "T"}]
+
+
+def test_concurrent_first_launch_seeds_one_workspace(client):
+    import threading
+
+    mgr = client.app.state.sessions
+    out = []
+    threads = [threading.Thread(target=lambda: out.append(mgr.ensure_default())) for _ in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert [w.name for w in mgr.store.list()] == ["My workspace"]

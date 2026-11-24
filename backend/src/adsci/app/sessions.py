@@ -110,7 +110,8 @@ class SessionManager:
         self.store = store or WorkspaceStore(settings.data_dir / "adsci.db", load_store_key(settings))
         self._sessions: dict[str, Session] = {}
         self.kernel_pool = KernelUserPool(settings.kernel_users)
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # guards the session cache only
+        self._names = threading.RLock()  # serialises name picking with the write that uses the name
 
     # -- naming ----------------------------------------------------------------------------------
 
@@ -140,8 +141,12 @@ class SessionManager:
     def get(self, wid: str) -> Session:
         with self._lock:
             s = self._sessions.get(wid)
-            if s is None:
-                s = self._sessions[wid] = self._build(self.row(wid))
+        if s is None:
+            built = self._build(self.row(wid))  # slow I/O: never under the cache lock
+            with self._lock:
+                s = self._sessions.setdefault(wid, built)
+            if s is not built:
+                built.close()  # another thread got there first
         s.touch()
         return s
 
@@ -163,12 +168,21 @@ class SessionManager:
     # -- lifecycle -------------------------------------------------------------------------------
 
     def create(self, name: str = DEFAULT_NAME) -> Session:
-        row = self.store.create(self._unique_name(name))
+        with self._names:
+            row = self.store.create(self._unique_name(name))
         return self.get(row.id)
+
+    def ensure_default(self) -> list[WorkspaceRow]:
+        """All workspaces; a first launch seeds exactly one "My workspace"."""
+        with self._names:
+            if not self.store.list():
+                self.store.create(DEFAULT_NAME)
+        return self.store.list()
 
     def rename(self, wid: str, name: str) -> WorkspaceRow:
         self.row(wid)
-        row = self.store.update(wid, name=self._unique_name(name, exclude=wid))
+        with self._names:
+            row = self.store.update(wid, name=self._unique_name(name, exclude=wid))
         with self._lock:
             if wid in self._sessions:
                 self._sessions[wid].name = row.name
@@ -199,7 +213,8 @@ class SessionManager:
         self.persist(src)
         if FILES_SOURCE in src.sources:
             src.files.checkpoint()
-        new = self.store.create(self._unique_name(f"{src.name[: MAX_NAME - 5]} copy"))
+        with self._names:
+            new = self.store.create(self._unique_name(f"{src.name[: MAX_NAME - 5]} copy"))
         try:
             shutil.copytree(src.dir, self._dir(new.id))
             self.store.copy_rows(src.id, new.id)

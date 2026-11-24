@@ -44,16 +44,8 @@ def _sessions(request: Request) -> SessionManager:
 
 @router.get("")
 async def list_workspaces(request: Request) -> dict[str, list[WorkspaceOut]]:
-    sessions = _sessions(request)
-
-    def load() -> list[WorkspaceRow]:
-        rows = sessions.store.list()
-        if not rows:
-            sessions.create(DEFAULT_NAME)
-            rows = sessions.store.list()
-        return rows
-
-    return {"workspaces": [WorkspaceOut.of(r) for r in await asyncio.to_thread(load)]}
+    rows = await asyncio.to_thread(_sessions(request).ensure_default)
+    return {"workspaces": [WorkspaceOut.of(r) for r in rows]}
 
 
 @router.post("")
