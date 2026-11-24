@@ -282,3 +282,88 @@ async def test_second_ask_409s_before_the_first_stream_starts(client, wid):
         assert e.status_code == 409
     finally:
         await first.background()
+
+
+# -- unloadable stored rows are kept, never erased --------------------------------------------------
+
+USER_Q = {"role": "user", "parts": [{"type": "text", "text": "Earlier question"}]}
+ANSWER = {"role": "assistant", "parts": [{"type": "text", "text": "Earlier answer"}]}
+BAD_MSG = {"role": "system", "parts": [{"type": "hologram"}]}  # a shape this version cannot load
+LATER = {"role": "user", "parts": [{"type": "text", "text": "after the bad one"}]}
+
+
+def test_invalid_message_keeps_valid_prefix_and_survives_a_new_question(client, sample_dir, fake_models, caplog):
+    install_fake(client.app, fake_models)
+    mgr, store = client.app.state.sessions, client.app.state.store
+    wid = client.post("/api/workspaces", json={"name": "Bad msg"}).json()["id"]
+    with open(sample_dir / "orders.csv", "rb") as f:
+        client.post(f"/api/workspaces/{wid}/files", files={"file": ("orders.csv", f, "text/csv")})
+    store.save_messages(wid, [USER_Q, ANSWER, BAD_MSG, LATER])
+    mgr.close(wid)
+    with caplog.at_level("WARNING", logger="adsci.app.sessions"):
+        s = mgr.get(wid)
+    assert [m.text for m in s.history] == ["Earlier question", "Earlier answer"]
+    assert s.unloaded_messages == [BAD_MSG, LATER]
+    assert any(wid in r.getMessage() and "seq 2" in r.getMessage() for r in caplog.records)
+
+    events = sse_events(client, f"/api/workspaces/{wid}/ask", {"question": "How many orders?"})
+    assert events[-1]["type"] == "done"
+    stored = store.load_messages(wid)
+    assert [m["parts"][0]["text"] for m in stored[:2]] == ["Earlier question", "Earlier answer"]
+    assert stored[-2:] == [BAD_MSG, LATER]
+    assert any(m["role"] == "user" and m["parts"][0].get("text") == "How many orders?" for m in stored)
+
+    mgr.close(wid)  # reload: the raw rows are still left out and still kept
+    s = mgr.get(wid)
+    assert s.unloaded_messages == [BAD_MSG, LATER] and s.history[0].text == "Earlier question"
+    mgr.persist(s)
+    assert store.load_messages(wid)[-2:] == [BAD_MSG, LATER]
+
+
+def test_invalid_message_never_leaves_a_dangling_tool_call(client):
+    mgr, store = client.app.state.sessions, client.app.state.store
+    wid = client.post("/api/workspaces", json={"name": "Dangle"}).json()["id"]
+    call = {"role": "assistant", "parts": [{"type": "tool_call", "id": "c1", "name": "run_sql", "arguments": {}}]}
+    rows = [USER_Q, ANSWER, LATER, call, BAD_MSG]
+    store.save_messages(wid, rows)
+    mgr.close(wid)
+    s = mgr.get(wid)
+    assert [m.text for m in s.history] == ["Earlier question", "Earlier answer"]
+    assert s.unloaded_messages == rows[2:]
+
+
+def test_invalid_insight_row_survives_reorder_and_edits(client, caplog):
+    mgr, store = client.app.state.sessions, client.app.state.store
+    wid = client.post("/api/workspaces", json={"name": "Bad ins"}).json()["id"]
+    ids = [client.post(f"/api/workspaces/{wid}/insights",
+                       json={"title": t, "block": {"type": "text", "text": t}}).json()["id"] for t in "ab"]
+    good = store.insights(wid)
+    bad = {"id": "bad1", "title": "From the future", "block": {"type": "hologram"}}
+    store.save_insights(wid, [good[0], bad, good[1]])
+    mgr.close(wid)
+    with caplog.at_level("WARNING", logger="adsci.app.sessions"):
+        s = mgr.get(wid)
+    assert [i.id for i in s.insights] == ids and s.unloaded_insights == [bad]
+    assert any(wid in r.getMessage() and "bad1" in r.getMessage() for r in caplog.records)
+    assert [i["id"] for i in client.get(f"/api/workspaces/{wid}/insights").json()["insights"]] == ids
+
+    assert client.put(f"/api/workspaces/{wid}/insights/order", json={"ids": ids[::-1]}).status_code == 204
+    assert [i["id"] for i in store.insights(wid)] == [*ids[::-1], "bad1"] and store.insights(wid)[-1] == bad
+    client.patch(f"/api/workspaces/{wid}/insights/{ids[0]}", json={"note": "n"})
+    client.delete(f"/api/workspaces/{wid}/insights/{ids[1]}")
+    client.post(f"/api/workspaces/{wid}/insights", json={"title": "c", "block": {"type": "text", "text": "c"}})
+    assert bad in store.insights(wid)
+    mgr.persist(mgr.get(wid))
+    assert bad in store.insights(wid)
+
+
+def test_invalid_question_row_is_logged_and_left_in_store(client, caplog):
+    mgr, store = client.app.state.sessions, client.app.state.store
+    wid = client.post("/api/workspaces", json={"name": "Bad q"}).json()["id"]
+    store.put_question(wid, "qbad", {"id": "qbad", "question": 42})
+    mgr.close(wid)
+    with caplog.at_level("WARNING", logger="adsci.app.sessions"):
+        s = mgr.get(wid)
+    assert s.questions == [] and any("qbad" in r.getMessage() for r in caplog.records)
+    mgr.persist(s)
+    assert [q["id"] for q in store.questions(wid)] == ["qbad"]

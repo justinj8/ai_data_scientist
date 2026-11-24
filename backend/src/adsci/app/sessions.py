@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
 import shutil
 import threading
@@ -22,6 +23,8 @@ from adsci.data.databases import ConnectionConfig, ConnectionFailed, SQLAlchemyD
 from adsci.data.files import FileDataSource
 from adsci.kernel.pool import KernelUserPool
 
+log = logging.getLogger(__name__)
+
 FILES_SOURCE = "files"
 DEFAULT_NAME = "My workspace"
 MAX_NAME = 80
@@ -31,15 +34,50 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _validated(model: Any, rows: list[dict]) -> list[Any]:
-    """Stored rows as models; a row that no longer validates is skipped rather than blocking the workspace."""
-    out = []
+def _why(e: ValidationError) -> str:
+    err = e.errors()[0]
+    loc = ".".join(map(str, err["loc"])) or "row"
+    return f"{e.error_count()} error(s), first at {loc}: {err['msg']}"
+
+
+def _load_rows(wid: str, table: str, model: Any, rows: list[dict]) -> tuple[list[Any], list[dict]]:
+    """Stored rows as models, plus the raw rows that no longer validate. Each unloadable row is logged and kept
+    raw so the next replace-all save writes it back instead of erasing it."""
+    good, bad = [], []
     for r in rows:
         try:
-            out.append(model.model_validate(r))
-        except ValidationError:
-            continue
-    return out
+            good.append(model.model_validate(r))
+        except ValidationError as e:
+            log.warning("Workspace %s: %s row %r could not be loaded and is kept unchanged (%s)",
+                        wid, table, r.get("id") if isinstance(r, dict) else None, _why(e))
+            bad.append(r)
+    return good, bad
+
+
+def _load_history(wid: str, rows: list[dict]) -> tuple[list[Any], list[dict]]:
+    """The longest loadable prefix of the conversation that ends on a finished answer, and the raw rest.
+
+    Messages after the first unloadable one are kept raw (not loaded), so the conversation never has a gap; the
+    prefix is also cut back to the last answer so no tool call is left without its result."""
+    from adsci.llm.types import Message
+
+    history: list[Message] = []
+    for seq, r in enumerate(rows):
+        try:
+            history.append(Message.model_validate(r))
+        except ValidationError as e:
+            log.warning("Workspace %s: message seq %d could not be loaded; it and the %d message(s) after it "
+                        "are kept unchanged but left out of the conversation (%s)",
+                        wid, seq, len(rows) - seq - 1, _why(e))
+            break
+    else:
+        return history, []
+    end = max((i + 1 for i, m in enumerate(history) if m.role == "assistant" and not m.tool_calls), default=0)
+    return history[:end], rows[end:]
+
+
+def _dump(x: Any) -> Any:
+    return x.model_dump(mode="json") if hasattr(x, "model_dump") else x
 
 
 @dataclass
@@ -54,6 +92,9 @@ class Session:
     history: list[Any] = field(default_factory=list)
     insights: list[Any] = field(default_factory=list)
     questions: list[Any] = field(default_factory=list)
+    # Stored rows that could not be loaded (e.g. written by another version); saved back unchanged, never erased.
+    unloaded_messages: list[dict] = field(default_factory=list)
+    unloaded_insights: list[dict] = field(default_factory=list)
     model_id: str | None = None
     notebook: Any = None
     kernel: Any = None
@@ -168,7 +209,6 @@ class SessionManager:
         replace stored rows with empty lists."""
         from adsci.agent.orchestrator import QuestionRecord
         from adsci.app.routes.insights import Insight
-        from adsci.llm.types import Message
 
         d = self._dir(row.id)
         d.mkdir(parents=True, exist_ok=True)
@@ -181,12 +221,10 @@ class SessionManager:
                 s.sources[name] = self._open_source(name, cfg)
             except ConnectionFailed as e:
                 s.unavailable[name] = str(e)
-        history = self.store.load_messages(row.id)
-        s.history = _validated(Message, history)
-        if len(s.history) != len(history):
-            s.history = []  # a gap would leave tool calls without results; start the conversation afresh
-        s.questions = _validated(QuestionRecord, self.store.questions(row.id))
-        s.insights = _validated(Insight, self.store.insights(row.id))
+        s.history, s.unloaded_messages = _load_history(row.id, self.store.load_messages(row.id))
+        # Unloadable question rows simply stay in the table: questions are saved by upsert, never replace-all.
+        s.questions, _ = _load_rows(row.id, "question", QuestionRecord, self.store.questions(row.id))
+        s.insights, s.unloaded_insights = _load_rows(row.id, "insight", Insight, self.store.insights(row.id))
         for n, ins in enumerate(s.insights):
             ins.order = n
         return s
@@ -252,25 +290,25 @@ class SessionManager:
     def save_question(self, s: Session, record: Any) -> None:
         """Write through a finished question: its record and the whole conversation history."""
         self.store.put_question(s.id, record.id, record.model_dump(mode="json"))
-        self.store.save_messages(s.id, [m.model_dump(mode="json") for m in s.history])
+        self._save_messages(s)
         self.store.touch(s.id)
 
     def save_insights(self, s: Session) -> None:
-        """Write through the insights board, in display order."""
+        """Write through the insights board in display order; unloadable stored rows follow, unchanged."""
         ordered = sorted(s.insights, key=lambda i: i.order)
-        self.store.save_insights(s.id, [i.model_dump(mode="json") for i in ordered])
+        self.store.save_insights(s.id, [_dump(i) for i in ordered] + s.unloaded_insights)
+
+    def _save_messages(self, s: Session) -> None:
+        """Replace the stored conversation; unloadable stored messages follow, unchanged."""
+        self.store.save_messages(s.id, [_dump(m) for m in s.history] + s.unloaded_messages)
 
     def persist(self, s: Session) -> None:
         """Write the conversation history, question records and pinned insights to the store."""
-
-        def dump(x: Any) -> Any:
-            return x.model_dump(mode="json") if hasattr(x, "model_dump") else x
-
-        self.store.save_messages(s.id, [dump(m) for m in s.history])
+        self._save_messages(s)
         for q in s.questions:
-            record = dump(q)
+            record = _dump(q)
             self.store.put_question(s.id, record["id"], record)
-        self.store.save_insights(s.id, [dump(i) for i in s.insights])
+        self.store.save_insights(s.id, [_dump(i) for i in s.insights] + s.unloaded_insights)
 
     def duplicate(self, wid: str) -> Session:
         src = self.get(wid)
