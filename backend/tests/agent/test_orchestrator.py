@@ -33,7 +33,7 @@ async def test_happy_path_event_order(orch, session):
     ])
     events = await collect(orch, session, "Which region has most orders?", fake)
     t = [x for x in types(events) if x != "text_delta"]
-    assert t == ["model", "plan", "step_start", "step_output", "answer", "verification", "usage", "done"]
+    assert t == ["model", "plan", "step_start", "step_output", "answer_start", "answer", "verification", "usage", "done"]
     start = next(e for e in events if e.type == "step_start")
     assert start.tool == "run_sql" and start.language == "sql" and "group by" in start.code
     out = next(e for e in events if e.type == "step_output")
@@ -116,3 +116,26 @@ async def test_system_prompt_lists_sources_and_rules(orch, session):
     assert "files" in system and "orders" in system and "revenue" in system
     assert "effect size" in system.lower() and "plan:" in system.lower()
     assert {t.name for t in fake.calls[0]["tools"]} >= {"run_sql", "run_python", "statistical_test", "train_model"}
+
+
+async def test_answer_start_precedes_answer_once(orch, session):
+    fake = FakeAdapter([[text("Done."), end()]])
+    events = await collect(orch, session, "q", fake)
+    t = types(events)
+    assert t.count("answer_start") == 1
+    assert t.index("answer_start") < t.index("answer")
+
+
+async def test_answer_start_follows_tool_turns(orch, session):
+    fake = FakeAdapter([
+        [text("Plan:\n1. Count."), call("c1", "run_sql", Q_SQL), end("tool_use")],
+        [text("West."), end()],
+    ])
+    t = types(await collect(orch, session, "q", fake))
+    assert t.index("answer_start") > max(i for i, x in enumerate(t) if x in ("step_start", "step_output"))
+
+
+async def test_no_answer_start_on_refusal_or_empty(orch, session):
+    for stop, parts in (("refusal", [text("no")]), ("end_turn", [])):
+        events = await collect(orch, session, "q", FakeAdapter([[*parts, end(stop)]]))
+        assert "answer_start" not in types(events)

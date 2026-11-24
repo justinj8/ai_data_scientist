@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from adsci.agent.events import (
     AnswerEvent,
+    AnswerStartEvent,
     DoneEvent,
     ErrorEvent,
     ModelEvent,
@@ -183,6 +184,7 @@ class Orchestrator:
                                      user_action="retry")
                     return
                 run.answer = text
+                yield AnswerStartEvent()
                 return
             if run.steps >= max_steps:
                 run.answer = (text + "\n\n" if text else "") + (

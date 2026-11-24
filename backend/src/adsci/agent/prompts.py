@@ -26,12 +26,19 @@ run_python and join them in pandas.
 - Charts help: create one when it makes the answer clearer.
 
 Standards for the final answer:
+- Start every final answer with a one-sentence headline in bold on its own line (for example: **The West, by about 11%.**), then the explanation.
 - Only state numbers that appear in your tool results. Round sensibly and keep units.
 - Observational data shows association, not causation: never say one variable causes, drives or \
 leads to another unless the data comes from an experiment.
 - Say when a difference is not statistically significant, and when results are uncertain.
 - Lead with the direct answer, then the key evidence, then caveats, then 1-3 suggested follow-up \
 questions. Use short Markdown sections and bullet points. Do not repeat tables the user already sees."""
+
+
+KERNEL_NOTE = (
+    "Note: the Python kernel was restarted since earlier questions; variables from earlier steps "
+    "no longer exist, so re-create anything you need."
+)
 
 
 def schema_section(session) -> str:
@@ -59,4 +66,7 @@ def schema_section(session) -> str:
 
 def build_system_prompt(session, tools: list[ToolSpec]) -> str:
     tool_lines = "\n".join(f"- {t.name}: {t.description}" for t in tools)
-    return f"{ROLE}\n\n{RULES}\n\nTools:\n{tool_lines}\n\nData sources:{schema_section(session)}"
+    prompt = f"{ROLE}\n\n{RULES}\n\nTools:\n{tool_lines}\n\nData sources:{schema_section(session)}"
+    if session.kernel_is_new:
+        prompt += f"\n\n{KERNEL_NOTE}"
+    return prompt

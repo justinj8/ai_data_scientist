@@ -55,6 +55,12 @@ class StepOutputEvent(BaseModel):
     language: Literal["sql", "python"] | None = None
 
 
+class AnswerStartEvent(BaseModel):
+    """Marks the text streamed since the last step as the final answer (emitted before the answer)."""
+
+    type: Literal["answer_start"] = "answer_start"
+
+
 class AnswerEvent(BaseModel):
     type: Literal["answer"] = "answer"
     text: str
@@ -89,7 +95,8 @@ class ErrorEvent(BaseModel):
 
 
 AgentEvent = Annotated[
-    ModelEvent | TextDeltaEvent | PlanEvent | NoteEvent | StepStartEvent | StepOutputEvent | AnswerEvent
+    ModelEvent | TextDeltaEvent | PlanEvent | NoteEvent | StepStartEvent | StepOutputEvent | AnswerStartEvent
+    | AnswerEvent
     | VerificationEvent | UsageEvent | DoneEvent | ErrorEvent,
     Field(discriminator="type"),
 ]
