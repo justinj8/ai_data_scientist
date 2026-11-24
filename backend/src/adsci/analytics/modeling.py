@@ -9,6 +9,7 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 from pydantic import BaseModel
+from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
@@ -138,7 +139,7 @@ def _test_metrics(task: Task, model, X, y, binary: bool) -> dict[str, float]:
 
 @dataclass
 class FittedModel:
-    """The best model refit on every usable row, plus what is needed to predict with it."""
+    """The best model (refit on every usable row when refit_all=True), plus what is needed to predict with it."""
 
     pipeline: Pipeline
     task: Task
@@ -164,6 +165,7 @@ def fit_best(
     task: Task | None = None,
     seed: int = 0,
     keep_anyway: frozenset[str] = frozenset(),
+    refit_all: bool = False,
 ) -> FittedModel:
     if target not in df.columns:
         raise ValueError(f"Target column '{target}' not found.")
@@ -247,11 +249,15 @@ def fit_best(
     best = max((r for r in results if r.name != "baseline"), key=lambda r: r.cv_mean[primary])
     baseline = next(r for r in results if r.name == "baseline").test
 
-    refit = Pipeline([("pre", _preprocessor(X, used)), ("model", estimators[best.name])])
-    refit.fit(X, y)
+    if refit_all:
+        # Fresh clones: refitting the originals would mutate the pipelines train_and_evaluate still uses.
+        final = Pipeline([("pre", clone(_preprocessor(X, used))), ("model", clone(estimators[best.name]))])
+        final.fit(X, y)
+    else:
+        final = fitted[best.name]
     return FittedModel(
-        pipeline=refit, task=task, features=used, model_name=best.name,
-        positive_class=refit.classes_[1] if binary else None,
+        pipeline=final, task=task, features=used, model_name=best.name,
+        positive_class=final.classes_[1] if binary else None,
         detail=dict(
             fitted=fitted, results=results, best=best, baseline=baseline, primary=primary, scoring=scoring,
             X_tr=X_tr, X_te=X_te, y_te=y_te, dropped=dropped, balance=balance, warns=warns,

@@ -87,7 +87,7 @@ def what_if(
     candidates = [c for c in (features or df.columns) if c != target]
     _validate(df, target, candidates, changes)
     # A feature the user asks to change is kept even if the leakage heuristic would drop it.
-    fm = fit_best(df, target, features, seed=seed, keep_anyway=frozenset(changes))
+    fm = fit_best(df, target, features, seed=seed, keep_anyway=frozenset(changes), refit_all=True)
     unusable = [f for f in changes if f not in fm.features]
     if unusable:
         raise ValueError(

@@ -48,3 +48,22 @@ def test_class_imbalance_warning(customers):
     df = customers.assign(rare=(customers.index % 25 == 0))
     r = train_and_evaluate(df.drop(columns=["churned"]), "rare", seed=0)
     assert any("imbalance" in w.lower() for w in r.warnings)
+
+
+def test_importances_pinned_to_v1_values(customers):
+    """Values from the pre-refactor commit; fit_best must not change what train_and_evaluate reports."""
+    r = train_and_evaluate(customers, "churned")
+    assert r.best_model == "linear"
+    got = {i.feature: i.importance for i in r.importances}
+    want = {"last_login_days": 0.224572, "support_tickets": 0.054552, "tenure_months": 0.024853,
+            "plan": 0.021186, "nps": 0.019003, "monthly_spend": 0.000471, "region": -0.00013}
+    for k, v in want.items():
+        assert got[k] == pytest.approx(v, abs=1e-5)
+
+
+def test_refit_all_does_not_mutate_report_pipelines(customers):
+    from adsci.analytics.modeling import fit_best
+
+    fm = fit_best(customers, "churned", refit_all=True)
+    assert fm.pipeline is not fm.detail["fitted"][fm.model_name]
+    assert fm.pipeline.named_steps["model"] is not fm.detail["fitted"][fm.model_name].named_steps["model"]
