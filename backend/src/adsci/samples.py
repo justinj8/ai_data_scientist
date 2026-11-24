@@ -125,6 +125,28 @@ def _orders(rng: np.random.Generator) -> pd.DataFrame:
     )
 
 
+AB_N = 20000
+AB_RATE = {"A": 0.100, "B": 0.115}
+
+
+def _experiment(rng: np.random.Generator) -> pd.DataFrame:
+    """A/B test table with a planted conversion lift (A 10.0% vs B 11.5%)."""
+    variant = rng.permutation(np.repeat(["A", "B"], AB_N // 2))
+    days = (pd.Timestamp("2025-04-30") - pd.Timestamp("2025-03-01")).days + 1
+    assigned = pd.Timestamp("2025-03-01") + pd.to_timedelta(rng.integers(0, days, AB_N), unit="D")
+    device = rng.choice(["desktop", "mobile"], AB_N, p=[0.55, 0.45])
+    converted = (rng.random(AB_N) < np.where(variant == "B", AB_RATE["B"], AB_RATE["A"])).astype(int)
+    return pd.DataFrame(
+        {
+            "visitor_id": np.arange(1, AB_N + 1),
+            "assigned_at": assigned.strftime("%Y-%m-%d"),
+            "variant": variant,
+            "device": device,
+            "converted": converted,
+        }
+    )
+
+
 def _ground_truth(orders: pd.DataFrame, customers: pd.DataFrame) -> dict:
     o = orders.assign(order_date=pd.to_datetime(orders["order_date"]))
     year = o["order_date"].dt.year
@@ -194,9 +216,21 @@ def generate(out_dir: Path, seed: int = 42) -> dict:
     customers = _customers(rng)
     orders = _orders(rng)
     truth = _ground_truth(orders, customers)
+    # Drawn last, from its own stream, so every file above stays byte-identical to v1.
+    experiment = _experiment(np.random.default_rng(seed + 1000))
+    by_variant = experiment.groupby("variant")["converted"].mean()
+    truth |= {
+        "ab_true_rate_a": AB_RATE["A"],
+        "ab_true_rate_b": AB_RATE["B"],
+        "ab_true_lift_abs": round(AB_RATE["B"] - AB_RATE["A"], 6),
+        "ab_observed_rate_a": float(by_variant["A"]),
+        "ab_observed_rate_b": float(by_variant["B"]),
+        "n_visitors": int(len(experiment)),
+    }
 
     orders.to_csv(out_dir / "orders.csv", index=False)
     customers.to_csv(out_dir / "customers.csv", index=False)
+    experiment.to_csv(out_dir / "experiment.csv", index=False)
     _write_workbook(out_dir / "retail_workbook.xlsx", orders, rng)
 
     db = out_dir / "retail.db"
@@ -204,6 +238,7 @@ def generate(out_dir: Path, seed: int = 42) -> dict:
     with sqlite3.connect(db) as con:
         orders.to_sql("orders", con, index=False)
         customers.to_sql("customers", con, index=False)
+        experiment.to_sql("experiment", con, index=False)
 
     (out_dir / "ground_truth.json").write_text(json.dumps(truth, indent=2))
     return truth

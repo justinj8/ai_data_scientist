@@ -26,5 +26,11 @@
     "nps",
     "plan_basic"
   ],
-  "region_churn_p_value": 0.46672333777788055
+  "region_churn_p_value": 0.46672333777788055,
+  "ab_true_rate_a": 0.1,
+  "ab_true_rate_b": 0.115,
+  "ab_true_lift_abs": 0.015,
+  "ab_observed_rate_a": 0.1032,
+  "ab_observed_rate_b": 0.1128,
+  "n_visitors": 20000
 }

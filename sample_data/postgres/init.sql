@@ -26,8 +26,18 @@ CREATE TABLE customers (
     churned          BOOLEAN NOT NULL
 );
 
+CREATE TABLE experiment (
+    visitor_id   INTEGER PRIMARY KEY,
+    assigned_at  DATE NOT NULL,
+    variant      TEXT NOT NULL,
+    device       TEXT NOT NULL,
+    converted    INTEGER NOT NULL
+);
+
 COPY orders FROM '/seed/orders.csv' WITH (FORMAT csv, HEADER true);
 COPY customers FROM '/seed/customers.csv' WITH (FORMAT csv, HEADER true);
+
+COPY experiment FROM '/seed/experiment.csv' WITH (FORMAT csv, HEADER true);
 
 -- A read-only role for the app, so connecting as it demonstrates least privilege.
 CREATE ROLE analyst LOGIN PASSWORD 'analyst';

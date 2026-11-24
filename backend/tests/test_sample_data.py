@@ -1,4 +1,16 @@
+import hashlib
+
+import pandas as pd
+
 from adsci.samples import generate
+
+# SHA-256 of the v1 generator output, recorded before experiment.csv was added.
+ORDERS_SHA_V1 = "26fe029c87da79c085098adee66f47db749bd8e608956b4e7078fb79e3b9fda8"
+CUSTOMERS_SHA_V1 = "4b2bc1854835580f2618b6399fb6161ae226470634d145e59bdd63ac783593f1"
+
+
+def _sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 SPIKES = {"2024-03-14", "2024-07-04", "2024-09-21", "2025-02-10", "2025-06-18"}
 
@@ -31,3 +43,33 @@ def test_workbook_sheets(tmp_path):
     generate(tmp_path, seed=42)
     wb = openpyxl.load_workbook(tmp_path / "retail_workbook.xlsx", read_only=True)
     assert wb.sheetnames == ["Orders_2025", "Targets", "Notes", "Scratch"]
+
+
+def test_experiment_planted(tmp_path):
+    gt = generate(tmp_path)
+    e = pd.read_csv(tmp_path / "experiment.csv")
+    assert len(e) == 20000 and (e.variant.value_counts() == 10000).all()
+    assert list(e.columns) == ["visitor_id", "assigned_at", "variant", "device", "converted"]
+    assert e.visitor_id.min() == 1 and e.visitor_id.max() == 20000
+    assert e.assigned_at.min() >= "2025-03-01" and e.assigned_at.max() <= "2025-04-30"
+    assert abs((e.device == "desktop").mean() - 0.55) < 0.02
+    assert abs(e[e.variant == "A"].converted.mean() - 0.100) < 0.008
+    assert abs(e[e.variant == "B"].converted.mean() - 0.115) < 0.008
+    assert gt["ab_true_rate_a"] == 0.100 and gt["ab_true_rate_b"] == 0.115
+    assert gt["ab_true_lift_abs"] == 0.015 and gt["n_visitors"] == 20000
+    assert gt["ab_observed_rate_a"] == e[e.variant == "A"].converted.mean()
+    assert gt["ab_observed_rate_b"] == e[e.variant == "B"].converted.mean()
+
+
+def test_experiment_in_sqlite(tmp_path):
+    import sqlite3
+
+    generate(tmp_path)
+    with sqlite3.connect(tmp_path / "retail.db") as con:
+        assert con.execute("select count(*) from experiment").fetchone()[0] == 20000
+
+
+def test_existing_files_unchanged(tmp_path):
+    generate(tmp_path)
+    assert _sha(tmp_path / "orders.csv") == ORDERS_SHA_V1
+    assert _sha(tmp_path / "customers.csv") == CUSTOMERS_SHA_V1

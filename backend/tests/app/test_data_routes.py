@@ -35,7 +35,7 @@ def test_add_sqlite_connection_and_duplicate_and_delete(client):
     body = {"name": "shop", "config": {"engine": "sqlite", "database": str(SAMPLE / "retail.db")}}
     r = client.post(f"/api/workspaces/{sid}/connections", json=body)
     assert r.status_code == 200, r.text
-    assert {"orders", "customers"} <= {t["name"] for t in r.json()["tables"]}
+    assert {"orders", "customers", "experiment"} <= {t["name"] for t in r.json()["tables"]}
     assert client.post(f"/api/workspaces/{sid}/connections", json=body).status_code == 409
     assert "shop" in _sources(client, sid)
     assert client.delete(f"/api/workspaces/{sid}/sources/shop").status_code == 204
@@ -70,7 +70,7 @@ def test_sample_retail_loads_files_and_sqlite(client):
     assert client.post(f"/api/workspaces/{sid}/samples/retail").status_code == 200
     srcs = _sources(client, sid)
     assert {"files", "retail_sqlite"} <= set(srcs)
-    assert {"orders", "customers"} <= {t["name"] for t in srcs["files"]["tables"]}
+    assert {"orders", "customers", "experiment"} <= {t["name"] for t in srcs["files"]["tables"]}
     assert client.post(f"/api/workspaces/{sid}/samples/retail").status_code == 200  # idempotent
     assert client.post(f"/api/workspaces/{sid}/samples/nope").status_code == 404
 

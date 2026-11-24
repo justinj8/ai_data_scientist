@@ -146,7 +146,7 @@ def load_sample(request: Request, wid: str, dataset: str) -> dict[str, object]:
     s = _session(request, wid)
     sample_dir = ensure_samples(s.settings)
     existing = {t.name for t in s.files.schema()} if FILES_SOURCE in s.sources else set()
-    for fname in ("orders.csv", "customers.csv"):
+    for fname in ("orders.csv", "customers.csv", "experiment.csv"):
         if fname.removesuffix(".csv") not in existing:
             s.files.add_file(sample_dir / fname)
     if SAMPLE_SQLITE not in s.sources:
