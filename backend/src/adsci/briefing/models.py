@@ -1,0 +1,40 @@
+"""Data shapes for the automatic briefing."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+import pandas as pd
+from pydantic import BaseModel
+
+FindingKind = Literal["trend", "seasonality", "anomalies", "group_difference", "drivers", "ab_test", "data_quality"]
+
+
+@dataclass
+class TableFrame:
+    """One table of a workspace. ``df`` may be a sample of a larger table of ``total_rows`` rows."""
+
+    source: str
+    table: str
+    df: pd.DataFrame
+    total_rows: int
+
+
+class Finding(BaseModel):
+    """One briefing card. Every number in ``title``/``text`` appears in ``metrics``/``evidence`` in the
+    unit it is written in, so the grounding check passes."""
+
+    id: str  # f"{kind}:{table}:{subject}", stable across runs
+    kind: FindingKind
+    label: str
+    value: str
+    title: str
+    text: str
+    metrics: dict[str, bool | float | str | list] = {}  # bool first so flags stay booleans
+    evidence: dict = {}
+    chart: dict | None = None  # plain Plotly JSON
+    importance: float
+    source: str
+    table: str
+    method: str

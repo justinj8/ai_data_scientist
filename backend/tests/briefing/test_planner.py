@@ -1,0 +1,117 @@
+import json
+
+import pandas as pd
+import pytest
+
+from adsci.agent.verifier import ground
+from adsci.briefing import Finding, TableFrame, headline_for, plan_findings
+
+
+@pytest.fixture(scope="module")
+def findings(sample):
+    def t(n):
+        return TableFrame("files", n, pd.read_csv(sample.dir / f"{n}.csv"), 0)
+
+    return plan_findings([t("orders"), t("customers"), t("experiment")])
+
+
+def by_kind(fs, k):
+    return [f for f in fs if f.kind == k]
+
+
+def test_trend(findings, sample):
+    [f] = by_kind(findings, "trend")
+    assert abs(f.metrics["growth"] - sample.gt["yoy_revenue_growth_2025"]) < 1e-3
+    assert f.title == "Revenue grew 8.5% in 2025." and f.value == "+8.5%" and f.label == "Trend"
+    assert f.id == "trend:orders:revenue"
+
+
+def test_q4_seasonality(findings, sample):
+    [f] = by_kind(findings, "seasonality")
+    assert f.metrics["peak_quarter"] == "Q4" and abs(f.metrics["peak_share"] - sample.gt["q4_share_2024"]) < 5e-3
+    assert f.title == "Q4 is the busiest quarter." and "Weekends run about 20% higher." in f.text
+
+
+def test_west_difference(findings, sample):
+    west = [f for f in by_kind(findings, "group_difference") if f.metrics["group_col"] == "region"]
+    assert west and west[0].metrics["top_level"] == "West"
+    assert abs(west[0].metrics["ratio"] - sample.gt["west_aov_ratio"]) < 0.01
+    assert west[0].label == "By region" and west[0].value == "+11%"
+
+
+def test_at_most_two_group_differences_per_table(findings):
+    per_table = {}
+    for f in by_kind(findings, "group_difference"):
+        per_table[f.table] = per_table.get(f.table, 0) + 1
+        assert f.metrics["p_value"] < 0.05
+    assert per_table and max(per_table.values()) <= 2
+
+
+def test_churn_driver(findings):
+    [f] = by_kind(findings, "drivers")
+    assert "last_login_days" in f.metrics["top_drivers"][:2]
+    assert f.label == "Churn" and f.title == "19.9% of customers churned."
+    assert "Region makes little difference." in f.text
+
+
+def test_spikes(findings, sample):
+    [f] = by_kind(findings, "anomalies")
+    assert set(sample.gt["anomaly_spike_dates"]) <= set(f.evidence["dates"])
+
+
+def test_ab(findings, sample):
+    [f] = by_kind(findings, "ab_test")
+    assert f.metrics["ci_low_pts"] < 1.5 < f.metrics["ci_high_pts"] and f.metrics["srm_detected"] is False
+    assert f.value == "+1.0 pts" and f.title == "Variant B lifts conversion by 1.0 points."
+
+
+def test_templates_ground(findings):
+    for f in findings:
+        assert ground(f"{f.title} {f.text}", [f.metrics, f.evidence], "") == [], f.id
+
+
+def test_findings_sorted_with_stable_ids_and_plain_charts(findings):
+    assert [f.importance for f in findings] == sorted((f.importance for f in findings), reverse=True)
+    for f in findings:
+        assert isinstance(f, Finding)
+        assert f.id.startswith(f"{f.kind}:{f.table}:")
+        if f.chart is not None:
+            json.dumps(f.chart)
+    assert findings[-1].kind == "data_quality"
+
+
+@pytest.mark.parametrize("df", [
+    pd.DataFrame({"note": ["a", "b", "c"]}),
+    pd.DataFrame({"x": [1, 2, 3]}),
+    pd.DataFrame({"a": [None] * 50, "b": [None] * 50}),
+    pd.DataFrame({"d": pd.date_range("2025-01-01", periods=10), "v": range(10)}),
+])
+def test_planner_degenerate_tables(df):
+    assert isinstance(plan_findings([TableFrame("files", "t", df, len(df))]), list)
+
+
+def test_severe_missing_data_ranks_high():
+    df = pd.DataFrame({"a": [None] * 40 + list(range(10)), "b": range(50)})
+    [f] = plan_findings([TableFrame("files", "t", df, len(df))])
+    assert f.kind == "data_quality" and f.importance > 0.5
+    assert ground(f"{f.title} {f.text}", [f.metrics, f.evidence], "") == []
+
+
+def test_headline(findings):
+    h, sub = headline_for(findings)
+    assert h == findings[0].title and sub.startswith("Here's what else stands out")
+    assert all(n in sub for n in ("orders", "customers", "experiment")) and sub.count(",") == 1 and " and " in sub
+
+
+def test_headline_empty():
+    assert headline_for([]) == ("Nothing stands out yet.", "Ask a question to dig in.")
+
+
+def test_month_trend_without_money_grounds():
+    days = pd.date_range("2025-01-01", "2025-03-31")
+    units = [3 + (i % 3) + (2 if d.month == 3 else 0) for i, d in enumerate(days)]
+    df = pd.DataFrame({"day": days.strftime("%Y-%m-%d"), "units": units})
+    [f] = [f for f in plan_findings([TableFrame("files", "shipments", df, len(df))]) if f.kind == "trend"]
+    assert f.metrics["period"] == "March 2025" and f.metrics["period_type"] == "month"
+    assert "$" not in f.text and f.title.startswith("Units grew")
+    assert ground(f"{f.title} {f.text}", [f.metrics, f.evidence], "") == []
