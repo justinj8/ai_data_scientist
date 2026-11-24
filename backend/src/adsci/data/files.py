@@ -184,6 +184,11 @@ class FileDataSource:
         )
         self._con.execute(f"CREATE TABLE IF NOT EXISTS {_META_TABLES} (table_name TEXT, original_name TEXT)")
 
+    def checkpoint(self) -> None:
+        """Flush the write-ahead log into the database file so it can be copied safely."""
+        with self._lock:
+            self._con.execute("CHECKPOINT")
+
     def add_file(self, path: Path) -> list[LoadReport]:
         path = Path(path)
         stem = normalize_identifier(path.stem)

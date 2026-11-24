@@ -42,13 +42,13 @@ class InsightPatch(BaseModel):
     order: int | None = Field(None, ge=0)
 
 
-def _session(request: Request, sid: str):
-    return request.app.state.sessions.get(sid)
+def _session(request: Request, wid: str):
+    return request.app.state.sessions.get(wid)
 
 
-@router.get("/sessions/{sid}/overview")
-async def overview(request: Request, sid: str, source: str, table: str) -> dict:
-    s = _session(request, sid)
+@router.get("/workspaces/{wid}/overview")
+async def overview(request: Request, wid: str, source: str, table: str) -> dict:
+    s = await asyncio.to_thread(_session, request, wid)
     try:
         src = s.get_source(source)
     except KeyError as e:
@@ -62,23 +62,23 @@ async def overview(request: Request, sid: str, source: str, table: str) -> dict:
     return out
 
 
-@router.get("/sessions/{sid}/insights")
-def list_insights(request: Request, sid: str) -> dict:
-    s = _session(request, sid)
+@router.get("/workspaces/{wid}/insights")
+def list_insights(request: Request, wid: str) -> dict:
+    s = _session(request, wid)
     return {"insights": [i.model_dump(mode="json") for i in sorted(s.insights, key=lambda i: i.order)]}
 
 
-@router.post("/sessions/{sid}/insights")
-def add_insight(request: Request, sid: str, body: NewInsight) -> dict:
-    s = _session(request, sid)
+@router.post("/workspaces/{wid}/insights")
+def add_insight(request: Request, wid: str, body: NewInsight) -> dict:
+    s = _session(request, wid)
     ins = Insight(**body.model_dump(), order=len(s.insights))
     s.insights.append(ins)
     return ins.model_dump(mode="json")
 
 
-@router.patch("/sessions/{sid}/insights/{iid}")
-def patch_insight(request: Request, sid: str, iid: str, body: InsightPatch) -> dict:
-    s = _session(request, sid)
+@router.patch("/workspaces/{wid}/insights/{iid}")
+def patch_insight(request: Request, wid: str, iid: str, body: InsightPatch) -> dict:
+    s = _session(request, wid)
     items = sorted(s.insights, key=lambda i: i.order)
     ins = next((i for i in items if i.id == iid), None)
     if ins is None:
@@ -95,9 +95,9 @@ def patch_insight(request: Request, sid: str, iid: str, body: InsightPatch) -> d
     return ins.model_dump(mode="json")
 
 
-@router.delete("/sessions/{sid}/insights/{iid}", status_code=204)
-def delete_insight(request: Request, sid: str, iid: str) -> Response:
-    s = _session(request, sid)
+@router.delete("/workspaces/{wid}/insights/{iid}", status_code=204)
+def delete_insight(request: Request, wid: str, iid: str) -> Response:
+    s = _session(request, wid)
     before = len(s.insights)
     s.insights = [i for i in s.insights if i.id != iid]
     if len(s.insights) == before:
@@ -107,20 +107,20 @@ def delete_insight(request: Request, sid: str, iid: str) -> Response:
     return Response(status_code=204)
 
 
-@router.get("/sessions/{sid}/questions")
-def questions(request: Request, sid: str) -> dict:
-    return {"questions": [q.model_dump(mode="json") for q in _session(request, sid).questions]}
+@router.get("/workspaces/{wid}/questions")
+def questions(request: Request, wid: str) -> dict:
+    return {"questions": [q.model_dump(mode="json") for q in _session(request, wid).questions]}
 
 
-@router.get("/sessions/{sid}/export/notebook")
-def export_notebook(request: Request, sid: str) -> Response:
-    s = _session(request, sid)
+@router.get("/workspaces/{wid}/export/notebook")
+def export_notebook(request: Request, wid: str) -> Response:
+    s = _session(request, wid)
     nb = s.notebook or NotebookRecorder(s.id, s.settings.internal_base_url, s.internal_token, list(s.sources))
     return Response(nb.to_ipynb(), media_type="application/x-ipynb+json",
                     headers={"Content-Disposition": 'attachment; filename="ai-data-scientist-analysis.ipynb"'})
 
 
-@router.get("/sessions/{sid}/export/report")
-def export_report(request: Request, sid: str) -> Response:
-    return Response(build_report(_session(request, sid)), media_type="text/markdown; charset=utf-8",
+@router.get("/workspaces/{wid}/export/report")
+def export_report(request: Request, wid: str) -> Response:
+    return Response(build_report(_session(request, wid)), media_type="text/markdown; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="ai-data-scientist-report.md"'})

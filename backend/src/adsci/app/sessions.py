@@ -1,4 +1,4 @@
-"""Analysis sessions: data sources, kernel, conversation history and pinned insights."""
+"""Workspace sessions: data sources, kernel, conversation history and pinned insights."""
 
 from __future__ import annotations
 
@@ -13,12 +13,17 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from adsci.app.store import WorkspaceRow, WorkspaceStore
+from adsci.auth.store import load_store_key
 from adsci.config import Settings
 from adsci.data.base import DataSource
+from adsci.data.databases import ConnectionFailed, SQLAlchemyDataSource
 from adsci.data.files import FileDataSource
 from adsci.kernel.pool import KernelUserPool
 
 FILES_SOURCE = "files"
+DEFAULT_NAME = "My workspace"
+MAX_NAME = 80
 
 
 def _now() -> datetime:
@@ -30,6 +35,9 @@ class Session:
     id: str
     dir: Path
     settings: Settings
+    name: str = DEFAULT_NAME
+    model_key: str | None = None
+    unavailable: dict[str, str] = field(default_factory=dict)  # source name -> scrubbed error
     sources: dict[str, DataSource] = field(default_factory=dict)
     history: list[Any] = field(default_factory=list)
     insights: list[Any] = field(default_factory=list)
@@ -64,6 +72,11 @@ class Session:
             available = ", ".join(sorted(self.sources)) or "none"
             raise KeyError(f"Unknown data source '{name}'. Available sources: {available}.") from None
 
+    @property
+    def kernel_is_new(self) -> bool:
+        """True when earlier questions exist but no kernel is running (its variables are gone)."""
+        return self.kernel is None and bool(self.questions)
+
     def touch(self) -> None:
         self.last_active = _now()
 
@@ -92,39 +105,131 @@ class Session:
 
 
 class SessionManager:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, store: WorkspaceStore | None = None) -> None:
         self.settings = settings
+        self.store = store or WorkspaceStore(settings.data_dir / "adsci.db", load_store_key(settings))
         self._sessions: dict[str, Session] = {}
         self.kernel_pool = KernelUserPool(settings.kernel_users)
         self._lock = threading.Lock()
 
-    def create(self) -> Session:
-        sid = secrets.token_hex(8)
-        d = self.settings.data_dir / "sessions" / sid
-        d.mkdir(parents=True, exist_ok=True)
-        s = Session(id=sid, dir=d, settings=self.settings, kernel_pool=self.kernel_pool)
-        with self._lock:
-            self._sessions[sid] = s
-        return s
+    # -- naming ----------------------------------------------------------------------------------
 
-    def get(self, sid: str) -> Session:
+    def _unique_name(self, name: str, exclude: str | None = None) -> str:
+        taken = {w.name for w in self.store.list() if w.id != exclude}
+        if name not in taken:
+            return name
+        n = 2
+        while True:
+            suffix = f" {n}"
+            candidate = name[: MAX_NAME - len(suffix)] + suffix
+            if candidate not in taken:
+                return candidate
+            n += 1
+
+    def _dir(self, wid: str) -> Path:
+        return self.settings.data_dir / "workspaces" / wid
+
+    # -- lookup ----------------------------------------------------------------------------------
+
+    def row(self, wid: str) -> WorkspaceRow:
+        row = self.store.get(wid)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Workspace not found.")
+        return row
+
+    def get(self, wid: str) -> Session:
         with self._lock:
-            s = self._sessions.get(sid)
-        if s is None:
-            raise HTTPException(status_code=404, detail="Session not found. Start a new session.")
+            s = self._sessions.get(wid)
+            if s is None:
+                s = self._sessions[wid] = self._build(self.row(wid))
         s.touch()
         return s
 
-    def close(self, sid: str) -> None:
+    def _build(self, row: WorkspaceRow) -> Session:
+        """A session for a stored workspace: its DuckDB files and saved database sources."""
+        d = self._dir(row.id)
+        d.mkdir(parents=True, exist_ok=True)
+        s = Session(id=row.id, dir=d, settings=self.settings, name=row.name, model_key=row.model_key,
+                    kernel_pool=self.kernel_pool)
+        if (d / "files.duckdb").exists():
+            s.files  # noqa: B018 - opens the existing database and registers it as a source
+        for name, cfg in self.store.sources(row.id):
+            try:
+                s.sources[name] = SQLAlchemyDataSource(name, cfg, self.settings)
+            except ConnectionFailed as e:
+                s.unavailable[name] = str(e)
+        return s
+
+    # -- lifecycle -------------------------------------------------------------------------------
+
+    def create(self, name: str = DEFAULT_NAME) -> Session:
+        row = self.store.create(self._unique_name(name))
+        return self.get(row.id)
+
+    def rename(self, wid: str, name: str) -> WorkspaceRow:
+        self.row(wid)
+        row = self.store.update(wid, name=self._unique_name(name, exclude=wid))
         with self._lock:
-            s = self._sessions.pop(sid, None)
+            if wid in self._sessions:
+                self._sessions[wid].name = row.name
+        return row
+
+    def set_model(self, wid: str, key: str | None) -> WorkspaceRow:
+        self.row(wid)
+        row = self.store.update(wid, model_key=key)
+        with self._lock:
+            if wid in self._sessions:
+                self._sessions[wid].model_key = row.model_key
+        return row
+
+    def persist(self, s: Session) -> None:
+        """Write the conversation history, question records and pinned insights to the store."""
+
+        def dump(x: Any) -> Any:
+            return x.model_dump(mode="json") if hasattr(x, "model_dump") else x
+
+        self.store.save_messages(s.id, [dump(m) for m in s.history])
+        for q in s.questions:
+            record = dump(q)
+            self.store.put_question(s.id, record["id"], record)
+        self.store.save_insights(s.id, [dump(i) for i in s.insights])
+
+    def duplicate(self, wid: str) -> Session:
+        src = self.get(wid)
+        self.persist(src)
+        if FILES_SOURCE in src.sources:
+            src.files.checkpoint()
+        new = self.store.create(self._unique_name(f"{src.name[: MAX_NAME - 5]} copy"))
+        try:
+            shutil.copytree(src.dir, self._dir(new.id))
+            self.store.copy_rows(src.id, new.id)
+            for name, cfg in self.store.sources(new.id):
+                # A source stored inside the workspace folder (the sample SQLite file) moves with the copy.
+                if cfg.engine == "sqlite" and cfg.database and cfg.database.startswith(str(src.dir)):
+                    moved = cfg.database.replace(str(src.dir), str(self._dir(new.id)), 1)
+                    self.store.put_source(new.id, name, cfg.model_copy(update={"database": moved}))
+        except Exception:
+            self.store.delete(new.id)
+            shutil.rmtree(self._dir(new.id), ignore_errors=True)
+            raise
+        return self.get(new.id)
+
+    def close(self, wid: str) -> None:
+        """Release the workspace's kernel and connections; its files and saved data stay."""
+        with self._lock:
+            s = self._sessions.pop(wid, None)
         if s is not None:
             s.close()
-            shutil.rmtree(s.dir, ignore_errors=True)
+
+    def delete(self, wid: str) -> None:
+        self.row(wid)
+        self.close(wid)
+        shutil.rmtree(self._dir(wid), ignore_errors=True)
+        self.store.delete(wid)
 
     def close_all(self) -> None:
-        for sid in list(self._sessions):
-            self.close(sid)
+        for wid in list(self._sessions):
+            self.close(wid)
 
     def reap_idle(self, now: datetime) -> int:
         """Stop the kernels of idle sessions. Sessions themselves (data, history, board) are kept."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Request
@@ -19,11 +20,11 @@ class AskBody(BaseModel):
     model: str | None = None  # "opus" | "sonnet" | "gpt" | "grok" | a model id; default: opus
 
 
-@router.post("/sessions/{sid}/ask")
-async def ask(request: Request, sid: str, body: AskBody) -> EventSourceResponse:
-    session = request.app.state.sessions.get(sid)
+@router.post("/workspaces/{wid}/ask")
+async def ask(request: Request, wid: str, body: AskBody) -> EventSourceResponse:
+    session = await asyncio.to_thread(request.app.state.sessions.get, wid)
     if session.lock.locked():
-        raise HTTPException(status_code=409, detail="This session is already answering a question.")
+        raise HTTPException(status_code=409, detail="This workspace is already answering a question.")
     orchestrator = request.app.state.orchestrator
 
     async def events():

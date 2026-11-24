@@ -14,8 +14,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from adsci.agent.orchestrator import Orchestrator
 from adsci.agent.verifier import Verifier
 from adsci.app.boundary import SandboxBoundaryMiddleware
-from adsci.app.routes import auth, chat, data, insights, internal, models
+from adsci.app.routes import auth, chat, data, insights, internal, models, workspaces
 from adsci.app.sessions import SessionManager
+from adsci.app.store import WorkspaceStore
 from adsci.auth.chatgpt import ChatGPTAuth
 from adsci.auth.grok import GrokAuth
 from adsci.auth.store import CredentialStore, load_store_key
@@ -31,7 +32,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Owner-only: holds the encrypted credential store, its key file and uploads.
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     settings.data_dir.chmod(0o700)
-    sessions = SessionManager(settings)
+    workspace_store = WorkspaceStore(settings.data_dir / "adsci.db", load_store_key(settings))
+    sessions = SessionManager(settings, workspace_store)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -53,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings.kernel_users:
         # Sandboxed kernels (Docker) must not reach the control API through localhost.
         app.add_middleware(SandboxBoundaryMiddleware)
+    app.state.store = workspace_store
     app.state.sessions = sessions
     store = CredentialStore(settings.data_dir / "credentials.enc", load_store_key(settings))
     app.state.credentials = store
@@ -68,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    app.include_router(workspaces.router)
     app.include_router(data.router)
     app.include_router(internal.router)
     app.include_router(models.router)

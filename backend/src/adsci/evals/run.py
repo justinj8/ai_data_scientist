@@ -110,8 +110,8 @@ async def _run(args) -> None:
                 continue
             raw = (out_dir / "raw" / f"{model.id}.jsonl").open("w")
             for q in questions:
-                sid = (await http.post("/api/sessions")).json()["session_id"]
-                await http.post(f"/api/sessions/{sid}/samples/retail")
+                sid = (await http.post("/api/workspaces")).json()["id"]
+                await http.post(f"/api/workspaces/{sid}/samples/retail")
                 session = app.state.sessions.get(sid)
                 started = time.monotonic()
                 events = [e async for e in app.state.orchestrator.run(session, q["question"], adapter, model)]
@@ -134,7 +134,7 @@ async def _run(args) -> None:
                 raw.write(json.dumps({**row, "question": q["question"], "answer": answer}) + "\n")
                 raw.flush()
                 print(f"{model.id:24} {q['id']:28} {'PASS' if row['passed'] else 'FAIL'}  {row['detail'][:70]}")
-                app.state.sessions.close(sid)
+                app.state.sessions.delete(sid)
             raw.close()
     server.should_exit = True
     if rows:

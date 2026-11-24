@@ -1,4 +1,4 @@
-"""Sessions, file uploads, database connections, sample data and schema."""
+"""File uploads, database connections, sample data and schema."""
 
 from __future__ import annotations
 
@@ -20,8 +20,8 @@ ALLOWED_SUFFIXES = {".csv", ".xlsx"}
 SAMPLE_SQLITE = "retail_sqlite"
 
 
-def _session(request: Request, sid: str) -> Session:
-    return request.app.state.sessions.get(sid)
+def _session(request: Request, wid: str) -> Session:
+    return request.app.state.sessions.get(wid)
 
 
 class SourceOut(BaseModel):
@@ -36,23 +36,18 @@ class NewConnection(BaseModel):
     config: ConnectionConfig
 
 
-@router.post("/sessions")
-def create_session(request: Request) -> dict[str, str]:
-    return {"session_id": request.app.state.sessions.create().id}
-
-
-@router.get("/sessions/{sid}/schema")
-def get_schema(request: Request, sid: str) -> dict[str, list[SourceOut]]:
-    s = _session(request, sid)
+@router.get("/workspaces/{wid}/schema")
+def get_schema(request: Request, wid: str) -> dict[str, list[SourceOut]]:
+    s = _session(request, wid)
     out = []
     for name, src in s.sources.items():
         out.append(SourceOut(name=name, kind=src.kind, dialect=src.dialect, tables=src.schema()))
     return {"sources": out}
 
 
-@router.post("/sessions/{sid}/files")
-def upload_file(request: Request, sid: str, file: UploadFile = File(...)) -> dict[str, list[LoadReport]]:
-    s = _session(request, sid)
+@router.post("/workspaces/{wid}/files")
+def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dict[str, list[LoadReport]]:
+    s = _session(request, wid)
     name = re.sub(r"[^\w.\- ]", "_", file.filename or "upload")
     suffix = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if suffix not in ALLOWED_SUFFIXES:
@@ -88,9 +83,9 @@ def test_connection(request: Request, cfg: ConnectionConfig) -> dict[str, object
     return {"ok": True, "error": None}
 
 
-@router.post("/sessions/{sid}/connections")
-def add_connection(request: Request, sid: str, body: NewConnection) -> dict[str, object]:
-    s = _session(request, sid)
+@router.post("/workspaces/{wid}/connections")
+def add_connection(request: Request, wid: str, body: NewConnection) -> dict[str, object]:
+    s = _session(request, wid)
     if body.name in s.sources:
         raise HTTPException(status_code=409, detail=f"A source named '{body.name}' already exists.")
     try:
@@ -100,24 +95,26 @@ def add_connection(request: Request, sid: str, body: NewConnection) -> dict[str,
     except ConnectionFailed as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
     s.sources[body.name] = src
+    request.app.state.store.put_source(wid, body.name, body.config)
     return {"name": body.name, "tables": tables}
 
 
-@router.delete("/sessions/{sid}/sources/{name}", status_code=204)
-def delete_source(request: Request, sid: str, name: str) -> Response:
-    s = _session(request, sid)
+@router.delete("/workspaces/{wid}/sources/{name}", status_code=204)
+def delete_source(request: Request, wid: str, name: str) -> Response:
+    s = _session(request, wid)
     src = s.sources.pop(name, None)
     if src is None:
         raise HTTPException(status_code=404, detail=f"No source named '{name}'.")
     src.close()
+    request.app.state.store.delete_source(wid, name)
     return Response(status_code=204)
 
 
-@router.post("/sessions/{sid}/samples/{dataset}")
-def load_sample(request: Request, sid: str, dataset: str) -> dict[str, object]:
+@router.post("/workspaces/{wid}/samples/{dataset}")
+def load_sample(request: Request, wid: str, dataset: str) -> dict[str, object]:
     if dataset != "retail":
         raise HTTPException(status_code=404, detail="Unknown sample dataset. Available: retail.")
-    s = _session(request, sid)
+    s = _session(request, wid)
     sample_dir = ensure_samples(s.settings)
     existing = {t.name for t in s.files.schema()} if FILES_SOURCE in s.sources else set()
     for fname in ("orders.csv", "customers.csv"):
@@ -128,4 +125,5 @@ def load_sample(request: Request, sid: str, dataset: str) -> dict[str, object]:
         shutil.copy(sample_dir / "retail.db", db_copy)
         cfg = ConnectionConfig(engine="sqlite", database=str(db_copy))
         s.sources[SAMPLE_SQLITE] = SQLAlchemyDataSource(SAMPLE_SQLITE, cfg, s.settings)
+        request.app.state.store.put_source(wid, SAMPLE_SQLITE, cfg)
     return {"sources": [FILES_SOURCE, SAMPLE_SQLITE]}
