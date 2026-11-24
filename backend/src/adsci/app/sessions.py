@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
+from pydantic import SecretStr, ValidationError
 
 from adsci.app.store import WorkspaceRow, WorkspaceStore
 from adsci.auth.store import load_store_key
 from adsci.config import Settings
 from adsci.data.base import DataSource
-from adsci.data.databases import ConnectionFailed, SQLAlchemyDataSource
+from adsci.data.databases import ConnectionConfig, ConnectionFailed, SQLAlchemyDataSource
 from adsci.data.files import FileDataSource
 from adsci.kernel.pool import KernelUserPool
 
@@ -28,6 +29,17 @@ MAX_NAME = 80
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _validated(model: Any, rows: list[dict]) -> list[Any]:
+    """Stored rows as models; a row that no longer validates is skipped rather than blocking the workspace."""
+    out = []
+    for r in rows:
+        try:
+            out.append(model.model_validate(r))
+        except ValidationError:
+            continue
+    return out
 
 
 @dataclass
@@ -151,7 +163,13 @@ class SessionManager:
         return s
 
     def _build(self, row: WorkspaceRow) -> Session:
-        """A session for a stored workspace: its DuckDB files and saved database sources."""
+        """A session for a stored workspace: its DuckDB files, saved database sources, conversation, question
+        records and insights. Everything is restored before the session is cached, so no write-through can
+        replace stored rows with empty lists."""
+        from adsci.agent.orchestrator import QuestionRecord
+        from adsci.app.routes.insights import Insight
+        from adsci.llm.types import Message
+
         d = self._dir(row.id)
         d.mkdir(parents=True, exist_ok=True)
         s = Session(id=row.id, dir=d, settings=self.settings, name=row.name, model_key=row.model_key,
@@ -160,10 +178,45 @@ class SessionManager:
             s.files  # noqa: B018 - opens the existing database and registers it as a source
         for name, cfg in self.store.sources(row.id):
             try:
-                s.sources[name] = SQLAlchemyDataSource(name, cfg, self.settings)
+                s.sources[name] = self._open_source(name, cfg)
             except ConnectionFailed as e:
                 s.unavailable[name] = str(e)
+        history = self.store.load_messages(row.id)
+        s.history = _validated(Message, history)
+        if len(s.history) != len(history):
+            s.history = []  # a gap would leave tool calls without results; start the conversation afresh
+        s.questions = _validated(QuestionRecord, self.store.questions(row.id))
+        s.insights = _validated(Insight, self.store.insights(row.id))
+        for n, ins in enumerate(s.insights):
+            ins.order = n
         return s
+
+    def _open_source(self, name: str, cfg: ConnectionConfig) -> SQLAlchemyDataSource:
+        """Open a database source and check that it answers; raises ConnectionFailed (scrubbed) if not."""
+        src = SQLAlchemyDataSource(name, cfg, self.settings)
+        try:
+            src.test_connection()
+        except ConnectionFailed:
+            src.close()
+            raise
+        return src
+
+    def reconnect(self, s: Session, name: str, password: str | None = None) -> SQLAlchemyDataSource:
+        """Reopen a saved database source, optionally with a new password. On success the source leaves
+        ``unavailable`` and its config is saved; on failure nothing changes and ConnectionFailed is raised."""
+        cfg = dict(self.store.sources(s.id)).get(name)
+        if cfg is None:
+            raise HTTPException(status_code=404, detail=f"No saved database source named '{name}'.")
+        if password is not None:
+            cfg = cfg.model_copy(update={"password": SecretStr(password)})
+        src = self._open_source(name, cfg)
+        old = s.sources.pop(name, None)
+        if old is not None:
+            old.close()
+        s.sources[name] = src
+        s.unavailable.pop(name, None)
+        self.store.put_source(s.id, name, cfg)
+        return src
 
     # -- lifecycle -------------------------------------------------------------------------------
 
@@ -195,6 +248,17 @@ class SessionManager:
             if wid in self._sessions:
                 self._sessions[wid].model_key = row.model_key
         return row
+
+    def save_question(self, s: Session, record: Any) -> None:
+        """Write through a finished question: its record and the whole conversation history."""
+        self.store.put_question(s.id, record.id, record.model_dump(mode="json"))
+        self.store.save_messages(s.id, [m.model_dump(mode="json") for m in s.history])
+        self.store.touch(s.id)
+
+    def save_insights(self, s: Session) -> None:
+        """Write through the insights board, in display order."""
+        ordered = sorted(s.insights, key=lambda i: i.order)
+        self.store.save_insights(s.id, [i.model_dump(mode="json") for i in ordered])
 
     def persist(self, s: Session) -> None:
         """Write the conversation history, question records and pinned insights to the store."""

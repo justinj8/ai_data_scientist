@@ -11,8 +11,8 @@ from pydantic import BaseModel, Field
 from sqlglot import exp
 
 from adsci.app.overview import build_overview
+from adsci.exports.notebook import build_notebook
 from adsci.exports.report import build_report
-from adsci.kernel.notebook import NotebookRecorder
 from adsci.tools.base import UIBlock
 
 router = APIRouter(prefix="/api")
@@ -36,6 +36,10 @@ class NewInsight(BaseModel):
     note: str | None = None
 
 
+class InsightOrder(BaseModel):
+    ids: list[str]
+
+
 class InsightPatch(BaseModel):
     title: str | None = Field(None, min_length=1, max_length=200)
     note: str | None = None
@@ -44,6 +48,10 @@ class InsightPatch(BaseModel):
 
 def _session(request: Request, wid: str):
     return request.app.state.sessions.get(wid)
+
+
+def _save(request: Request, s) -> None:
+    request.app.state.sessions.save_insights(s)
 
 
 @router.get("/workspaces/{wid}/overview")
@@ -73,7 +81,20 @@ def add_insight(request: Request, wid: str, body: NewInsight) -> dict:
     s = _session(request, wid)
     ins = Insight(**body.model_dump(), order=len(s.insights))
     s.insights.append(ins)
+    _save(request, s)
     return ins.model_dump(mode="json")
+
+
+@router.put("/workspaces/{wid}/insights/order", status_code=204)
+def reorder_insights(request: Request, wid: str, body: InsightOrder) -> Response:
+    s = _session(request, wid)
+    by_id = {i.id: i for i in s.insights}
+    if len(body.ids) != len(by_id) or set(body.ids) != set(by_id):
+        raise HTTPException(status_code=422, detail="ids must list every insight on the board exactly once.")
+    for n, iid in enumerate(body.ids):
+        by_id[iid].order = n
+    _save(request, s)
+    return Response(status_code=204)
 
 
 @router.patch("/workspaces/{wid}/insights/{iid}")
@@ -92,6 +113,7 @@ def patch_insight(request: Request, wid: str, iid: str, body: InsightPatch) -> d
         items.insert(min(body.order, len(items)), ins)
         for n, i in enumerate(items):
             i.order = n
+    _save(request, s)
     return ins.model_dump(mode="json")
 
 
@@ -104,6 +126,7 @@ def delete_insight(request: Request, wid: str, iid: str) -> Response:
         raise HTTPException(status_code=404, detail="Insight not found.")
     for n, i in enumerate(sorted(s.insights, key=lambda i: i.order)):
         i.order = n
+    _save(request, s)
     return Response(status_code=204)
 
 
@@ -115,8 +138,7 @@ def questions(request: Request, wid: str) -> dict:
 @router.get("/workspaces/{wid}/export/notebook")
 def export_notebook(request: Request, wid: str) -> Response:
     s = _session(request, wid)
-    nb = s.notebook or NotebookRecorder(s.id, s.settings.internal_base_url, s.internal_token, list(s.sources))
-    return Response(nb.to_ipynb(), media_type="application/x-ipynb+json",
+    return Response(build_notebook(s), media_type="application/x-ipynb+json",
                     headers={"Content-Disposition": 'attachment; filename="ai-data-scientist-analysis.ipynb"'})
 
 

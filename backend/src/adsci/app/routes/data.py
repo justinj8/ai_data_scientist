@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import shutil
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
@@ -28,7 +28,22 @@ class SourceOut(BaseModel):
     name: str
     kind: str
     dialect: str
+    status: Literal["ok"] = "ok"
     tables: list[TableInfo]
+
+
+class UnavailableSourceOut(BaseModel):
+    """A saved database source that could not be reopened; reconnect it or remove it."""
+
+    name: str
+    kind: Literal["database"] = "database"
+    status: Literal["unavailable"] = "unavailable"
+    error: str
+    tables: list[TableInfo] = []
+
+
+class Reconnect(BaseModel):
+    password: str | None = None  # omitted or null keeps the saved password
 
 
 class NewConnection(BaseModel):
@@ -37,11 +52,13 @@ class NewConnection(BaseModel):
 
 
 @router.get("/workspaces/{wid}/schema")
-def get_schema(request: Request, wid: str) -> dict[str, list[SourceOut]]:
+def get_schema(request: Request, wid: str) -> dict[str, list[SourceOut | UnavailableSourceOut]]:
     s = _session(request, wid)
-    out = []
+    out: list[SourceOut | UnavailableSourceOut] = []
     for name, src in s.sources.items():
         out.append(SourceOut(name=name, kind=src.kind, dialect=src.dialect, tables=src.schema()))
+    for name, error in s.unavailable.items():
+        out.append(UnavailableSourceOut(name=name, error=error))
     return {"sources": out}
 
 
@@ -86,7 +103,7 @@ def test_connection(request: Request, cfg: ConnectionConfig) -> dict[str, object
 @router.post("/workspaces/{wid}/connections")
 def add_connection(request: Request, wid: str, body: NewConnection) -> dict[str, object]:
     s = _session(request, wid)
-    if body.name in s.sources:
+    if body.name in s.sources or body.name in s.unavailable:
         raise HTTPException(status_code=409, detail=f"A source named '{body.name}' already exists.")
     try:
         src = SQLAlchemyDataSource(body.name, body.config, s.settings)
@@ -103,11 +120,23 @@ def add_connection(request: Request, wid: str, body: NewConnection) -> dict[str,
 def delete_source(request: Request, wid: str, name: str) -> Response:
     s = _session(request, wid)
     src = s.sources.pop(name, None)
-    if src is None:
+    if src is None and s.unavailable.pop(name, None) is None:
         raise HTTPException(status_code=404, detail=f"No source named '{name}'.")
-    src.close()
+    if src is not None:
+        src.close()
     request.app.state.store.delete_source(wid, name)
     return Response(status_code=204)
+
+
+@router.post("/workspaces/{wid}/sources/{name}/reconnect")
+def reconnect_source(request: Request, wid: str, name: str, body: Reconnect | None = None) -> dict[str, object]:
+    s = _session(request, wid)
+    try:
+        src = request.app.state.sessions.reconnect(s, name, (body or Reconnect()).password)
+        tables = src.schema()
+    except ConnectionFailed as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    return {"name": name, "tables": tables}
 
 
 @router.post("/workspaces/{wid}/samples/{dataset}")
@@ -125,5 +154,6 @@ def load_sample(request: Request, wid: str, dataset: str) -> dict[str, object]:
         shutil.copy(sample_dir / "retail.db", db_copy)
         cfg = ConnectionConfig(engine="sqlite", database=str(db_copy))
         s.sources[SAMPLE_SQLITE] = SQLAlchemyDataSource(SAMPLE_SQLITE, cfg, s.settings)
+        s.unavailable.pop(SAMPLE_SQLITE, None)
         request.app.state.store.put_source(wid, SAMPLE_SQLITE, cfg)
     return {"sources": [FILES_SOURCE, SAMPLE_SQLITE]}

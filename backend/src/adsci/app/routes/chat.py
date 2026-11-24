@@ -8,8 +8,9 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
 from sse_starlette.sse import EventSourceResponse
+from starlette.background import BackgroundTask
 
-from adsci.agent.events import ErrorEvent
+from adsci.agent.events import DoneEvent, ErrorEvent
 from adsci.llm.base import ProviderError
 
 router = APIRouter(prefix="/api")
@@ -22,13 +23,25 @@ class AskBody(BaseModel):
 
 @router.post("/workspaces/{wid}/ask")
 async def ask(request: Request, wid: str, body: AskBody) -> EventSourceResponse:
-    session = await asyncio.to_thread(request.app.state.sessions.get, wid)
+    sessions = request.app.state.sessions
+    session = await asyncio.to_thread(sessions.get, wid)
+    # No await between the check and the take: acquire() on a free asyncio.Lock never yields, so a second
+    # ask can never slip in between them.
     if session.lock.locked():
         raise HTTPException(status_code=409, detail="This workspace is already answering a question.")
+    await session.lock.acquire()
+    released = False
+
+    def release() -> None:
+        nonlocal released
+        if not released:
+            released = True
+            session.lock.release()
+
     orchestrator = request.app.state.orchestrator
 
     async def events():
-        async with session.lock:
+        try:
             try:
                 adapter, model = await request.app.state.models.resolve(body.model)
             except ProviderError as e:
@@ -40,6 +53,16 @@ async def ask(request: Request, wid: str, body: AskBody) -> EventSourceResponse:
                 yield {"event": err.type, "data": err.model_dump_json()}
                 return
             async for event in orchestrator.run(session, body.question, adapter, model):
+                if isinstance(event, DoneEvent):
+                    # Saved before the client hears "done", so a finished question is never lost.
+                    await asyncio.to_thread(sessions.save_question, session, session.questions[-1])
                 yield {"event": event.type, "data": event.model_dump_json()}
+        finally:
+            release()
 
-    return EventSourceResponse(events(), ping=15)
+    try:
+        # The background task frees the lock when the stream never started (the client left early).
+        return EventSourceResponse(events(), ping=15, background=BackgroundTask(release))
+    except BaseException:
+        release()
+        raise
