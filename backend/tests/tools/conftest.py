@@ -14,6 +14,7 @@ def session(settings):
     s = mgr.create()
     s.files.add_file(SAMPLE / "orders.csv")
     s.files.add_file(SAMPLE / "customers.csv")
+    s.files.add_file(SAMPLE / "experiment.csv")
     yield s
     mgr.close(s.id)
 
