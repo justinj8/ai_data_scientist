@@ -81,17 +81,10 @@
 
 /* v1 names kept as aliases until the old components are replaced. */
 :root {
-  --paper: var(--bg);
   --sunken: var(--fill);
   --ink: var(--label);
-  --ink-2: var(--secondary);
   --ink-3: var(--tertiary);
   --rule: var(--separator);
-  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
-  --ok: var(--green);
-  --ok-soft: var(--green-tint);
-  --warn: var(--orange);
-  --warn-soft: color-mix(in srgb, var(--orange) 16%, transparent);
   --bad: var(--red);
   --bad-soft: color-mix(in srgb, var(--red) 14%, transparent);
 }

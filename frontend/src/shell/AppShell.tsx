@@ -1,17 +1,20 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { motion } from "motion/react";
-import { Suspense, useEffect, useState } from "react";
-import { SettingsDialog } from "../features/settings/SettingsDialog";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { TableInspector } from "../inspector/TableInspector";
-import { CommandPalette } from "../palette/CommandPalette";
 import { isMac, isPaletteShortcut, openPalette } from "../palette/openPalette";
+import { PaletteHost } from "../palette/PaletteHost";
 import { useWorkspaceStore, useWorkspaceStoreApi, type View } from "../state/workspaces";
 import { fadeSlide, useReducedMotionSafe } from "../ui/motion";
 import { Shimmer } from "../ui/Shimmer";
 import { Sidebar } from "./Sidebar";
 import { Toolbar } from "./Toolbar";
 import { DEFAULT_VIEWS, PANEL_ID, tabId, VIEW_ORDER, type ViewComponents } from "./views";
+
+// Overlays load the first time they are needed, then stay mounted so their open/close animations and focus
+// hand-back behave as before. (The palette's lazy loading lives in PaletteHost.)
+const SettingsDialog = lazy(() => import("../features/settings/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
+const TableInspector = lazy(() => import("../inspector/TableInspector").then((m) => ({ default: m.TableInspector })));
 
 export type { ViewComponents, ViewProps } from "./views";
 
@@ -45,6 +48,9 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
   const narrow = useMediaQuery(NARROW_QUERY);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const inspecting = useWorkspaceStore((s) => (s.activeId ? s.workspaces[s.activeId]?.inspector != null : false));
+  const [inspectorLoaded, setInspectorLoaded] = useState(false);
   const { transition } = useReducedMotionSafe();
   const mac = isMac();
 
@@ -78,6 +84,10 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
     setWasNarrow(narrow);
     setSidebarOpen(false);
   }
+
+  // First use mounts an overlay (adjusted during render, not in an effect); it stays mounted afterwards.
+  if (settingsOpen && !settingsLoaded) setSettingsLoaded(true);
+  if (inspecting && !inspectorLoaded) setInspectorLoaded(true);
 
   const Current = views[view];
   const ask = view === "ask";
@@ -139,9 +149,11 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
       </main>
 
       {/* Overlays whichever view is showing. */}
-      {wid && <TableInspector wid={wid} />}
-      {wid && <CommandPalette wid={wid} onOpenSettings={() => setSettingsOpen(true)} />}
-      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <Suspense fallback={null}>{wid && inspectorLoaded && <TableInspector wid={wid} />}</Suspense>
+      <Suspense fallback={null}>
+        {settingsLoaded && <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />}
+      </Suspense>
+      {wid && <PaletteHost wid={wid} onOpenSettings={() => setSettingsOpen(true)} />}
     </div>
   );
 }

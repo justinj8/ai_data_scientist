@@ -33,7 +33,16 @@ function download(url: string) {
  * It composes cmdk's Command inside a Radix dialog (rather than Command.Dialog) so that a command that moves
  * focus (Ask, Open settings) can stop the dialog from handing focus back to where it was.
  */
-export function CommandPalette({ wid, onOpenSettings }: { wid: string; onOpenSettings: () => void }) {
+export function CommandPalette({
+  wid,
+  onOpenSettings,
+  openOnMount = false,
+}: {
+  wid: string;
+  onOpenSettings: () => void;
+  /** Set by PaletteHost when the request that loaded this chunk arrived before the palette existed. */
+  openOnMount?: boolean;
+}) {
   const store = useWorkspaceStoreApi();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -48,12 +57,18 @@ export function CommandPalette({ wid, onOpenSettings }: { wid: string; onOpenSet
   const { model } = useWorkspaceModel(wid);
   const patch = usePatchWorkspace();
 
-  useEffect(() => onOpenPalette(() => {
-    setQuery("");
-    ranCommand.current = false;
-    returnTo.current = document.activeElement;
-    setOpen(true);
-  }), []);
+  useEffect(() => {
+    const show = () => {
+      setQuery("");
+      ranCommand.current = false;
+      returnTo.current = document.activeElement;
+      setOpen(true);
+    };
+    if (openOnMount) show();
+    return onOpenPalette(show);
+    // openOnMount only matters for the first mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const commands = useMemo(() => {
     const tables: InspectTarget[] = (data.schema ?? []).flatMap((s) =>

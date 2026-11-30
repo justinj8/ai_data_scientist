@@ -1,0 +1,100 @@
+import { act, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+const react = vi.fn();
+const purge = vi.fn();
+const downloadImage = vi.fn();
+const spy = vi.fn();
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.clearAllMocks();
+  document.documentElement.removeAttribute("data-theme");
+  vi.doMock("plotly.js-dist-min", () => {
+    spy();
+    return { default: { react, purge, downloadImage } };
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.documentElement.style.removeProperty("--secondary");
+});
+
+const figure = { data: [], layout: {} };
+
+test("plotly is imported lazily", async () => {
+  const { default: PlotlyChart } = await import("./PlotlyChart");
+  expect(spy).not.toHaveBeenCalled();
+  render(<PlotlyChart figure={figure} />);
+  await waitFor(() => expect(spy).toHaveBeenCalled());
+});
+
+test("a shimmer of the chart's height stands in until plotly resolves", async () => {
+  const { PlotlyChart } = await import("./PlotlyChart");
+  const { container } = render(<PlotlyChart figure={figure} height={280} />);
+  const shimmer = container.querySelector<HTMLElement>("[aria-hidden='true']");
+  expect(shimmer).not.toBeNull();
+  expect(shimmer!.style.height).toBe("280px");
+  await waitFor(() => expect(react).toHaveBeenCalled());
+  expect(container.querySelector("[aria-hidden='true']")).toBeNull();
+});
+
+test("the module is loaded once however many charts mount", async () => {
+  const { PlotlyChart } = await import("./PlotlyChart");
+  render(
+    <>
+      <PlotlyChart figure={figure} />
+      <PlotlyChart figure={figure} />
+    </>,
+  );
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(2));
+  expect(spy).toHaveBeenCalledTimes(1);
+});
+
+test("the layout is themed from CSS variables and re-themed when data-theme changes", async () => {
+  document.documentElement.style.setProperty("--secondary", "#111111");
+  const { PlotlyChart } = await import("./PlotlyChart");
+  render(<PlotlyChart figure={figure} />);
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(1));
+  const layout = react.mock.calls[0][2];
+  expect(layout.paper_bgcolor).toBe("rgba(0,0,0,0)");
+  expect(layout.plot_bgcolor).toBe("rgba(0,0,0,0)");
+  expect(layout.font.color).toBe("#111111");
+
+  document.documentElement.style.setProperty("--secondary", "#eeeeee");
+  document.documentElement.setAttribute("data-theme", "dark");
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(2));
+  expect(react.mock.calls[1][2].font.color).toBe("#eeeeee");
+});
+
+test("under the system theme, a color-scheme change re-themes the chart", async () => {
+  let fire: () => void = () => {};
+  vi.stubGlobal("matchMedia", (q: string) => ({
+    matches: false,
+    media: q,
+    addEventListener: (_: string, cb: () => void) => (fire = cb),
+    removeEventListener: () => {},
+  }));
+  const { PlotlyChart } = await import("./PlotlyChart");
+  render(<PlotlyChart figure={figure} />);
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(1));
+  act(() => fire());
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(2));
+});
+
+test("unmounting purges the plot", async () => {
+  const { PlotlyChart } = await import("./PlotlyChart");
+  const { unmount } = render(<PlotlyChart figure={figure} />);
+  await waitFor(() => expect(react).toHaveBeenCalled());
+  unmount();
+  expect(purge).toHaveBeenCalled();
+});
+
+test("downloadChartPng goes through the same cached loader", async () => {
+  const { downloadChartPng } = await import("./PlotlyChart");
+  const el = document.createElement("div");
+  el.innerHTML = '<div class="js-plotly-plot"></div>';
+  await downloadChartPng(el, "Sales");
+  expect(downloadImage).toHaveBeenCalledWith(el.firstElementChild, expect.objectContaining({ format: "png", filename: "Sales" }));
+  expect(spy).toHaveBeenCalledTimes(1);
+});

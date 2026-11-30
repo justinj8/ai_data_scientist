@@ -1,6 +1,20 @@
-import Plotly from "plotly.js-dist-min";
-import { useEffect, useRef } from "react";
+import type * as PlotlyTypes from "plotly.js-dist-min";
+import { useEffect, useRef, useState } from "react";
 import type { PlotlyFigure } from "../api/types";
+import { Shimmer } from "../ui/Shimmer";
+
+type PlotlyApi = (typeof import("plotly.js-dist-min"))["default"];
+
+let plotly: Promise<PlotlyApi> | undefined;
+
+/** Plotly is ~4 MB, so it loads on the first chart and is shared by every chart (and the PNG export) after. */
+function loadPlotly(): Promise<PlotlyApi> {
+  plotly ??= import("plotly.js-dist-min").then((m) => m.default).catch((e) => {
+    plotly = undefined; // let the next chart retry after a failed load
+    throw e;
+  });
+  return plotly;
+}
 
 const COLORWAY = ["#0F7C86", "#4C51BF", "#C98A1B", "#C2416B", "#5B6B7F", "#2E7D4F", "#8B5CF6", "#D97706"];
 
@@ -26,13 +40,17 @@ function cssVar(name: string): string {
 /** Renders a Plotly figure from the backend, restyled to match the app theme. */
 export function PlotlyChart({ figure, height = 320 }: { figure: PlotlyFigure; height?: number }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    let cancelled = false;
+    let api: PlotlyApi | undefined;
     const draw = () => {
-      const ink = cssVar("--ink-2");
-      const rule = cssVar("--rule");
+      if (!api) return;
+      const secondary = cssVar("--secondary");
+      const grid = cssVar("--separator");
       const layout = {
         ...(figure.layout ?? {}),
         template: undefined,
@@ -40,35 +58,60 @@ export function PlotlyChart({ figure, height = 320 }: { figure: PlotlyFigure; he
         autosize: true,
         paper_bgcolor: "rgba(0,0,0,0)",
         plot_bgcolor: "rgba(0,0,0,0)",
-        font: { family: "-apple-system, BlinkMacSystemFont, SF Pro Text, Inter, sans-serif", size: 12, color: ink },
+        font: { family: "-apple-system, BlinkMacSystemFont, SF Pro Text, Inter, sans-serif", size: 12, color: secondary },
         colorway: COLORWAY,
         margin: { l: 56, r: 16, t: 44, b: 48, ...((figure.layout?.margin as object) ?? {}) },
-        xaxis: { gridcolor: rule, zerolinecolor: rule, ...((figure.layout?.xaxis as object) ?? {}) },
-        yaxis: { gridcolor: rule, zerolinecolor: rule, ...((figure.layout?.yaxis as object) ?? {}) },
+        xaxis: { gridcolor: grid, zerolinecolor: grid, ...((figure.layout?.xaxis as object) ?? {}) },
+        yaxis: { gridcolor: grid, zerolinecolor: grid, ...((figure.layout?.yaxis as object) ?? {}) },
         legend: { orientation: "h", y: -0.2, ...((figure.layout?.legend as object) ?? {}) },
         title: figure.layout?.title
-          ? { ...(figure.layout.title as object), font: { size: 13, color: cssVar("--ink") }, x: 0, xanchor: "left" }
+          ? { ...(figure.layout.title as object), font: { size: 13, color: cssVar("--label") }, x: 0, xanchor: "left" }
           : undefined,
       };
-      void Plotly.react(el, recolor(figure.data) as Plotly.Data[], layout as Partial<Plotly.Layout>, {
+      void api.react(el, recolor(figure.data) as PlotlyTypes.Data[], layout as Partial<PlotlyTypes.Layout>, {
         responsive: true,
         displaylogo: false,
         modeBarButtonsToRemove: ["lasso2d", "select2d"],
       });
     };
-    draw();
-    const observer = new MutationObserver(draw); // re-theme on light/dark switch
+    void loadPlotly().then(
+      (loaded) => {
+        if (cancelled) return;
+        api = loaded;
+        setReady(true);
+        draw();
+      },
+      () => {
+        if (!cancelled) setReady(true); // drop the placeholder; the chart area stays empty
+      },
+    );
+    const observer = new MutationObserver(draw); // re-theme on a light/dark switch
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    // Under the "system" theme there is no data-theme change, only the OS flipping its color scheme.
+    const scheme = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const onScheme = () => {
+      if (!document.documentElement.dataset.theme) draw();
+    };
+    scheme?.addEventListener?.("change", onScheme);
     return () => {
+      cancelled = true;
       observer.disconnect();
-      Plotly.purge(el);
+      scheme?.removeEventListener?.("change", onScheme);
+      api?.purge(el);
     };
   }, [figure, height]);
 
-  return <div ref={ref} className="w-full" style={{ minHeight: height }} />;
+  return (
+    <>
+      {!ready && <Shimmer className="w-full rounded-none" style={{ height }} />}
+      <div ref={ref} className="w-full" style={{ minHeight: ready ? height : 0 }} />
+    </>
+  );
 }
 
 export async function downloadChartPng(el: HTMLElement, name: string) {
   const plot = el.querySelector(".js-plotly-plot") as HTMLElement | null;
-  if (plot) await Plotly.downloadImage(plot, { format: "png", filename: name, width: 1200, height: 700 });
+  if (plot) await (await loadPlotly()).downloadImage(plot, { format: "png", filename: name, width: 1200, height: 700 });
 }
+
+export default PlotlyChart;
