@@ -23,11 +23,11 @@ export function ChatPanel({
   const [draft, setDraft] = useState("");
   const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  const schema = useQuery({ queryKey: ["schema", sessionId], queryFn: () => api.schema(sessionId) });
+  const schema = useQuery({ queryKey: ["schema", sessionId], queryFn: () => api.getSchema(sessionId) });
   const running = questions.some((q) => q.status === "running");
 
   useEffect(() => {
-    api.questions(sessionId).then((r) => setQuestions(r.questions.map(fromRecord))).catch(() => {});
+    api.getQuestions(sessionId).then((r) => setQuestions(r.questions.map(fromRecord))).catch(() => {});
   }, [sessionId]);
 
   useEffect(() => {
@@ -35,7 +35,7 @@ export function ChatPanel({
   }, [questions]);
 
   const pin = useMutation({
-    mutationFn: (p: { block: UIBlock; title: string; qid?: string }) => api.pin(sessionId, p.title, p.block, p.qid),
+    mutationFn: (p: { block: UIBlock; title: string; qid?: string }) => api.createInsight(sessionId, { title: p.title, block: p.block, question_id: p.qid ?? null }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["insights", sessionId] }),
   });
 
@@ -50,7 +50,7 @@ export function ChatPanel({
     const update = (fn: (q: QuestionView) => QuestionView) =>
       setQuestions((qs) => qs.map((q) => (q.localId === localId ? fn(q) : q)));
     try {
-      await streamAsk(sessionId, { question, model }, (e) => update((q) => questionReducer(q, e)), controller.signal);
+      await streamAsk(sessionId, question, model, controller.signal, (e) => update((q) => questionReducer(q, e)));
       update((q) => (q.status === "running" ? { ...q, status: "error", error: { message: "The connection closed before the answer finished.", action: "retry" } } : q));
     } catch (e) {
       const stopped = controller.signal.aborted;

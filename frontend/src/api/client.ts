@@ -1,15 +1,19 @@
+import { streamAsk } from "./sse";
 import type {
+  BriefingStatus,
   ConnectionConfig,
   Insight,
   LoadReport,
   ModelChoice,
   ModelInfo,
   Overview,
+  Preferences,
   ProviderStatus,
   QuestionRecord,
-  SourceInfo,
+  SourceOut,
   TableInfo,
   UIBlock,
+  Workspace,
 } from "./types";
 
 export class ApiError extends Error {
@@ -43,38 +47,66 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 
+const w = (wid: string) => `/api/workspaces/${wid}`;
+
 export const api = {
-  createSession: () => request<{ session_id: string }>("/api/sessions", { method: "POST" }),
-  schema: (sid: string) => request<{ sources: SourceInfo[] }>(`/api/sessions/${sid}/schema`),
-  upload: (sid: string, file: File) => {
+  // workspaces
+  listWorkspaces: () => request<{ workspaces: Workspace[] }>("/api/workspaces"),
+  createWorkspace: (name?: string) =>
+    request<Workspace>("/api/workspaces", { method: "POST", ...json(name ? { name } : {}) }),
+  updateWorkspace: (wid: string, patch: { name?: string; model_key?: string }) =>
+    request<Workspace>(w(wid), { method: "PATCH", ...json(patch) }),
+  duplicateWorkspace: (wid: string) => request<Workspace>(`${w(wid)}/duplicate`, { method: "POST" }),
+  deleteWorkspace: (wid: string) => request<void>(w(wid), { method: "DELETE" }),
+
+  // data
+  getSchema: (wid: string) => request<{ sources: SourceOut[] }>(`${w(wid)}/schema`),
+  uploadFile: (wid: string, file: File) => {
     const form = new FormData();
     form.append("file", file);
-    return request<{ tables: LoadReport[] }>(`/api/sessions/${sid}/files`, { method: "POST", body: form });
+    return request<{ tables: LoadReport[] }>(`${w(wid)}/files`, { method: "POST", body: form });
   },
-  loadSample: (sid: string) => request<{ sources: string[] }>(`/api/sessions/${sid}/samples/retail`, { method: "POST" }),
+  loadSample: (wid: string) => request<{ sources: string[] }>(`${w(wid)}/samples/retail`, { method: "POST" }),
   testConnection: (config: ConnectionConfig) =>
     request<{ ok: boolean; error: string | null }>("/api/connections/test", { method: "POST", ...json(config) }),
-  addConnection: (sid: string, name: string, config: ConnectionConfig) =>
-    request<{ name: string; tables: TableInfo[] }>(`/api/sessions/${sid}/connections`, {
+  addConnection: (wid: string, name: string, config: ConnectionConfig) =>
+    request<{ name: string; tables: TableInfo[] }>(`${w(wid)}/connections`, { method: "POST", ...json({ name, config }) }),
+  reconnectSource: (wid: string, name: string, password?: string) =>
+    request<{ name: string; tables: TableInfo[] }>(`${w(wid)}/sources/${encodeURIComponent(name)}/reconnect`, {
       method: "POST",
-      ...json({ name, config }),
+      ...json(password === undefined ? {} : { password }),
     }),
-  removeSource: (sid: string, name: string) =>
-    request<void>(`/api/sessions/${sid}/sources/${encodeURIComponent(name)}`, { method: "DELETE" }),
-  overview: (sid: string, source: string, table: string) =>
-    request<Overview>(
-      `/api/sessions/${sid}/overview?source=${encodeURIComponent(source)}&table=${encodeURIComponent(table)}`,
-    ),
-  questions: (sid: string) => request<{ questions: QuestionRecord[] }>(`/api/sessions/${sid}/questions`),
-  insights: (sid: string) => request<{ insights: Insight[] }>(`/api/sessions/${sid}/insights`),
-  pin: (sid: string, title: string, block: UIBlock, questionId?: string | null) =>
-    request<Insight>(`/api/sessions/${sid}/insights`, {
-      method: "POST",
-      ...json({ title, block, question_id: questionId ?? null }),
-    }),
-  updateInsight: (sid: string, id: string, patch: { title?: string; note?: string; order?: number }) =>
-    request<Insight>(`/api/sessions/${sid}/insights/${id}`, { method: "PATCH", ...json(patch) }),
-  unpin: (sid: string, id: string) => request<void>(`/api/sessions/${sid}/insights/${id}`, { method: "DELETE" }),
+  removeSource: (wid: string, name: string) =>
+    request<void>(`${w(wid)}/sources/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  getOverview: (wid: string, source: string, table: string) =>
+    request<Overview>(`${w(wid)}/overview?source=${encodeURIComponent(source)}&table=${encodeURIComponent(table)}`),
+
+  // briefing
+  getBriefing: (wid: string) => request<BriefingStatus>(`${w(wid)}/briefing`),
+  regenerateBriefing: (wid: string) => request<void>(`${w(wid)}/briefing/regenerate`, { method: "POST" }),
+
+  // questions and board
+  getQuestions: (wid: string) => request<{ questions: QuestionRecord[] }>(`${w(wid)}/questions`),
+  getInsights: (wid: string) => request<{ insights: Insight[] }>(`${w(wid)}/insights`),
+  createInsight: (wid: string, body: { title: string; block: UIBlock; question_id?: string | null; note?: string | null }) =>
+    request<Insight>(`${w(wid)}/insights`, { method: "POST", ...json(body) }),
+  patchInsight: (wid: string, id: string, patch: { title?: string; note?: string; order?: number }) =>
+    request<Insight>(`${w(wid)}/insights/${id}`, { method: "PATCH", ...json(patch) }),
+  deleteInsight: (wid: string, id: string) => request<void>(`${w(wid)}/insights/${id}`, { method: "DELETE" }),
+  reorderInsights: (wid: string, ids: string[]) =>
+    request<void>(`${w(wid)}/insights/order`, { method: "PUT", ...json({ ids }) }),
+
+  // exports
+  exportUrl: (wid: string, kind: "notebook" | "report") => `${w(wid)}/export/${kind}`,
+
+  // preferences
+  getPreferences: () => request<Preferences>("/api/preferences"),
+  patchPreferences: (patch: Partial<Preferences>) => request<Preferences>("/api/preferences", { method: "PATCH", ...json(patch) }),
+
+  // asking
+  streamAsk,
+
+  // models and credentials
   models: () => request<{ default: string; choices: ModelChoice[] }>("/api/models"),
   allModels: () => request<{ models: ModelInfo[] }>("/api/models/all"),
   credentials: () => request<{ providers: Record<string, ProviderStatus> }>("/api/credentials"),
@@ -90,6 +122,4 @@ export const api = {
     ),
   grokStatus: () => request<{ status: "pending" | "approved" | "denied" | "expired" }>("/api/auth/grok/status"),
   logout: (provider: string) => request<{ ok: boolean }>(`/api/auth/${provider}/logout`, { method: "POST" }),
-  notebookUrl: (sid: string) => `/api/sessions/${sid}/export/notebook`,
-  reportUrl: (sid: string) => `/api/sessions/${sid}/export/report`,
 };

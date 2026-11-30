@@ -9,7 +9,7 @@ const SEVERE = new Set(["high_missing", "possible_leakage", "duplicates"]);
 export function OverviewView({ sessionId, target }: { sessionId: string; target: TableTarget | null }) {
   const q = useQuery({
     queryKey: ["overview", sessionId, target?.source, target?.table],
-    queryFn: () => api.overview(sessionId, target!.source, target!.table),
+    queryFn: () => api.getOverview(sessionId, target!.source, target!.table),
     enabled: !!target,
     staleTime: 5 * 60_000,
   });

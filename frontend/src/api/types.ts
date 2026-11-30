@@ -12,7 +12,15 @@ export type PlotlyFigure = { data: Record<string, unknown>[]; layout?: Record<st
 
 export type ColumnInfo = { name: string; dtype: string; nullable: boolean; original_name?: string | null };
 export type TableInfo = { name: string; columns: ColumnInfo[]; row_count?: number | null; original_name?: string | null };
-export type SourceInfo = { name: string; kind: "file" | "database"; dialect: string; tables: TableInfo[] };
+export type SourceOut = {
+  name: string;
+  kind: "file" | "database";
+  dialect?: string;
+  status: "ok" | "unavailable";
+  error?: string | null;
+  tables: TableInfo[];
+};
+export type SourceInfo = SourceOut;
 export type LoadReport = { table: string; rows: number; warnings: string[] };
 
 export type Engine = "postgresql" | "mysql" | "sqlite" | "mssql" | "snowflake" | "bigquery";
@@ -92,6 +100,7 @@ export type AgentEvent =
       code?: string | null;
       language?: "sql" | "python" | null;
     }
+  | { type: "answer_start" }
   | { type: "answer"; text: string; revised: boolean }
   | { type: "verification"; status: "verified" | "warnings"; ungrounded: string[]; issues: string[]; notes: string[] }
   | { type: "usage"; usage: Usage; model_id: string }
@@ -136,3 +145,45 @@ export type QuestionRecord = {
   answer: string;
   verification?: { status: "verified" | "warnings"; ungrounded: string[]; issues: string[]; notes: string[] } | null;
 };
+
+export type Workspace = {
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  model_key?: string | null;
+};
+
+export type FindingKind = "trend" | "seasonality" | "anomalies" | "group_difference" | "drivers" | "ab_test" | "data_quality";
+export type Finding = {
+  id: string;
+  kind: FindingKind;
+  label: string;
+  value: string;
+  title: string;
+  text: string;
+  metrics: Record<string, boolean | number | string | unknown[]>;
+  evidence: Record<string, unknown>;
+  chart: PlotlyFigure | null;
+  importance: number;
+  source: string;
+  table: string;
+  method: string;
+};
+export type Briefing = {
+  fingerprint: string;
+  created_at: string;
+  headline: string;
+  subtitle: string;
+  findings: Finding[];
+  worded_by: "template" | "model";
+  model_id?: string | null;
+};
+export type BriefingStatus = {
+  state: "empty" | "running" | "ready" | "error";
+  briefing: Briefing | null;
+  error: string | null;
+};
+export type Preferences = { ai_briefing: boolean };
+
+export type AnswerStartEvent = Extract<AgentEvent, { type: "answer_start" }>;

@@ -9,14 +9,14 @@ import { OverviewView } from "./OverviewView";
 export function DashboardPanel({ sessionId, target }: { sessionId: string; target: TableTarget | null }) {
   const qc = useQueryClient();
   const [tab, setTab] = useState<"overview" | "board">("overview");
-  const insights = useQuery({ queryKey: ["insights", sessionId], queryFn: () => api.insights(sessionId) });
+  const insights = useQuery({ queryKey: ["insights", sessionId], queryFn: () => api.getInsights(sessionId) });
   const refresh = () => qc.invalidateQueries({ queryKey: ["insights", sessionId] });
   const update = useMutation({
     mutationFn: (p: { id: string; patch: { title?: string; note?: string; order?: number } }) =>
-      api.updateInsight(sessionId, p.id, p.patch),
+      api.patchInsight(sessionId, p.id, p.patch),
     onSuccess: refresh,
   });
-  const remove = useMutation({ mutationFn: (id: string) => api.unpin(sessionId, id), onSuccess: refresh });
+  const remove = useMutation({ mutationFn: (id: string) => api.deleteInsight(sessionId, id), onSuccess: refresh });
   const items = insights.data?.insights ?? [];
 
   const tabClass = (t: string) =>
@@ -32,11 +32,11 @@ export function DashboardPanel({ sessionId, target }: { sessionId: string; targe
           Board{items.length ? ` (${items.length})` : ""}
         </button>
         <div className="ml-auto flex items-center gap-1 pr-1">
-          <a href={api.notebookUrl(sessionId)} download className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-ink-2 hover:bg-sunken"
+          <a href={api.exportUrl(sessionId, "notebook")} download className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-ink-2 hover:bg-sunken"
             title="Download every step as a runnable Jupyter notebook">
             <NotebookText size={14} /> Notebook
           </a>
-          <a href={api.reportUrl(sessionId)} download className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-ink-2 hover:bg-sunken"
+          <a href={api.exportUrl(sessionId, "report")} download className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-ink-2 hover:bg-sunken"
             title="Download questions, answers and pinned insights as Markdown">
             <FileDown size={14} /> Report
           </a>

@@ -41,13 +41,13 @@ export function DataPanel({
   const [dragging, setDragging] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [reports, setReports] = useState<LoadReport[]>([]);
-  const schema = useQuery({ queryKey: ["schema", sessionId], queryFn: () => api.schema(sessionId) });
+  const schema = useQuery({ queryKey: ["schema", sessionId], queryFn: () => api.getSchema(sessionId) });
   const refresh = () => qc.invalidateQueries({ queryKey: ["schema", sessionId] });
 
   const upload = useMutation({
     mutationFn: async (files: File[]) => {
       const out: LoadReport[] = [];
-      for (const f of files) out.push(...(await api.upload(sessionId, f)).tables);
+      for (const f of files) out.push(...(await api.uploadFile(sessionId, f)).tables);
       return out;
     },
     onSuccess: (r) => {

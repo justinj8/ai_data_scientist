@@ -5,7 +5,7 @@ import { ModelPicker } from "./features/chat/ModelPicker";
 import { DashboardPanel } from "./features/dashboard/DashboardPanel";
 import { DataPanel } from "./features/data/DataPanel";
 import { SettingsDialog } from "./features/settings/SettingsDialog";
-import { useSession } from "./hooks/useSession";
+import { useActiveWorkspace } from "./state/useActiveWorkspace";
 import { useTheme } from "./hooks/useTheme";
 
 export type TableTarget = { source: string; table: string };
@@ -21,7 +21,7 @@ function savedModel(): string {
 }
 
 export default function App() {
-  const { sessionId, error } = useSession();
+  const { workspaceId: sessionId, error } = useActiveWorkspace();
   const { theme, toggle } = useTheme();
   const [model, setModel] = useState(savedModel);
   const [target, setTarget] = useState<TableTarget | null>(null);

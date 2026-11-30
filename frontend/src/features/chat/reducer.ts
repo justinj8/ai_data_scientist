@@ -59,6 +59,8 @@ export function questionReducer(s: QuestionView, e: AgentEvent): QuestionView {
             : it,
         ),
       };
+    case "answer_start":
+      return s;
     case "answer":
       return { ...s, answer: { text: e.text, revised: e.revised }, live: "", verification: undefined };
     case "verification":

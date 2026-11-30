@@ -1,0 +1,136 @@
+import { createContext, createElement, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { AgentEvent, QuestionRecord } from "../api/types";
+import { emptyThread, threadReducer, type ThreadState } from "../views/ask/reducer";
+
+export type View = "briefing" | "ask" | "board";
+export type InspectTarget = { source: string; table: string };
+
+export type WorkspaceState = {
+  view: View;
+  thread: ThreadState;
+  hydrated: boolean;
+  streaming: AbortController | null;
+  inspector: InspectTarget | null;
+  focusInsight: string | null;
+};
+
+export type WorkspaceAction =
+  | { type: "view"; view: View }
+  | { type: "event"; event: AgentEvent }
+  | { type: "ask"; question: string }
+  | { type: "hydrate"; questions: QuestionRecord[] }
+  | { type: "stream"; controller: AbortController | null }
+  | { type: "inspect"; target: InspectTarget | null }
+  | { type: "focus"; insightId: string | null };
+
+export type StoreState = {
+  activeId: string | null;
+  workspaces: Readonly<Record<string, WorkspaceState>>;
+};
+
+const INITIAL: WorkspaceState = {
+  view: "briefing",
+  thread: emptyThread,
+  hydrated: false,
+  streaming: null,
+  inspector: null,
+  focusInsight: null,
+};
+
+function reduce(w: WorkspaceState, a: WorkspaceAction): WorkspaceState {
+  switch (a.type) {
+    case "view":
+      return w.view === a.view ? w : { ...w, view: a.view };
+    case "event":
+      return { ...w, thread: threadReducer(w.thread, a) };
+    case "ask":
+      // A local thread now exists; a late history fetch must not replace it.
+      return { ...w, hydrated: true, thread: threadReducer(w.thread, a) };
+    case "hydrate":
+      if (w.hydrated || w.streaming) return w;
+      return { ...w, hydrated: true, thread: threadReducer(w.thread, a) };
+    case "stream":
+      return { ...w, streaming: a.controller };
+    case "inspect":
+      return { ...w, inspector: a.target };
+    case "focus":
+      return { ...w, focusInsight: a.insightId };
+  }
+}
+
+export type WorkspaceStore = {
+  getState: () => StoreState;
+  subscribe: (fn: () => void) => () => void;
+  setActive: (wid: string | null) => void;
+  dispatch: (wid: string, action: WorkspaceAction) => void;
+  getWorkspace: (wid: string) => WorkspaceState;
+};
+
+export function createWorkspaceStore(): WorkspaceStore {
+  let state: StoreState = { activeId: null, workspaces: {} };
+  const listeners = new Set<() => void>();
+  const set = (next: StoreState) => {
+    state = next;
+    listeners.forEach((fn) => fn());
+  };
+  const getWorkspace = (wid: string) => state.workspaces[wid] ?? INITIAL;
+  return {
+    getState: () => state,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
+    },
+    setActive(wid) {
+      if (state.activeId !== wid) set({ ...state, activeId: wid });
+    },
+    dispatch(wid, action) {
+      const cur = getWorkspace(wid);
+      const next = reduce(cur, action);
+      if (next === cur) return;
+      set({ ...state, workspaces: { ...state.workspaces, [wid]: next } });
+    },
+    getWorkspace,
+  };
+}
+
+const Ctx = createContext<WorkspaceStore | null>(null);
+
+export function WorkspaceStoreProvider({ store, children }: { store?: WorkspaceStore; children: ReactNode }) {
+  const [own] = useState(createWorkspaceStore);
+  return createElement(Ctx.Provider, { value: store ?? own }, children);
+}
+
+/** The store itself, for dispatching and reading outside render. */
+export function useWorkspaceStoreApi(): WorkspaceStore {
+  const store = useContext(Ctx);
+  if (!store) throw new Error("useWorkspaceStore must be used inside a WorkspaceStoreProvider.");
+  return store;
+}
+
+/** Subscribe to a slice of the store. The selector must return a stable value (no fresh objects per call). */
+export function useWorkspaceStore<T>(selector: (state: StoreState) => T): T {
+  const store = useWorkspaceStoreApi();
+  return useSyncExternalStore(
+    store.subscribe,
+    () => selector(store.getState()),
+    () => selector(store.getState()),
+  );
+}
+
+const LAST_KEY = "adsci.lastWorkspace";
+
+export function readLastWorkspace(): string | null {
+  try {
+    return localStorage.getItem(LAST_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastWorkspace(wid: string): void {
+  try {
+    localStorage.setItem(LAST_KEY, wid);
+  } catch {
+    /* storage unavailable */
+  }
+}
