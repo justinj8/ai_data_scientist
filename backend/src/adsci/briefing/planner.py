@@ -37,14 +37,20 @@ MIN_LEVELS, MAX_LEVELS = 2, 12
 # Measure names in priority order: an earlier pattern wins over a later one ("revenue" beats "unit_price").
 _MEASURE_PATTERNS = ["revenue", "amount", "sales", "total", "price", "value", "spend"]
 _MONEY = re.compile(r"revenue|amount|sales|price|spend|cost|income|profit|gmv|total|value", re.IGNORECASE)
-# Summing these over time is meaningless (a level or rate, not a flow), so time detectors skip them.
-_NON_ADDITIVE = re.compile(r"monthly|weekly|daily|yearly|annual|avg|average|mean|rate|ratio|pct|percent|"
-                           r"per_|score|tenure|balance|age\b", re.IGNORECASE)
-# Dates that describe an entity (when a customer signed up) rather than an event in time.
-_ENTITY_DATE = re.compile(r"signup|sign_up|birth|dob|created|registered|joined", re.IGNORECASE)
+# Name tokens of a level or rate (not a flow): summing them over time is meaningless, so time detectors skip
+# them. "daily"/"weekly" describe grain, not a level, so daily_sales stays additive.
+_NON_ADDITIVE = {"monthly", "yearly", "annual", "annualized", "avg", "average", "mean", "median", "rate", "ratio",
+                 "pct", "percent", "percentage", "per", "score", "tenure", "balance", "age", "price"}
+# Name tokens of a date that describes an entity (when a customer signed up) rather than an event in time.
+_ENTITY_DATE = {"signup", "birth", "birthday", "dob", "created", "registered", "joined"}
 _ID_NAME = re.compile(r"(^id$|_id$|[a-z]Id$|ID$)")
 _TARGET = re.compile(r"churn|convert|cancel|default|fraud|attrition|subscribed", re.IGNORECASE)
-_VARIANT = re.compile(r"variant|group|arm|treatment|experiment", re.IGNORECASE)
+# Name tokens that mark an experiment's assignment column. A bare "group" token only counts when the levels
+# also look like an experiment's (A/B, control/treatment, ...), so age_group or customer_group do not.
+_VARIANT_TOKENS = {"variant", "variation", "arm", "treatment", "experiment", "bucket", "ab"}
+_EXPERIMENT_LEVEL = re.compile(
+    r"^(?:[a-d]|control|ctrl|treatment|treated|test|baseline|holdout|variant|"
+    r"(?:variant|group|arm|treatment|test|v)[ _-]?(?:[a-d]|\d+))$", re.IGNORECASE)
 _ISO_DATE = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?")
 _OTHER_DATE = re.compile(r"^\d{1,2}/\d{1,2}/\d{2,4}$")
 _WARNING_RANK = {"high_missing": 0, "duplicates": 1, "constant": 2, "possible_leakage": 3, "outliers": 4,
@@ -53,6 +59,16 @@ _CHART_LAYOUT = {"margin": {"l": 30, "r": 10, "t": 30, "b": 30}, "height": 260, 
 
 
 # ---------------------------------------------------------------------------------------------- formatting
+
+
+def _tokens(name: str) -> list[str]:
+    """Lower-case name tokens, split on _ - . / spaces and camelCase: "customerGroup_id" -> customer, group, id."""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(name))
+    return [w.lower() for w in re.split(r"[\s_\-./]+", spaced) if w]
+
+
+def _is_additive(measure: str) -> bool:
+    return not (set(_tokens(measure)) & _NON_ADDITIVE)
 
 
 def _human(col: str) -> str:
@@ -174,8 +190,7 @@ def _daily(df: pd.DataFrame, date: str, measure: str) -> pd.Series:
 
 def _time_ok(r: Roles) -> bool:
     """Sum-over-time detectors need an event date and an additive measure."""
-    return bool(r.date and r.measure and not _NON_ADDITIVE.search(str(r.measure))
-                and not _ENTITY_DATE.search(str(r.date)))
+    return bool(r.date and r.measure and _is_additive(r.measure) and not set(_tokens(r.date)) & _ENTITY_DATE)
 
 
 def _full_years(daily: pd.Series) -> list[int]:
@@ -453,13 +468,23 @@ def _drivers(t: TableFrame, df: pd.DataFrame, r: Roles, skip: set[str]) -> list[
     )]
 
 
+def _is_variant_col(s: pd.Series) -> bool:
+    if not 2 <= s.nunique(dropna=True) <= 4:
+        return False
+    tokens = set(_tokens(s.name))
+    if tokens & _VARIANT_TOKENS:
+        return True
+    if "group" in tokens:
+        return all(_EXPERIMENT_LEVEL.match(str(v).strip()) for v in s.dropna().unique())
+    return False
+
+
 def _ab_setup(df: pd.DataFrame, r: Roles) -> tuple[str, str] | None:
-    variant = next((c for c in df.columns if _VARIANT.search(str(c)) and c not in r.ids
-                    and 2 <= df[c].nunique(dropna=True) <= 4), None)
+    """(variant column, binary outcome) when the table confidently looks like an experiment, else None."""
+    variant = next((c for c in df.columns if c not in r.ids and _is_variant_col(df[c])), None)
     if variant is None:
         return None
-    binaries = [c for c in r.binaries if c != variant]
-    metric = next((c for c in binaries if _TARGET.search(str(c))), binaries[0] if binaries else None)
+    metric = next((c for c in r.binaries if c != variant and _TARGET.search(str(c))), None)
     return (variant, metric) if metric else None
 
 
@@ -514,6 +539,22 @@ def _ab(t: TableFrame, df: pd.DataFrame, r: Roles, setup: tuple[str, str] | None
     )]
 
 
+def _is_sampled(t: TableFrame) -> bool:
+    """total_rows == 0 means unknown: assume the frame is the whole table."""
+    return t.total_rows > len(t.df)
+
+
+def _sample_note(t: TableFrame) -> str:
+    return f"Based on the first {len(t.df):,} of {t.total_rows:,} rows."
+
+
+def _add_sample_note(f: Finding, t: TableFrame) -> Finding:
+    return f.model_copy(update={
+        "text": f"{f.text} {_sample_note(t)}",
+        "metrics": {**f.metrics, "sample_rows": len(t.df), "total_rows": t.total_rows},
+    })
+
+
 def _data_quality(prepared: list[tuple[TableFrame, pd.DataFrame]]) -> list[Finding]:
     warns = []
     for t, df in prepared:
@@ -531,6 +572,11 @@ def _data_quality(prepared: list[tuple[TableFrame, pd.DataFrame]]) -> list[Findi
     severe = any(w.kind == "high_missing" for _, w in warns)
     multi = len({t.table for t, _ in prepared}) > 1
     lines = [f"{t.table}: {w.message}" if multi else w.message for t, w in top]
+    sampled: list[TableFrame] = []
+    for t, _ in top:  # TableFrame is unhashable (it holds a DataFrame), so dedupe by identity
+        if _is_sampled(t) and all(t is not u for u in sampled):
+            sampled.append(t)
+    lines += [f"{t.table}: {_sample_note(t)}" if multi else _sample_note(t) for t in sampled]
     first = top[0][0]
     title = "1 data-quality warning to review." if n == 1 else f"{n} data-quality warnings to review."
     return [Finding(
@@ -538,7 +584,9 @@ def _data_quality(prepared: list[tuple[TableFrame, pd.DataFrame]]) -> list[Findi
         title=title, text=" ".join(lines),
         metrics={"warning_count": n, "severe": severe},
         evidence={"warnings": [{"table": t.table, "column": w.column, "kind": w.kind, "message": w.message}
-                               for t, w in top]},
+                               for t, w in top],
+                  "samples": [{"table": t.table, "sample_rows": len(t.df), "total_rows": t.total_rows}
+                              for t in sampled]},
         chart=None, importance=0.55 if severe else 0.05, source=first.source, table=first.table,
         method="profile warnings",
     )]
@@ -572,13 +620,18 @@ def plan_findings(tables: list[TableFrame]) -> list[Finding]:
         skip = set(setup) if setup else set()
         target = next((c for c in r.binaries if _TARGET.search(str(c))), None)
         group_skip = skip | ({target} if target else set())
-        findings += _safe("trend", t.table, lambda t=t, df=df, r=r: _trend(t, df, r))
-        findings += _safe("seasonality", t.table, lambda t=t, df=df, r=r: _seasonality(t, df, r))
-        findings += _safe("anomalies", t.table, lambda t=t, df=df, r=r: _anomalies(t, df, r))
-        findings += _safe("group_difference", t.table,
-                          lambda t=t, df=df, r=r, s=group_skip: _group_differences(t, df, r, s))
-        findings += _safe("drivers", t.table, lambda t=t, df=df, r=r, s=skip: _drivers(t, df, r, s))
-        findings += _safe("ab_test", t.table, lambda t=t, df=df, r=r, s=setup: _ab(t, df, r, s))
+        sampled = _is_sampled(t)
+        found: list[Finding] = []
+        if not sampled:  # absolute totals of a partial table would read as full-table facts
+            found += _safe("trend", t.table, lambda t=t, df=df, r=r: _trend(t, df, r))
+        found += _safe("seasonality", t.table, lambda t=t, df=df, r=r: _seasonality(t, df, r))
+        if not sampled:
+            found += _safe("anomalies", t.table, lambda t=t, df=df, r=r: _anomalies(t, df, r))
+        found += _safe("group_difference", t.table,
+                       lambda t=t, df=df, r=r, s=group_skip: _group_differences(t, df, r, s))
+        found += _safe("drivers", t.table, lambda t=t, df=df, r=r, s=skip: _drivers(t, df, r, s))
+        found += _safe("ab_test", t.table, lambda t=t, df=df, r=r, s=setup: _ab(t, df, r, s))
+        findings += [_add_sample_note(f, t) for f in found] if sampled else found
     findings += _safe("data_quality", "all tables", lambda: _data_quality(prepared))
     return sorted(findings, key=lambda f: -f.importance)
 

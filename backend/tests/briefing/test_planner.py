@@ -115,3 +115,96 @@ def test_month_trend_without_money_grounds():
     assert f.metrics["period"] == "March 2025" and f.metrics["period_type"] == "month"
     assert "$" not in f.text and f.title.startswith("Units grew")
     assert ground(f"{f.title} {f.text}", [f.metrics, f.evidence], "") == []
+
+
+# --- review fixes: variant detection, additive measures, sampled tables -----------------------------------
+
+
+def test_segment_group_column_is_not_an_experiment(sample):
+    import numpy as np
+
+    from adsci.briefing.planner import _ab_setup, _roles
+
+    customers = pd.read_csv(sample.dir / "customers.csv")
+    rng = np.random.default_rng(0)
+    customers["customer_group"] = rng.choice(["retail", "wholesale", "partner"], len(customers), p=[0.5, 0.3, 0.2])
+    fs = plan_findings([TableFrame("files", "customers", customers, 0)])
+    assert by_kind(fs, "drivers") and not by_kind(fs, "ab_test")
+    assert fs[0].kind != "ab_test"
+    for name, levels in [("age_group", ["18-24", "25-34", "35+"]), ("risk_group", ["low", "high"]),
+                         ("pharmacy", ["x", "y"]), ("farm", ["a", "b"])]:
+        df = pd.DataFrame({name: levels * 20, "converted": [0, 1] * (10 * len(levels))})
+        assert _ab_setup(df, _roles(df)) is None, name
+
+
+@pytest.mark.parametrize(("name", "levels"), [
+    ("variant", ["A", "B"]), ("test_group", ["control", "treatment"]), ("experimentArm", ["a", "b", "c"]),
+    ("group", ["control", "variant_1"]), ("bucket", ["x", "y"]),
+])
+def test_experiment_columns_are_detected(name, levels):
+    from adsci.briefing.planner import _ab_setup, _roles
+
+    df = pd.DataFrame({name: levels * 20, "converted": [0, 1] * (10 * len(levels)), "spend": range(20 * len(levels))})
+    assert _ab_setup(df, _roles(df)) == (name, "converted")
+
+
+def test_experiment_needs_a_target_like_metric():
+    from adsci.briefing.planner import _ab_setup, _roles
+
+    df = pd.DataFrame({"variant": ["A", "B"] * 20, "is_mobile": [0, 1] * 20})
+    assert _ab_setup(df, _roles(df)) is None
+
+
+@pytest.mark.parametrize(("name", "additive"), [
+    ("daily_sales", True), ("revenue_generated", True), ("usage", True), ("corporate_sales", True),
+    ("weekly_revenue", True), ("revenue", True),
+    ("monthly_spend", False), ("unit_price", False), ("conversion_rate", False), ("avg_order_value", False),
+    ("avgOrderValue", False), ("customer_age", False),
+])
+def test_additive_measures(name, additive):
+    from adsci.briefing.planner import _is_additive
+
+    assert _is_additive(name) is additive
+
+
+def test_time_detectors_run_for_daily_sales():
+    days = pd.date_range("2023-01-01", "2024-12-31")
+    df = pd.DataFrame({"day": days, "daily_sales": [100.0 + (d.year - 2023) * 10 + d.dayofweek for d in days]})
+    fs = plan_findings([TableFrame("files", "stores", df, len(df))])
+    assert by_kind(fs, "trend")
+
+
+@pytest.fixture(scope="module")
+def sampled_orders(sample):
+    orders = pd.read_csv(sample.dir / "orders.csv").head(50_000)
+    return plan_findings([TableFrame("db", "orders", orders, 71_630)])
+
+
+def test_sampled_table_skips_absolute_totals(sampled_orders):
+    kinds = {f.kind for f in sampled_orders}
+    assert "trend" not in kinds and "anomalies" not in kinds
+    assert {"seasonality", "group_difference"} <= kinds
+
+
+def test_sampled_table_notes_ground(sampled_orders):
+    for f in sampled_orders:
+        assert "Based on the first 50,000 of 71,630 rows." in f.text, f.id
+        assert ground(f"{f.title} {f.text}", [f.metrics, f.evidence], "") == [], f.id
+    [g] = [f for f in sampled_orders if f.kind == "group_difference" and f.metrics["group_col"] == "region"]
+    assert g.metrics["sample_rows"] == 50_000 and g.metrics["total_rows"] == 71_630
+
+
+def test_unknown_or_equal_total_rows_is_not_sampled(sample):
+    orders = pd.read_csv(sample.dir / "orders.csv")
+    from adsci.briefing.planner import _is_sampled
+
+    assert not _is_sampled(TableFrame("files", "orders", orders, 0))
+    assert not _is_sampled(TableFrame("files", "orders", orders, len(orders)))
+    assert _is_sampled(TableFrame("files", "orders", orders, len(orders) + 1))
+
+
+def test_sampled_table_data_quality_note():
+    df = pd.DataFrame({"a": [None] * 40 + list(range(10)), "b": range(50)})
+    [f] = plan_findings([TableFrame("db", "t", df, 1_250_000)])
+    assert f.kind == "data_quality" and f.text.endswith("Based on the first 50 of 1,250,000 rows.")
+    assert ground(f"{f.title} {f.text}", [f.metrics, f.evidence], "") == []
