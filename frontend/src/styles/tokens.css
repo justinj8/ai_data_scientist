@@ -1,0 +1,143 @@
+/* Design tokens. Light is the default; dark applies via data-theme="dark" or,
+   when the user follows the system, prefers-color-scheme. */
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f5f5f7;
+  --raised: #ffffff;
+  --label: #1d1d1f;
+  --secondary: rgba(60, 60, 67, 0.68);
+  --tertiary: rgba(60, 60, 67, 0.45);
+  --separator: rgba(60, 60, 67, 0.18);
+  --fill: rgba(120, 120, 128, 0.12);
+  --accent: #0071e3;
+  --green: #1f8f4a;
+  --green-fill: rgba(52, 199, 89, 0.16);
+  --orange: #b45f06;
+  --red: #d70015;
+  --glow: radial-gradient(1100px 480px at 50% -12%, #edf3ff, #fff 62%);
+  --material: rgba(246, 246, 248, 0.72);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);
+  --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
+  --backdrop: rgba(0, 0, 0, 0.28);
+  --r-sheet: 18px;
+  --r-card: 14px;
+  --r-control: 10px;
+  --hairline: 0.5px;
+  --font-system: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
+  --font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #1c1c1e;
+  --raised: #2c2c2e;
+  --label: #f5f5f7;
+  --secondary: rgba(235, 235, 245, 0.62);
+  --tertiary: rgba(235, 235, 245, 0.38);
+  --separator: rgba(84, 84, 88, 0.55);
+  --fill: rgba(120, 120, 128, 0.24);
+  --accent: #2f8cff;
+  --green: #32d74b;
+  --green-fill: rgba(50, 215, 75, 0.2);
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --glow: radial-gradient(1100px 480px at 50% -12%, rgba(47, 140, 255, 0.14), #000 62%);
+  --material: rgba(30, 30, 32, 0.66);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.4);
+  --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --backdrop: rgba(0, 0, 0, 0.5);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #000000;
+    --surface: #1c1c1e;
+    --raised: #2c2c2e;
+    --label: #f5f5f7;
+    --secondary: rgba(235, 235, 245, 0.62);
+    --tertiary: rgba(235, 235, 245, 0.38);
+    --separator: rgba(84, 84, 88, 0.55);
+    --fill: rgba(120, 120, 128, 0.24);
+    --accent: #2f8cff;
+    --green: #32d74b;
+    --green-fill: rgba(50, 215, 75, 0.2);
+    --orange: #ff9f0a;
+    --red: #ff453a;
+    --glow: radial-gradient(1100px 480px at 50% -12%, rgba(47, 140, 255, 0.14), #000 62%);
+    --material: rgba(30, 30, 32, 0.66);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.4);
+    --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
+    --backdrop: rgba(0, 0, 0, 0.5);
+  }
+}
+
+/* v1 names kept as aliases until the old components are replaced. */
+:root {
+  --paper: var(--bg);
+  --sunken: var(--fill);
+  --ink: var(--label);
+  --ink-2: var(--secondary);
+  --ink-3: var(--tertiary);
+  --rule: var(--separator);
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --ok: var(--green);
+  --ok-soft: var(--green-fill);
+  --warn: var(--orange);
+  --warn-soft: color-mix(in srgb, var(--orange) 16%, transparent);
+  --bad: var(--red);
+  --bad-soft: color-mix(in srgb, var(--red) 14%, transparent);
+}
+
+/* Materials and hairlines */
+.material {
+  background: var(--material);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  backdrop-filter: blur(30px) saturate(180%);
+}
+.hairline {
+  box-shadow: 0 0 0 var(--hairline) var(--separator);
+}
+
+/* Type scale: size / line-height */
+.t-display { font-size: 34px; line-height: 41px; font-weight: 700; letter-spacing: -0.02em; }
+.t-title { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.t-headline { font-size: 17px; line-height: 22px; font-weight: 600; }
+.t-body { font-size: 15px; line-height: 22px; }
+.t-callout { font-size: 14px; line-height: 19px; }
+.t-caption { font-size: 12px; line-height: 16px; }
+.tabular, .t-display, .t-title, .t-headline, .t-body, .t-callout, .t-caption {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes ui-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@keyframes ui-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes ui-sheet-in {
+  from { opacity: 0; transform: translate(-50%, 16px) scale(0.98); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+@keyframes ui-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes ui-pop-in {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

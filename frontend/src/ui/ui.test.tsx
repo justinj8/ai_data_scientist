@@ -1,0 +1,64 @@
+import { act, render, renderHook, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import { useTheme } from "../hooks/useTheme";
+import { Button } from "./Button";
+import { Menu } from "./Menu";
+import { Sheet } from "./Sheet";
+import { spring } from "./motion";
+
+afterEach(() => {
+  localStorage.clear();
+  delete document.documentElement.dataset.theme;
+});
+
+test("theme override sets data-theme and persists", () => {
+  const { result } = renderHook(() => useTheme());
+  act(() => result.current.setTheme("dark"));
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(localStorage.getItem("adsci.theme")).toBe("dark");
+});
+
+test("theme defaults to system and leaves data-theme unset", () => {
+  const { result } = renderHook(() => useTheme());
+  expect(result.current.theme).toBe("system");
+  expect(document.documentElement.dataset.theme).toBeUndefined();
+});
+
+test("theme survives unavailable storage", () => {
+  const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("denied");
+  });
+  const { result } = renderHook(() => useTheme());
+  expect(() => act(() => result.current.setTheme("light"))).not.toThrow();
+  expect(document.documentElement.dataset.theme).toBe("light");
+  spy.mockRestore();
+});
+
+test("Sheet renders an accessible dialog title", () => {
+  render(<Sheet open title="Revenue" onOpenChange={() => {}}>x</Sheet>);
+  expect(screen.getByRole("dialog", { name: "Revenue" })).toBeInTheDocument();
+});
+
+test("Button variants and click", async () => {
+  const onClick = vi.fn();
+  render(<Button variant="primary" onClick={onClick}>Run</Button>);
+  await userEvent.click(screen.getByRole("button", { name: "Run" }));
+  expect(onClick).toHaveBeenCalledOnce();
+});
+
+test("Menu opens and fires the selected item", async () => {
+  const onSelect = vi.fn();
+  render(
+    <Menu items={[{ label: "Rename", onSelect }]}>
+      <button>More</button>
+    </Menu>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "More" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+  expect(onSelect).toHaveBeenCalledOnce();
+});
+
+test("spring constants", () => {
+  expect(spring).toEqual({ type: "spring", stiffness: 400, damping: 35 });
+});

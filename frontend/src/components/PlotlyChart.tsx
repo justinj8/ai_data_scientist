@@ -40,7 +40,7 @@ export function PlotlyChart({ figure, height = 320 }: { figure: PlotlyFigure; he
         autosize: true,
         paper_bgcolor: "rgba(0,0,0,0)",
         plot_bgcolor: "rgba(0,0,0,0)",
-        font: { family: "Schibsted Grotesk, system-ui, sans-serif", size: 12, color: ink },
+        font: { family: "-apple-system, BlinkMacSystemFont, SF Pro Text, Inter, sans-serif", size: 12, color: ink },
         colorway: COLORWAY,
         margin: { l: 56, r: 16, t: 44, b: 48, ...((figure.layout?.margin as object) ?? {}) },
         xaxis: { gridcolor: rule, zerolinecolor: rule, ...((figure.layout?.xaxis as object) ?? {}) },
