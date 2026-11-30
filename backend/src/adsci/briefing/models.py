@@ -14,12 +14,16 @@ FindingKind = Literal["trend", "seasonality", "anomalies", "group_difference", "
 
 @dataclass
 class TableFrame:
-    """One table of a workspace. ``df`` may be a sample of a larger table of ``total_rows`` rows."""
+    """One table of a workspace. ``df`` may be a sample of a larger table of ``total_rows`` rows.
+
+    ``total_rows`` 0 means unknown. ``truncated`` marks a frame known to be cut short (a row limit was hit) even
+    when the true total is unknown or under-reported, so the planner treats it as a sample."""
 
     source: str
     table: str
     df: pd.DataFrame
     total_rows: int
+    truncated: bool = False
 
 
 class Finding(BaseModel):

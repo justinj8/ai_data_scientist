@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 PREF_AI_BRIEFING = "ai_briefing"
 MAX_TABLES = 4
 LOAD_ROWS = 200_000
+REWORD_TIMEOUT_S = 60.0  # a slow or hung provider falls back to templates instead of holding "running"
 MAX_ERROR_CHARS = 300
 
 TableKey = tuple[str, str, int | None]  # (source, table, row count)
@@ -129,6 +130,8 @@ class BriefingRunner:
         if not tables or self._closing:
             return False
         fp = _fingerprint(tables)
+        if stored is not None and self._load_briefing(wid, stored[1]) is None:
+            stored = None  # unreadable (another version wrote it): rebuild it as if missing
         if not force and ((stored and stored[0] == fp) or self._errors.get(wid, ("",))[0] == fp):
             return False
         self._errors.pop(wid, None)
@@ -187,11 +190,13 @@ class BriefingRunner:
 
     def _stored(self, wid: str) -> Briefing | None:
         row = self.store.briefing(wid)
-        if row is None:
-            return None
+        return None if row is None else self._load_briefing(wid, row[1])
+
+    @staticmethod
+    def _load_briefing(wid: str, data: dict) -> Briefing | None:
         try:
-            return Briefing.model_validate(row[1])
-        except ValidationError as e:  # written by another version: rebuilt on the next schedule with force
+            return Briefing.model_validate(data)
+        except ValidationError as e:  # written by another version: schedule treats it as missing and rebuilds
             log.warning("briefing: stored briefing of %s could not be loaded: %s", wid, e)
             return None
 
@@ -210,7 +215,10 @@ class BriefingRunner:
             except Exception as e:  # noqa: BLE001 - one unreadable table must not sink the briefing
                 log.info("briefing: table %s.%s skipped: %s", source, table, e)
                 continue
-            frames.append(TableFrame(source, table, df, rows or 0))
+            # A frame that hit the limit while the reported count is missing or no larger (an estimate, or an
+            # engine without counts) is cut short: the planner must treat it as a sample of unknown size.
+            truncated = len(df) >= LOAD_ROWS and (rows is None or rows <= len(df))
+            frames.append(TableFrame(source, table, df, 0 if truncated else (rows or 0), truncated=truncated))
         if picked and not frames:
             raise RuntimeError("none of the tables could be read.")
         return frames
@@ -233,7 +241,12 @@ class BriefingRunner:
                 resolved = await self._resolve(session.model_key)
                 if resolved is not None:
                     adapter, model = resolved
-                    headline, worded, used = await reword(findings, headline, adapter, model)
+                    try:
+                        headline, worded, used = await asyncio.wait_for(
+                            reword(findings, headline, adapter, model), REWORD_TIMEOUT_S)
+                    except TimeoutError:
+                        log.info("briefing: model rewording timed out after %ss; using templates", REWORD_TIMEOUT_S)
+                        worded, used = {}, False
                     if used:
                         findings = [f.model_copy(update={"title": worded[f.id][0], "text": worded[f.id][1]})
                                     for f in findings]

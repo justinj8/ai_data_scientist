@@ -540,18 +540,29 @@ def _ab(t: TableFrame, df: pd.DataFrame, r: Roles, setup: tuple[str, str] | None
 
 
 def _is_sampled(t: TableFrame) -> bool:
-    """total_rows == 0 means unknown: assume the frame is the whole table."""
+    """A frame cut short (``truncated``) or smaller than a known ``total_rows``. total_rows == 0 without
+    ``truncated`` means unknown: assume the frame is the whole table."""
+    return t.truncated or t.total_rows > len(t.df)
+
+
+def _total_known(t: TableFrame) -> bool:
     return t.total_rows > len(t.df)
 
 
 def _sample_note(t: TableFrame) -> str:
-    return f"Based on the first {len(t.df):,} of {t.total_rows:,} rows."
+    if _total_known(t):
+        return f"Based on the first {len(t.df):,} of {t.total_rows:,} rows."
+    return f"Based on the first {len(t.df):,} rows of a larger table."
+
+
+def _sample_metrics(t: TableFrame) -> dict:
+    return {"sample_rows": len(t.df), **({"total_rows": t.total_rows} if _total_known(t) else {})}
 
 
 def _add_sample_note(f: Finding, t: TableFrame) -> Finding:
     return f.model_copy(update={
         "text": f"{f.text} {_sample_note(t)}",
-        "metrics": {**f.metrics, "sample_rows": len(t.df), "total_rows": t.total_rows},
+        "metrics": {**f.metrics, **_sample_metrics(t)},
     })
 
 
@@ -585,7 +596,7 @@ def _data_quality(prepared: list[tuple[TableFrame, pd.DataFrame]]) -> list[Findi
         metrics={"warning_count": n, "severe": severe},
         evidence={"warnings": [{"table": t.table, "column": w.column, "kind": w.kind, "message": w.message}
                                for t, w in top],
-                  "samples": [{"table": t.table, "sample_rows": len(t.df), "total_rows": t.total_rows}
+                  "samples": [{"table": t.table, **_sample_metrics(t)}
                               for t in sampled]},
         chart=None, importance=0.55 if severe else 0.05, source=first.source, table=first.table,
         method="profile warnings",

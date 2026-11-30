@@ -187,3 +187,34 @@ def test_data_changed_during_a_build_is_rebuilt_without_polling(client, monkeypa
     want = runner_mod.fingerprint(s)
     stored = poll(lambda: client.app.state.store.briefing(wid), until=lambda b: b is not None and b[0] == want)
     assert {f["table"] for f in stored[1]["findings"]} == {"small", "other"}
+
+
+def test_a_hung_model_falls_back_to_templates(client, monkeypatch):
+    import asyncio
+
+    import adsci.briefing.runner as runner_mod
+
+    monkeypatch.setattr(runner_mod, "REWORD_TIMEOUT_S", 0.3)
+
+    class Hung:
+        async def complete_json(self, **kw):
+            await asyncio.sleep(3600)
+
+    async def resolve(key):
+        return Hung(), ModelInfo(id="fake-model", provider="fake", family="other", display_name="Fake")
+
+    client.app.state.models.resolve = resolve
+    wid = _wid(client)
+    _upload_small(client, wid)
+    st = poll(_briefing(client, wid), until=_done, timeout=15)
+    assert st["state"] == "ready" and st["briefing"]["worded_by"] == "template" and st["briefing"]["model_id"] is None
+
+
+def test_an_unreadable_stored_briefing_is_rebuilt(client):
+    wid = _wid(client)
+    _upload_small(client, wid)
+    st = poll(_briefing(client, wid), until=_done)
+    fp = st["briefing"]["fingerprint"]
+    client.app.state.store.put_briefing(wid, fp, {"written_by": "another version"})
+    st = poll(_briefing(client, wid), until=lambda s: s["state"] == "ready", timeout=15)
+    assert st["briefing"]["fingerprint"] == fp

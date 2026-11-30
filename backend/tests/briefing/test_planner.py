@@ -208,3 +208,18 @@ def test_sampled_table_data_quality_note():
     [f] = plan_findings([TableFrame("db", "t", df, 1_250_000)])
     assert f.kind == "data_quality" and f.text.endswith("Based on the first 50 of 1,250,000 rows.")
     assert ground(f"{f.title} {f.text}", [f.metrics, f.evidence], "") == []
+
+
+def test_truncated_table_with_unknown_total_is_sampled(sample):
+    from adsci.briefing.planner import _is_sampled
+
+    orders = pd.read_csv(sample.dir / "orders.csv").head(30_000)
+    t = TableFrame("db", "orders", orders, 0, truncated=True)
+    assert _is_sampled(t)
+    fs = plan_findings([t])
+    assert fs and not {"trend", "anomalies"} & {f.kind for f in fs}
+    for f in fs:
+        if f.kind != "data_quality":
+            assert f.text.endswith("Based on the first 30,000 rows of a larger table.")
+            assert f.metrics["sample_rows"] == 30_000 and "total_rows" not in f.metrics
+        assert not ground(f.title, [f.metrics, f.evidence], "") and not ground(f.text, [f.metrics, f.evidence], "")
