@@ -41,11 +41,12 @@ function reduce(w: WorkspaceState, a: WorkspaceAction): WorkspaceState {
   switch (a.type) {
     case "view":
       return w.view === a.view ? w : { ...w, view: a.view };
-    case "event":
-      return { ...w, thread: threadReducer(w.thread, a) };
+    case "event": {
+      const thread = threadReducer(w.thread, a);
+      return thread === w.thread ? w : { ...w, thread };
+    }
     case "ask":
-      // A local thread now exists; a late history fetch must not replace it.
-      return { ...w, hydrated: true, thread: threadReducer(w.thread, a) };
+      return { ...w, thread: threadReducer(w.thread, a) };
     case "hydrate":
       if (w.hydrated || w.streaming) return w;
       return { ...w, hydrated: true, thread: threadReducer(w.thread, a) };
@@ -81,6 +82,7 @@ export function createWorkspaceStore(): WorkspaceStore {
       return () => void listeners.delete(fn);
     },
     setActive(wid) {
+      if (wid) writeLastWorkspace(wid);
       if (state.activeId !== wid) set({ ...state, activeId: wid });
     },
     dispatch(wid, action) {

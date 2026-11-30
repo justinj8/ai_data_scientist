@@ -30,6 +30,40 @@ describe("workspace store", () => {
     expect(s.getWorkspace("A").thread.turns).toHaveLength(1);
   });
 
+  test("ask then hydrate puts history before the local turn", () => {
+    const s = createWorkspaceStore();
+    const q = { id: "1", question: "old", model_id: "m", steps: [], answer: "x" };
+    s.dispatch("A", { type: "ask", question: "new" });
+    s.dispatch("A", { type: "hydrate", questions: [q] });
+    expect(s.getWorkspace("A").thread.turns.map((t) => t.question)).toEqual(["old", "new"]);
+    expect(s.getWorkspace("A").hydrated).toBe(true);
+  });
+
+  test("hydrate twice does not duplicate", () => {
+    const s = createWorkspaceStore();
+    const q = { id: "1", question: "old", model_id: "m", steps: [], answer: "x" };
+    s.dispatch("A", { type: "ask", question: "new" });
+    s.dispatch("A", { type: "hydrate", questions: [q] });
+    s.dispatch("A", { type: "hydrate", questions: [q] });
+    expect(s.getWorkspace("A").thread.turns).toHaveLength(2);
+  });
+
+  test("a no-op event does not notify", () => {
+    const s = createWorkspaceStore();
+    s.dispatch("A", { type: "ask", question: "q" });
+    const fn = vi.fn();
+    s.subscribe(fn);
+    s.dispatch("A", { type: "event", event: { type: "usage", usage: { input_tokens: 1, output_tokens: 1, billed_to: "x" }, model_id: "m" } });
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  test("setActive remembers the workspace", () => {
+    localStorage.clear();
+    const s = createWorkspaceStore();
+    s.setActive("W9");
+    expect(readLastWorkspace()).toBe("W9");
+  });
+
   test("view is remembered per workspace", () => {
     const s = createWorkspaceStore();
     s.dispatch("A", { type: "view", view: "board" });

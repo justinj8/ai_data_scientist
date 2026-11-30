@@ -36,17 +36,21 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
       return {
         turns: [...s.turns, { id: localId(), question: a.question, status: "running", provisional: "" }],
       };
-    case "hydrate":
-      return {
-        turns: a.questions.map((r) => ({
+    case "hydrate": {
+      // Merge: saved turns go first; turns already present (by id) and live local turns are kept in order.
+      const have = new Set(s.turns.map((t) => t.id));
+      const history = a.questions
+        .filter((r) => !have.has(r.id))
+        .map((r) => ({
           id: r.id,
           question: r.question,
           status: "done" as const,
           provisional: "",
           answer: r.answer,
           record: r,
-        })),
-      };
+        }));
+      return history.length === 0 ? s : { turns: [...history, ...s.turns] };
+    }
     case "event":
       switch (a.event.type) {
         case "text_delta": {
