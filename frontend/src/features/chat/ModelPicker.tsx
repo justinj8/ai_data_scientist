@@ -1,5 +1,22 @@
+import * as Select from "@radix-ui/react-select";
 import { useQuery } from "@tanstack/react-query";
+import { Check, ChevronDown } from "lucide-react";
 import { api } from "../../api/client";
+
+const ITEM =
+  "relative flex cursor-default select-none items-center gap-2 rounded-control py-1.5 pr-3 pl-7 outline-none data-[disabled]:opacity-40 data-[highlighted]:bg-accent data-[highlighted]:text-white [&[data-highlighted]_.detail]:text-white/75";
+
+function Item({ value, label, detail, disabled }: { value: string; label: string; detail?: string; disabled?: boolean }) {
+  return (
+    <Select.Item value={value} disabled={disabled} className={ITEM}>
+      <Select.ItemIndicator className="absolute left-2 inline-flex">
+        <Check size={14} strokeWidth={2} />
+      </Select.ItemIndicator>
+      <Select.ItemText>{label}</Select.ItemText>
+      {detail && <span className="detail ml-auto pl-4 text-[12px] text-tertiary">{detail}</span>}
+    </Select.Item>
+  );
+}
 
 /** Choose the model: the four latest-model choices, plus every tool-capable model from connected providers. */
 export function ModelPicker({
@@ -14,38 +31,60 @@ export function ModelPicker({
   const models = useQuery({ queryKey: ["models"], queryFn: api.models, staleTime: 60_000 });
   const all = useQuery({ queryKey: ["models-all"], queryFn: api.allModels, staleTime: 60_000 });
   const choices = models.data?.choices ?? [];
-  const current = choices.find((c) => c.key === value);
+  const others = all.data?.models ?? [];
+  const known = choices.some((c) => c.key === value) || others.some((m) => m.id === value);
   const noneAvailable = choices.length > 0 && !choices.some((c) => c.available);
 
   return (
     <div className="flex items-center gap-2">
-      <label htmlFor="model-picker" className="sr-only">Model</label>
-      <select
-        id="model-picker"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="max-w-[16rem] rounded-md border border-rule bg-surface px-2 py-1.5 text-sm"
-      >
-        {choices.map((c) => (
-          <option key={c.key} value={c.key} disabled={!c.available}>
-            {c.label} ({c.model.id}){c.available ? "" : " — needs credentials"}
-            {c.billed_to && c.billed_to !== "api_key" ? " — plan" : ""}
-          </option>
-        ))}
-        {(all.data?.models.length ?? 0) > 0 && (
-          <optgroup label="Other models">
-            {all.data!.models.map((m) => (
-              <option key={m.id} value={m.id}>{m.display_name === m.id ? m.id : `${m.display_name} (${m.id})`}</option>
-            ))}
-          </optgroup>
-        )}
-        {!current && !choices.length && <option value={value}>{value}</option>}
-      </select>
       {noneAvailable && (
-        <button type="button" onClick={onOpenSettings} className="text-sm font-medium text-accent">
+        <button type="button" onClick={onOpenSettings} className="text-[13px] font-medium text-accent">
           Add a model
         </button>
       )}
+      <Select.Root value={value} onValueChange={onChange}>
+        <Select.Trigger
+          aria-label="Model"
+          className="inline-flex h-7 max-w-[15rem] items-center gap-1 rounded-control px-2 text-[13px] text-secondary outline-none transition-colors duration-150 hover:bg-fill hover:text-label data-[state=open]:bg-fill data-[state=open]:text-label"
+        >
+          <span className="truncate">
+            <Select.Value placeholder="Choose a model" />
+          </span>
+          <Select.Icon className="shrink-0">
+            <ChevronDown size={14} strokeWidth={1.75} />
+          </Select.Icon>
+        </Select.Trigger>
+        <Select.Portal>
+          <Select.Content
+            position="popper"
+            align="end"
+            sideOffset={6}
+            className="material hairline shadow-float z-50 max-h-[min(420px,var(--radix-select-content-available-height))] min-w-[240px] overflow-hidden rounded-card text-[13px] text-label"
+            style={{ animation: "ui-pop-in 120ms ease-out" }}
+          >
+            <Select.Viewport className="p-1">
+              {choices.map((c) => (
+                <Item
+                  key={c.key}
+                  value={c.key}
+                  label={c.label}
+                  disabled={!c.available}
+                  detail={c.available ? (c.billed_to && c.billed_to !== "api_key" ? "Plan" : c.model.id) : "Needs credentials"}
+                />
+              ))}
+              {others.length > 0 && (
+                <Select.Group>
+                  <Select.Label className="px-7 pt-2 pb-1 text-[11px] font-semibold text-tertiary">Other models</Select.Label>
+                  {others.map((m) => (
+                    <Item key={m.id} value={m.id} label={m.display_name} detail={m.display_name === m.id ? undefined : m.id} />
+                  ))}
+                </Select.Group>
+              )}
+              {!known && <Item value={value} label={value} />}
+            </Select.Viewport>
+          </Select.Content>
+        </Select.Portal>
+      </Select.Root>
     </div>
   );
 }

@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import type { TableTarget } from "../../App";
+import type { InspectTarget } from "../../state/workspaces";
 import { api } from "../../api/client";
 import { PlotlyChart } from "../../components/PlotlyChart";
 
 const SEVERE = new Set(["high_missing", "possible_leakage", "duplicates"]);
 
-export function OverviewView({ sessionId, target }: { sessionId: string; target: TableTarget | null }) {
+export function OverviewView({ sessionId, target }: { sessionId: string; target: InspectTarget | null }) {
   const q = useQuery({
     queryKey: ["overview", sessionId, target?.source, target?.table],
     queryFn: () => api.getOverview(sessionId, target!.source, target!.table),
@@ -14,7 +14,7 @@ export function OverviewView({ sessionId, target }: { sessionId: string; target:
     staleTime: 5 * 60_000,
   });
   if (!target) {
-    return <p className="p-4 text-sm text-ink-3">Select a table on the left to see its overview: size, data quality and distributions.</p>;
+    return <p className="p-4 text-sm text-ink-3">Choose a table under Data to see its size, data quality and distributions.</p>;
   }
   if (q.isLoading) {
     return <p className="flex items-center gap-2 p-4 text-sm text-ink-3"><Loader2 size={15} className="animate-spin" /> Profiling {target.table}…</p>;

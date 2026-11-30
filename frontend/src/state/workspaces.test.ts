@@ -97,6 +97,31 @@ describe("workspace store", () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
+  test("remove aborts the stream, drops the state and clears the active id", () => {
+    const s = createWorkspaceStore();
+    const c = new AbortController();
+    s.setActive("A");
+    s.dispatch("A", { type: "view", view: "board" });
+    s.dispatch("A", { type: "stream", controller: c });
+    s.remove("A");
+    expect(c.signal.aborted).toBe(true);
+    expect(s.getState().workspaces.A).toBeUndefined();
+    expect(s.getState().activeId).toBeNull();
+    expect(s.getWorkspace("A").view).toBe("briefing");
+  });
+
+  test("remove leaves another active workspace alone", () => {
+    const s = createWorkspaceStore();
+    s.dispatch("A", { type: "view", view: "ask" });
+    s.setActive("B");
+    s.remove("A");
+    expect(s.getState().activeId).toBe("B");
+    const fn = vi.fn();
+    s.subscribe(fn);
+    s.remove("unknown");
+    expect(fn).not.toHaveBeenCalled();
+  });
+
   test("setActive tracks the active workspace", () => {
     const s = createWorkspaceStore();
     expect(s.getState().activeId).toBeNull();

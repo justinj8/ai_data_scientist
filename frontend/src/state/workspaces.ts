@@ -64,6 +64,8 @@ export type WorkspaceStore = {
   subscribe: (fn: () => void) => () => void;
   setActive: (wid: string | null) => void;
   dispatch: (wid: string, action: WorkspaceAction) => void;
+  /** Forget a deleted workspace: abort its stream, drop its state, and clear it if it was active. */
+  remove: (wid: string) => void;
   getWorkspace: (wid: string) => WorkspaceState;
 };
 
@@ -90,6 +92,14 @@ export function createWorkspaceStore(): WorkspaceStore {
       const next = reduce(cur, action);
       if (next === cur) return;
       set({ ...state, workspaces: { ...state.workspaces, [wid]: next } });
+    },
+    remove(wid) {
+      const known = wid in state.workspaces;
+      if (!known && state.activeId !== wid) return;
+      state.workspaces[wid]?.streaming?.abort();
+      const workspaces = { ...state.workspaces };
+      delete workspaces[wid];
+      set({ activeId: state.activeId === wid ? null : state.activeId, workspaces });
     },
     getWorkspace,
   };

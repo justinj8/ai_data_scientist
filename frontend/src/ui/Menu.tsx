@@ -20,12 +20,29 @@ function itemClass(destructive?: boolean) {
 }
 
 /** Click-triggered menu. `children` is the trigger element. */
-export function Menu({ items, children, align = "end" }: { items: MenuItem[]; children: ReactNode; align?: "start" | "center" | "end" }) {
+export function Menu({
+  items,
+  children,
+  align = "end",
+  onCloseAutoFocus,
+}: {
+  items: MenuItem[];
+  children: ReactNode;
+  align?: "start" | "center" | "end";
+  /** Call `event.preventDefault()` to keep focus where an item's action moved it. */
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
   return (
     <Dropdown.Root>
       <Dropdown.Trigger asChild>{children}</Dropdown.Trigger>
       <Dropdown.Portal>
-        <Dropdown.Content align={align} sideOffset={6} className={CONTENT} style={{ animation: "ui-pop-in 120ms ease-out" }}>
+        <Dropdown.Content
+          align={align}
+          sideOffset={6}
+          onCloseAutoFocus={onCloseAutoFocus}
+          className={CONTENT}
+          style={{ animation: "ui-pop-in 120ms ease-out" }}
+        >
           {items.map((it) => (
             <Dropdown.Item key={it.label} disabled={it.disabled} onSelect={it.onSelect} className={itemClass(it.destructive)}>
               {it.icon}

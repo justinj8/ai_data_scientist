@@ -1,0 +1,258 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import type { Insight, SourceOut, Workspace } from "../api/types";
+import { createWorkspaceStore, WorkspaceStoreProvider, type View, type WorkspaceStore } from "../state/workspaces";
+import { AppShell, type ViewComponents } from "./AppShell";
+
+vi.mock("../api/client", () => ({
+  api: {
+    listWorkspaces: vi.fn(),
+    createWorkspace: vi.fn(),
+    updateWorkspace: vi.fn(),
+    duplicateWorkspace: vi.fn(),
+    deleteWorkspace: vi.fn(),
+    getSchema: vi.fn(),
+    getInsights: vi.fn(),
+    uploadFile: vi.fn(),
+    loadSample: vi.fn(),
+    reconnectSource: vi.fn(),
+    removeSource: vi.fn(),
+    models: vi.fn(),
+    allModels: vi.fn(),
+    credentials: vi.fn(),
+    testConnection: vi.fn(),
+    addConnection: vi.fn(),
+  },
+}));
+
+import { api } from "../api/client";
+const mocked = vi.mocked(api);
+
+const ws = (id: string, name: string, model_key: string | null = null): Workspace => ({
+  id,
+  name,
+  created_at: "2026-11-20T10:00:00Z",
+  updated_at: "2026-11-20T10:00:00Z",
+  model_key,
+});
+
+const ORDERS: SourceOut = {
+  name: "files",
+  kind: "file",
+  status: "ok",
+  tables: [{ name: "orders", columns: [], row_count: 71630 }],
+};
+
+const model = (key: "opus" | "sonnet", label: string) => ({
+  key,
+  label,
+  available: true,
+  model: { id: `claude-${key}`, provider: "anthropic" as const, family: key, display_name: label, supports_tools: true },
+});
+
+const stubViews: ViewComponents = {
+  briefing: () => <p>Briefing content</p>,
+  ask: () => <p>Ask content</p>,
+  board: () => <p>Board content</p>,
+};
+
+let user: ReturnType<typeof userEvent.setup>;
+let store: WorkspaceStore;
+
+beforeAll(() => {
+  // Radix Select needs these in jsdom.
+  Element.prototype.scrollIntoView ??= () => {};
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.releasePointerCapture ??= () => {};
+});
+
+beforeEach(() => {
+  user = userEvent.setup();
+  localStorage.clear();
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function renderShell(opts: { schema?: SourceOut[]; insights?: Insight[]; workspaces?: Workspace[]; narrow?: boolean } = {}) {
+  const workspaces = opts.workspaces ?? [ws("W1", "Retail", "opus"), ws("W2", "Churn")];
+  mocked.listWorkspaces.mockResolvedValue({ workspaces });
+  mocked.getSchema.mockResolvedValue({ sources: opts.schema ?? [ORDERS] });
+  mocked.getInsights.mockResolvedValue({ insights: opts.insights ?? [] });
+  mocked.models.mockResolvedValue({ default: "opus", choices: [model("opus", "Claude Opus"), model("sonnet", "Claude Sonnet")] });
+  mocked.allModels.mockResolvedValue({ models: [] });
+  mocked.updateWorkspace.mockImplementation(async (wid, patch) => ({ ...ws(wid, "Retail"), ...patch }));
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((q: string) => ({
+      matches: !!opts.narrow && q.includes("max-width"),
+      media: q,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  );
+  store = createWorkspaceStore();
+  store.setActive(workspaces[0]?.id ?? null);
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <WorkspaceStoreProvider store={store}>
+        <AppShell views={stubViews} />
+      </WorkspaceStoreProvider>
+    </QueryClientProvider>,
+  );
+}
+
+const view = (): View => store.getWorkspace(store.getState().activeId!).view;
+
+test("tabs switch the view and support arrow keys", async () => {
+  renderShell();
+  await user.click(screen.getByRole("tab", { name: "Board" }));
+  expect(screen.getByRole("tab", { name: "Board" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByText("Board content")).toBeInTheDocument();
+  await user.keyboard("{ArrowLeft}");
+  expect(screen.getByRole("tab", { name: "Ask" })).toHaveFocus();
+  expect(view()).toBe("ask");
+  await user.keyboard("{End}");
+  expect(screen.getByRole("tab", { name: "Board" })).toHaveFocus();
+  await user.keyboard("{ArrowRight}");
+  expect(screen.getByRole("tab", { name: "Briefing" })).toHaveFocus();
+});
+
+test("only the selected tab is in the tab order", () => {
+  renderShell();
+  const tabs = screen.getAllByRole("tab");
+  expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1"]);
+  expect(screen.getByRole("tablist")).toBeInTheDocument();
+  expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", tabs[0].id);
+});
+
+test("Ctrl+number switches tabs", async () => {
+  renderShell();
+  await user.keyboard("{Control>}2{/Control}");
+  expect(view()).toBe("ask");
+  await user.keyboard("{Control>}3{/Control}");
+  expect(view()).toBe("board");
+  await user.keyboard("{Control>}1{/Control}");
+  expect(view()).toBe("briefing");
+});
+
+test("unavailable source shows Reconnect", async () => {
+  renderShell({ schema: [{ name: "pg", kind: "database", status: "unavailable", error: "timeout", tables: [] }] });
+  expect(await screen.findByText("Unavailable")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /reconnect/i })).toBeInTheDocument();
+});
+
+test("reconnect sends the new password", async () => {
+  mocked.reconnectSource.mockResolvedValue({ name: "pg", tables: [] });
+  renderShell({ schema: [{ name: "pg", kind: "database", status: "unavailable", error: "password authentication failed", tables: [] }] });
+  await user.click(await screen.findByRole("button", { name: /reconnect/i }));
+  const dialog = await screen.findByRole("dialog", { name: "Reconnect pg" });
+  expect(within(dialog).getByText("password authentication failed")).toBeInTheDocument();
+  await user.type(within(dialog).getByLabelText("Password"), "s3cret");
+  await user.click(within(dialog).getByRole("button", { name: "Reconnect" }));
+  await waitFor(() => expect(mocked.reconnectSource).toHaveBeenCalledWith("W1", "pg", "s3cret"));
+});
+
+test("tables list their row counts and open the inspector", async () => {
+  renderShell();
+  const row = await screen.findByRole("button", { name: /orders/ });
+  expect(within(row).getByText("71,630")).toBeInTheDocument();
+  await user.click(row);
+  expect(store.getWorkspace("W1").inspector).toEqual({ source: "files", table: "orders" });
+});
+
+test("workspaces list switches the active workspace", async () => {
+  renderShell();
+  const nav = screen.getByRole("navigation", { name: "Sidebar" });
+  await user.click(await within(nav).findByRole("button", { name: "Churn" }));
+  expect(store.getState().activeId).toBe("W2");
+  expect(within(nav).getByRole("button", { name: "Churn" })).toHaveAttribute("aria-current", "true");
+});
+
+test("pinned items open the board focused on the card", async () => {
+  const insight: Insight = {
+    id: "i1",
+    title: "Revenue by region",
+    block: { type: "text", text: "x", format: "plain" },
+    order: 0,
+    created_at: "2026-11-20T10:00:00Z",
+  };
+  renderShell({ insights: [insight] });
+  await user.click(await screen.findByRole("button", { name: "Revenue by region" }));
+  expect(view()).toBe("board");
+  expect(store.getWorkspace("W1").focusInsight).toBe("i1");
+});
+
+test("rename edits the name inline", async () => {
+  renderShell();
+  await user.click(await screen.findByRole("button", { name: /workspace menu/i }));
+  await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+  const input = await screen.findByRole("textbox", { name: "Workspace name" });
+  await user.clear(input);
+  await user.type(input, "Retail 2026{Enter}");
+  await waitFor(() => expect(mocked.updateWorkspace).toHaveBeenCalledWith("W1", { name: "Retail 2026" }));
+});
+
+test("rename is cancelled with Escape", async () => {
+  renderShell();
+  await user.click(await screen.findByRole("button", { name: /workspace menu/i }));
+  await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+  const input = await screen.findByRole("textbox", { name: "Workspace name" });
+  await user.type(input, "zzz{Escape}");
+  expect(screen.queryByRole("textbox", { name: "Workspace name" })).not.toBeInTheDocument();
+  expect(mocked.updateWorkspace).not.toHaveBeenCalled();
+});
+
+test("delete confirms in a sheet, then switches to another workspace", async () => {
+  mocked.deleteWorkspace.mockResolvedValue(undefined);
+  renderShell();
+  const c = new AbortController();
+  act(() => store.dispatch("W1", { type: "stream", controller: c }));
+  await user.click(await screen.findByRole("button", { name: /workspace menu/i }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Delete “Retail”?" });
+  mocked.listWorkspaces.mockResolvedValue({ workspaces: [ws("W2", "Churn")] });
+  await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(store.getState().activeId).toBe("W2"));
+  expect(mocked.deleteWorkspace).toHaveBeenCalledWith("W1");
+  expect(c.signal.aborted).toBe(true);
+});
+
+test("deleting the last workspace creates a new one", async () => {
+  mocked.deleteWorkspace.mockResolvedValue(undefined);
+  mocked.createWorkspace.mockResolvedValue(ws("W9", "Untitled"));
+  renderShell({ workspaces: [ws("W1", "Retail")] });
+  await user.click(await screen.findByRole("button", { name: /workspace menu/i }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+  mocked.listWorkspaces.mockResolvedValue({ workspaces: [] });
+  await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(store.getState().activeId).toBe("W9"));
+});
+
+test("model picker saves the choice on the workspace", async () => {
+  renderShell();
+  const trigger = await screen.findByRole("combobox", { name: "Model" });
+  await waitFor(() => expect(trigger).toHaveTextContent("Claude Opus"));
+  await user.click(trigger);
+  await user.click(await screen.findByRole("option", { name: /Claude Sonnet/ }));
+  await waitFor(() => expect(mocked.updateWorkspace).toHaveBeenCalledWith("W1", { model_key: "sonnet" }));
+});
+
+test("below 900 px the sidebar is an overlay opened from the toolbar", async () => {
+  renderShell({ narrow: true });
+  expect(screen.queryByRole("navigation", { name: "Sidebar" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Show sidebar" }));
+  const dialog = await screen.findByRole("dialog", { name: "Sidebar" });
+  expect(within(dialog).getByText("Workspaces")).toBeInTheDocument();
+});
+
+test("wide layouts have no sidebar toggle", () => {
+  renderShell();
+  expect(screen.queryByRole("button", { name: "Show sidebar" })).not.toBeInTheDocument();
+  expect(screen.getByRole("navigation", { name: "Sidebar" })).toBeInTheDocument();
+});

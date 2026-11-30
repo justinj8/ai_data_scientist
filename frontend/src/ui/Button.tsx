@@ -1,12 +1,13 @@
 import { forwardRef, type ButtonHTMLAttributes } from "react";
 
-export type ButtonVariant = "primary" | "secondary" | "plain";
+export type ButtonVariant = "primary" | "secondary" | "plain" | "destructive";
 export type ButtonSize = "sm" | "md";
 
 const VARIANT: Record<ButtonVariant, string> = {
   primary: "bg-accent text-white hover:brightness-110 active:brightness-95",
   secondary: "bg-fill text-label hover:brightness-95 active:brightness-90",
   plain: "bg-transparent text-accent hover:bg-fill",
+  destructive: "bg-red text-white hover:brightness-110 active:brightness-95",
 };
 const SIZE: Record<ButtonSize, string> = {
   sm: "h-7 px-3 text-[12px] leading-4",
