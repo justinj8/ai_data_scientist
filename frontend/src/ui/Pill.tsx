@@ -5,7 +5,7 @@ export type PillTone = "neutral" | "accent" | "green" | "orange" | "red";
 const TONE: Record<PillTone, string> = {
   neutral: "bg-fill text-secondary",
   accent: "bg-accent/15 text-accent",
-  green: "bg-green-fill text-green",
+  green: "bg-[var(--green-tint)] text-green",
   orange: "bg-orange/15 text-orange",
   red: "bg-red/15 text-red",
 };

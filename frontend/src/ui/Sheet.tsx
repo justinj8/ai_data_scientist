@@ -20,7 +20,7 @@ export function Sheet({ open, onOpenChange, title, description, children }: Shee
           style={{ animation: "ui-fade-in 200ms ease-out" }}
         />
         <Dialog.Content
-          className="material hairline shadow-float fixed bottom-0 left-1/2 z-50 flex max-h-[88vh] w-full max-w-[720px] flex-col rounded-t-sheet bg-raised text-label outline-none sm:bottom-auto sm:top-[8vh] sm:rounded-sheet"
+          className="material hairline shadow-float fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[88vh] w-full max-w-[720px] flex-col rounded-t-sheet bg-raised text-label outline-none sm:bottom-auto sm:top-[8vh] sm:rounded-sheet"
           style={{ animation: "ui-sheet-in 240ms cubic-bezier(0.2, 0.9, 0.3, 1)" }}
         >
           <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-2">

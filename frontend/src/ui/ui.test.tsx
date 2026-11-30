@@ -40,6 +40,13 @@ test("Sheet renders an accessible dialog title", () => {
   expect(screen.getByRole("dialog", { name: "Revenue" })).toBeInTheDocument();
 });
 
+test("Sheet content is centred statically, not via animation transform", () => {
+  render(<Sheet open title="Revenue" onOpenChange={() => {}}>x</Sheet>);
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toHaveClass("inset-x-0", "mx-auto");
+  expect(dialog).not.toHaveClass("left-1/2");
+});
+
 test("Button variants and click", async () => {
   const onClick = vi.fn();
   render(<Button variant="primary" onClick={onClick}>Run</Button>);
