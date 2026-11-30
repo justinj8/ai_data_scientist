@@ -8,13 +8,16 @@ import { toast } from "sonner";
 import { api } from "../api/client";
 import { useTheme } from "../hooks/useTheme";
 import { useDataActions } from "../shell/useDataActions";
-import { useWorkspaces, useWorkspaceModel, WORKSPACES_KEY } from "../shell/workspaceQueries";
+import { usePatchWorkspace, useWorkspaces, useWorkspaceModel, WORKSPACES_KEY } from "../shell/workspaceQueries";
 import { useWorkspaceStoreApi, type InspectTarget } from "../state/workspaces";
 import { buildCommands, filterCommands, type Command, type CommandGroup } from "./commands";
 import { onOpenPalette } from "./openPalette";
 
 const ICON: Record<CommandGroup, LucideIcon> = { Ask: Sparkles, Actions: Zap, Workspaces: Layers, Tables: Table2, Models: Cpu };
 const STROKE = { size: 16, strokeWidth: 1.75 } as const;
+
+/** Commands that put focus somewhere themselves: the composer, a sheet, the inspector, a file picker. */
+const MOVES_FOCUS = (cmd: Command) => cmd.group === "Ask" || cmd.group === "Tables" || ["settings", "upload", "connect"].includes(cmd.id);
 
 function download(url: string) {
   const a = document.createElement("a");
@@ -42,7 +45,8 @@ export function CommandPalette({ wid, onOpenSettings }: { wid: string; onOpenSet
   const data = useDataActions(wid);
   const workspaces = useWorkspaces();
   const models = useQuery({ queryKey: ["models"], queryFn: api.models, staleTime: 60_000 });
-  const { model, setModel } = useWorkspaceModel(wid);
+  const { model } = useWorkspaceModel(wid);
+  const patch = usePatchWorkspace();
 
   useEffect(() => onOpenPalette(() => {
     setQuery("");
@@ -98,12 +102,15 @@ export function CommandPalette({ wid, onOpenSettings }: { wid: string; onOpenSet
         useModel: (key) => {
           const previous = model;
           const label = models.data?.choices.find((c) => c.key === key)?.label ?? key;
-          setModel(key);
-          toast(`Using ${label}`, { action: { label: "Undo", onClick: () => setModel(previous) } });
+          patch.mutate({ wid, patch: { model_key: key } });
+          // Patch directly: a guarded setter from this render would still see the old model and do nothing.
+          toast(`Using ${label}`, {
+            action: { label: "Undo", onClick: () => patch.mutate({ wid, patch: { model_key: previous } }) },
+          });
         },
       },
     });
-  }, [data, workspaces.data, models.data, model, setModel, wid, qc, store, theme.toggle, onOpenSettings]);
+  }, [data, workspaces.data, models.data, model, patch, wid, qc, store, theme.toggle, onOpenSettings]);
 
   const ask = (question: string) => {
     store.dispatch(wid, { type: "queue-ask", text: question });
@@ -117,6 +124,16 @@ export function CommandPalette({ wid, onOpenSettings }: { wid: string; onOpenSet
     ranCommand.current = true;
     flushSync(() => setOpen(false));
     cmd.run();
+    // The rest leave focus alone: hand it back to where the palette opened, or the active tab if that is gone.
+    if (!MOVES_FOCUS(cmd)) {
+      setTimeout(() => {
+        const origin = returnTo.current;
+        const target = origin instanceof HTMLElement && origin.isConnected && origin !== document.body
+          ? origin
+          : document.querySelector<HTMLElement>("[role='tab'][aria-selected='true']");
+        target?.focus();
+      }, 0);
+    }
   };
 
   return (
@@ -129,6 +146,7 @@ export function CommandPalette({ wid, onOpenSettings }: { wid: string; onOpenSet
             aria-describedby={undefined}
             onCloseAutoFocus={(e) => {
               e.preventDefault();
+              // After a command, run() decides where focus goes; after Escape it returns to the opener.
               if (!ranCommand.current && returnTo.current instanceof HTMLElement) returnTo.current.focus();
             }}
             className="material hairline shadow-float fixed top-[14vh] left-1/2 z-[61] w-[min(620px,92vw)] -translate-x-1/2 overflow-hidden rounded-[18px] text-label outline-none"

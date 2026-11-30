@@ -150,7 +150,22 @@ test("Use <model> changes the model and the toast offers Undo", SLOW, async () =
   await waitFor(() => expect(mocked.updateWorkspace).toHaveBeenCalledWith("W1", { model_key: "sonnet" }));
   const call = vi.mocked(toast).mock.calls.at(-1)!;
   expect(call[0]).toBe("Using Claude Sonnet");
-  expect((call[1] as { action: { label: string } }).action.label).toBe("Undo");
+  const action = (call[1] as { action: { label: string; onClick: () => void } }).action;
+  expect(action.label).toBe("Undo");
+  act(() => action.onClick());
+  await waitFor(() => expect(mocked.updateWorkspace).toHaveBeenCalledTimes(2));
+  expect(mocked.updateWorkspace).toHaveBeenLastCalledWith("W1", { model_key: "opus" });
+});
+
+test("a command that moves nothing hands focus back to where the palette opened", SLOW, async () => {
+  renderPalette();
+  const field = screen.getByRole("textbox", { name: "Outside field" });
+  await user.click(field);
+  await open();
+  await user.type(search(), "toggle");
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(dialog()).not.toBeInTheDocument());
+  await waitFor(() => expect(field).toHaveFocus());
 });
 
 test("Open settings hands over to the settings sheet", SLOW, async () => {
