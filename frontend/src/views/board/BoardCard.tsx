@@ -157,6 +157,7 @@ function TitleField({ title, onSave }: { title: string; onSave: (title: string) 
 /** A free-text note under the block; it grows with its text and saves when you leave it. */
 function NoteField({ note, onSave }: { note: string; onSave: (note: string) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const cancelled = useRef(false);
   const grow = (el: HTMLTextAreaElement | null) => {
     if (!el) return;
     el.style.height = "auto";
@@ -176,13 +177,15 @@ function NoteField({ note, onSave }: { note: string; onSave: (note: string) => v
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
-          setDraft(note);
+          e.preventDefault();
+          cancelled.current = true;
           e.currentTarget.blur();
         }
       }}
-      onBlur={(e) => {
-        const next = e.currentTarget.value;
-        if (next !== note) onSave(next);
+      onBlur={() => {
+        const next = draft ?? note;
+        if (!cancelled.current && next !== note) onSave(next);
+        cancelled.current = false;
         setDraft(null);
       }}
       className="-mx-1.5 mt-2 block w-[calc(100%+12px)] resize-none overflow-hidden rounded-[6px] bg-transparent px-1.5 py-1 text-[13.5px] leading-[19px] text-secondary transition-colors duration-150 placeholder:text-tertiary hover:bg-fill"

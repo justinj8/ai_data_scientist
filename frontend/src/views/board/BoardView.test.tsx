@@ -184,6 +184,17 @@ test("notes save on blur", async () => {
   await waitFor(() => expect(mocked.patchInsight).toHaveBeenCalledWith(WID, "b", { note: "Check Q3" }));
 });
 
+test("Escape in a note cancels the edit", async () => {
+  renderBoard();
+  const alpha = await screen.findByRole("article", { name: "Alpha" });
+  const note = within(alpha).getByRole("textbox", { name: "Note" });
+  await user.click(note);
+  await user.type(note, " edited{Escape}");
+  expect(note).not.toHaveFocus();
+  expect(note).toHaveValue("First note");
+  expect(mocked.patchInsight).not.toHaveBeenCalled();
+});
+
 test("remove shows Undo, which recreates the card at the same position", SLOW, async () => {
   renderBoard();
   await screen.findByRole("article", { name: "Alpha" });
