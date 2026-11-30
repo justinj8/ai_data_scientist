@@ -4,10 +4,10 @@ import type { View } from "../state/workspaces";
 export type ViewProps = { wid: string; openSettings: () => void };
 export type ViewComponents = Record<View, ComponentType<ViewProps>>;
 
-/** Each view loads on first use. Tasks 15–16 swap the remaining v1 stand-ins for the real views. */
+/** Each view loads on first use. Task 16 swaps the remaining v1 stand-in for the real views. */
 export const DEFAULT_VIEWS: ViewComponents = {
   briefing: lazy(() => import("../views/briefing/BriefingView")),
-  ask: lazy(() => import("./legacy/AskPlaceholder")),
+  ask: lazy(() => import("../views/ask/AskView")),
   board: lazy(() => import("./legacy/BoardPlaceholder")),
 };
 

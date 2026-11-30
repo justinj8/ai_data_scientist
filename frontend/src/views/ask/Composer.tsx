@@ -1,0 +1,111 @@
+import { ArrowUp, Square } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useWorkspaceStore, useWorkspaceStoreApi } from "../../state/workspaces";
+import { PILL_RADIUS } from "./pill";
+
+const MAX_HEIGHT = 160;
+
+const ROUND_BUTTON =
+  "flex size-8 shrink-0 items-center justify-center bg-accent text-white transition-[filter,opacity] duration-150 hover:brightness-110 active:brightness-95 disabled:opacity-30 disabled:hover:brightness-100";
+
+/**
+ * The floating composer. Enter sends, Shift+Enter adds a line, and Stop replaces send while a question
+ * runs. It focuses when the view opens, and takes a draft handed over in the store's `prefill`.
+ */
+export function Composer({
+  wid,
+  running,
+  placeholder,
+  onSend,
+  onStop,
+}: {
+  wid: string;
+  running: boolean;
+  placeholder: string;
+  onSend: (question: string) => void;
+  onStop: () => void;
+}) {
+  const store = useWorkspaceStoreApi();
+  const prefill = useWorkspaceStore((s) => s.workspaces[wid]?.prefill ?? null);
+  const [draft, setDraft] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const id = useId();
+
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
+
+  // A follow-up from the Briefing (or the palette) arrives as a prefill: take it into the draft (adjusted
+  // during render), then focus with the caret at the end and clear it from the store.
+  const [seenPrefill, setSeenPrefill] = useState<string | null>(null);
+  if (prefill !== seenPrefill) {
+    setSeenPrefill(prefill);
+    if (prefill !== null) setDraft(prefill);
+  }
+  useEffect(() => {
+    if (prefill === null) return;
+    const el = input.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+    store.dispatch(wid, { type: "prefill", text: null });
+  }, [prefill, store, wid]);
+
+  // Grow with the text up to a few lines, then scroll.
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`;
+  }, [draft]);
+
+  const send = () => {
+    const text = draft.trim();
+    if (!text || running) return;
+    onSend(text);
+    setDraft("");
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      send();
+    }
+  };
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    send();
+  };
+
+  return (
+    <form
+      onSubmit={onSubmit}
+      className="sticky bottom-[22px] z-10 mx-auto mt-6 mb-[22px] flex w-[min(640px,90%)] items-end gap-3 rounded-[18px] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] py-3 pr-3 pl-[18px] shadow-[0_0_0_.5px_rgba(0,0,0,.1),0_14px_40px_-10px_rgba(0,0,0,.22)] backdrop-blur-[24px] backdrop-saturate-[180%] dark:shadow-[0_0_0_.5px_rgba(255,255,255,.14),0_14px_40px_-10px_rgba(0,0,0,.7)]"
+    >
+      <label htmlFor={id} className="sr-only">
+        Question
+      </label>
+      <textarea
+        ref={input}
+        id={id}
+        rows={1}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={onKeyDown}
+        placeholder={placeholder}
+        className="min-h-8 flex-1 resize-none bg-transparent py-[5px] text-[15px] leading-[22px] text-label placeholder:text-tertiary focus:outline-none focus-visible:outline-none"
+      />
+      {running ? (
+        <button type="button" onClick={onStop} aria-label="Stop" style={PILL_RADIUS} className={ROUND_BUTTON}>
+          <Square size={11} strokeWidth={1.75} fill="currentColor" aria-hidden="true" />
+        </button>
+      ) : (
+        <button type="submit" aria-label="Send" disabled={!draft.trim()} style={PILL_RADIUS} className={ROUND_BUTTON}>
+          <ArrowUp size={18} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      )}
+    </form>
+  );
+}

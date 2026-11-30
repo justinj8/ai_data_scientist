@@ -21,8 +21,10 @@ export type WorkspaceState = {
 
 export type WorkspaceAction =
   | { type: "view"; view: View }
-  | { type: "event"; event: AgentEvent }
-  | { type: "ask"; question: string }
+  /** `turn` binds the event to the turn with that key (see the Ask stream); without it, the last turn. */
+  | { type: "event"; event: AgentEvent; turn?: string }
+  | { type: "ask"; question: string; key?: string }
+  | { type: "stopped"; turn: string }
   | { type: "hydrate"; questions: QuestionRecord[] }
   | { type: "stream"; controller: AbortController | null }
   | { type: "inspect"; target: InspectTarget | null }
@@ -48,7 +50,8 @@ function reduce(w: WorkspaceState, a: WorkspaceAction): WorkspaceState {
   switch (a.type) {
     case "view":
       return w.view === a.view ? w : { ...w, view: a.view };
-    case "event": {
+    case "event":
+    case "stopped": {
       const thread = threadReducer(w.thread, a);
       return thread === w.thread ? w : { ...w, thread };
     }

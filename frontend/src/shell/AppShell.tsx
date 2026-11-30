@@ -80,6 +80,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
   }
 
   const Current = views[view];
+  const ask = view === "ask";
 
   return (
     <div className={`grid h-full bg-bg ${narrow ? "grid-cols-1" : "grid-cols-[212px_1fr]"}`}>
@@ -100,7 +101,8 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
         </Dialog.Root>
       )}
 
-      <main className="flex min-h-0 min-w-0 flex-col" style={{ background: "var(--glow)" }}>
+      {/* The Ask canvas is plain surface; the others glow. */}
+      <main className="flex min-h-0 min-w-0 flex-col" style={{ background: ask ? "var(--surface)" : "var(--glow)" }}>
         <Toolbar
           wid={wid}
           view={view}
@@ -115,11 +117,19 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
             role="tabpanel"
             id={PANEL_ID}
             aria-labelledby={tabId(view)}
-            className="mx-auto box-content max-w-[1040px] px-5 pb-16 sm:px-10"
+            // Ask fills the canvas height so its composer can float at the bottom; the others pad below.
+            className={`mx-auto box-content max-w-[1040px] px-5 sm:px-10 ${ask ? "flex min-h-full flex-col" : "pb-16"}`}
           >
             <Suspense fallback={<ViewFallback />}>
               {wid && (
-                <motion.div key={`${wid}:${view}`} variants={fadeSlide} initial="hidden" animate="visible" transition={transition}>
+                <motion.div
+                  key={`${wid}:${view}`}
+                  variants={fadeSlide}
+                  initial="hidden"
+                  animate="visible"
+                  transition={transition}
+                  className={ask ? "flex flex-1 flex-col" : undefined}
+                >
                   <Current wid={wid} openSettings={() => setSettingsOpen(true)} />
                 </motion.div>
               )}
