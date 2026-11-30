@@ -17,6 +17,11 @@ export type WorkspaceState = {
    * The composer (Task 15) puts it in its input and clears it with `{ type: "prefill", text: null }`.
    */
   prefill: string | null;
+  /**
+   * A question to send as soon as the Ask composer can (set by the palette's "Ask: …"). The composer sends it
+   * through its own send path, focuses itself and clears it; while a question is running it becomes the draft.
+   */
+  queuedAsk: string | null;
 };
 
 export type WorkspaceAction =
@@ -29,7 +34,8 @@ export type WorkspaceAction =
   | { type: "stream"; controller: AbortController | null }
   | { type: "inspect"; target: InspectTarget | null }
   | { type: "focus"; insightId: string | null }
-  | { type: "prefill"; text: string | null };
+  | { type: "prefill"; text: string | null }
+  | { type: "queue-ask"; text: string | null };
 
 export type StoreState = {
   activeId: string | null;
@@ -44,6 +50,7 @@ const INITIAL: WorkspaceState = {
   inspector: null,
   focusInsight: null,
   prefill: null,
+  queuedAsk: null,
 };
 
 function reduce(w: WorkspaceState, a: WorkspaceAction): WorkspaceState {
@@ -68,6 +75,8 @@ function reduce(w: WorkspaceState, a: WorkspaceAction): WorkspaceState {
       return { ...w, focusInsight: a.insightId };
     case "prefill":
       return w.prefill === a.text ? w : { ...w, prefill: a.text };
+    case "queue-ask":
+      return w.queuedAsk === a.text ? w : { ...w, queuedAsk: a.text };
   }
 }
 

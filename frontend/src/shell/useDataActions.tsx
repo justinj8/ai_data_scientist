@@ -69,6 +69,8 @@ export function useDataActions(wid: string) {
     openConnect: () => setConnectOpen(true),
     loadSample: () => sample.mutate(),
     refresh,
+    /** The workspace's sources (undefined until loaded). */
+    schema: schema.data?.sources,
     uploading,
     loadingSample,
     busy: uploading || loadingSample,

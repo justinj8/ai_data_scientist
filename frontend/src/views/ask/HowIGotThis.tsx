@@ -4,7 +4,6 @@ import { useId, useState, type ReactNode } from "react";
 import { Markdown } from "../../components/Markdown";
 import { fadeSlide, useReducedMotionSafe } from "../../ui/motion";
 import { formatDuration } from "./headline";
-import { PILL_RADIUS } from "./pill";
 import type { Turn } from "./reducer";
 import { StepCard } from "./StepCard";
 
@@ -36,8 +35,7 @@ export function HowIGotThis({ turn, trailing }: { turn: Turn; trailing?: ReactNo
             onClick={() => setOpen((o) => !o)}
             aria-expanded={open}
             aria-controls={id}
-            style={PILL_RADIUS}
-            className="inline-flex items-center gap-1.5 bg-fill px-3 py-[5px] text-[13px] leading-[18px] text-secondary tabular-nums transition-colors duration-150 hover:text-label"
+            className="inline-flex items-center gap-1.5 rounded-full bg-fill px-3 py-[5px] text-[13px] leading-[18px] text-secondary tabular-nums transition-colors duration-150 hover:text-label"
           >
             <ChevronRight
               size={13}

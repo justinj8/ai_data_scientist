@@ -10,7 +10,7 @@ import { Answer } from "./Answer";
 import { Composer } from "./Composer";
 import { HowIGotThis } from "./HowIGotThis";
 import { starterQuestions } from "./labels";
-import { PILL, PILL_RADIUS } from "./pill";
+import { PILL } from "./pill";
 import { emptyThread, type Turn } from "./reducer";
 import { loadHistory, runAsk, stopAsk } from "./stream";
 
@@ -23,7 +23,7 @@ export default function AskView({ wid, openSettings }: ViewProps) {
   const thread = useWorkspaceStore((s) => s.workspaces[wid]?.thread ?? emptyThread);
   const running = useWorkspaceStore((s) => (s.workspaces[wid]?.streaming ?? null) !== null);
   const hydrated = useWorkspaceStore((s) => s.workspaces[wid]?.hydrated ?? false);
-  const { model } = useWorkspaceModel(wid);
+  const { model, ready } = useWorkspaceModel(wid);
   const { reduced } = useReducedMotionSafe();
   const [historyFailed, setHistoryFailed] = useState(false);
   const end = useRef<HTMLDivElement>(null);
@@ -69,6 +69,7 @@ export default function AskView({ wid, openSettings }: ViewProps) {
       <Composer
         wid={wid}
         running={running}
+        ready={ready}
         placeholder={turns.length > 0 ? "Ask a follow-up" : "Ask anything about your data"}
         onSend={ask}
         onStop={() => stopAsk(store, wid)}
@@ -187,7 +188,7 @@ function Empty({ wid, onAsk }: { wid: string; onAsk: (question: string) => void 
       {starters.length > 0 && (
         <div className="mx-auto mt-6 flex max-w-[600px] flex-wrap justify-center gap-2">
           {starters.map((q) => (
-            <button key={q} type="button" onClick={() => onAsk(q)} style={PILL_RADIUS} className={PILL}>
+            <button key={q} type="button" onClick={() => onAsk(q)} className={PILL}>
               {q}
             </button>
           ))}

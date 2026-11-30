@@ -159,18 +159,26 @@ test("view shortcuts are ignored while typing", async () => {
   expect(view()).toBe("briefing");
 });
 
-test("Ctrl+K opens the palette, or the Ask view while no palette listens", async () => {
+test("Ctrl+K opens the command palette, even from a text field", RADIX, async () => {
   renderShell();
-  const claim = vi.fn((e: Event) => e.preventDefault());
-  window.addEventListener(OPEN_PALETTE_EVENT, claim);
   await user.keyboard("{Control>}k{/Control}");
-  expect(claim).toHaveBeenCalledOnce();
+  expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
   expect(view()).toBe("briefing");
-  window.removeEventListener(OPEN_PALETTE_EVENT, claim);
-  // Works from a text field too.
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument());
   await user.click(await screen.findByRole("textbox", { name: "Stub field" }));
   await user.keyboard("{Control>}k{/Control}");
-  expect(view()).toBe("ask");
+  expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+  expect(view()).toBe("briefing");
+});
+
+test("Ctrl+K leaves the view alone when something else claims the palette", async () => {
+  renderShell();
+  const claim = vi.fn((e: Event) => e.preventDefault());
+  window.addEventListener(OPEN_PALETTE_EVENT, claim, { capture: true });
+  await user.keyboard("{Control>}k{/Control}");
+  expect(claim).toHaveBeenCalledOnce();
+  window.removeEventListener(OPEN_PALETTE_EVENT, claim, { capture: true });
 });
 
 test("source options are reachable from the keyboard and Remove confirms", RADIX, async () => {

@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { TableInspector } from "../inspector/TableInspector";
+import { CommandPalette } from "../palette/CommandPalette";
 import { isMac, isPaletteShortcut, openPalette } from "../palette/openPalette";
 import { useWorkspaceStore, useWorkspaceStoreApi, type View } from "../state/workspaces";
 import { fadeSlide, useReducedMotionSafe } from "../ui/motion";
@@ -51,14 +52,12 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
     if (wid) store.dispatch(wid, { type: "view", view: v });
   };
 
-  // ⌘1/⌘2/⌘3 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field;
-  // until the palette exists (Task 18) it falls back to the Ask view.
+  // ⌘1/⌘2/⌘3 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isPaletteShortcut(e, mac)) {
         e.preventDefault();
-        const active = store.getState().activeId;
-        if (!openPalette() && active) store.dispatch(active, { type: "view", view: "ask" });
+        openPalette();
         return;
       }
       const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
@@ -141,6 +140,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
 
       {/* Overlays whichever view is showing. */}
       {wid && <TableInspector wid={wid} />}
+      {wid && <CommandPalette wid={wid} onOpenSettings={() => setSettingsOpen(true)} />}
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );

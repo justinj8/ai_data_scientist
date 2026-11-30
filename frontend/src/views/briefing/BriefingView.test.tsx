@@ -196,7 +196,7 @@ test("a failed build says so and offers to try again", async () => {
   await waitFor(() => expect(mocked.regenerateBriefing).toHaveBeenCalledWith(WID));
 });
 
-test("the ask bar opens the palette when one is listening", async () => {
+test("the ask bar opens the command palette", async () => {
   const claim = vi.fn((e: Event) => e.preventDefault());
   window.addEventListener(OPEN_PALETTE_EVENT, claim);
   renderView();
@@ -205,11 +205,4 @@ test("the ask bar opens the palette when one is listening", async () => {
   expect(claim).toHaveBeenCalledOnce();
   expect(store.getWorkspace(WID).view).toBe("briefing");
   window.removeEventListener(OPEN_PALETTE_EVENT, claim);
-});
-
-test("without a palette the ask bar falls back to the Ask view", async () => {
-  renderView();
-  await screen.findByRole("heading", { level: 1, name: "Revenue grew 8.5% in 2025." });
-  await user.click(screen.getByRole("button", { name: /Ask anything about your data/ }));
-  expect(store.getWorkspace(WID).view).toBe("ask");
 });

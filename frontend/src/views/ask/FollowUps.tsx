@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { api } from "../../api/client";
 import type { ChartBlock, UIBlock } from "../../api/types";
 import { useWorkspaceStoreApi } from "../../state/workspaces";
-import { PILL, PILL_RADIUS } from "./pill";
+import { PILL } from "./pill";
 import type { Turn } from "./reducer";
 
 const ICON = { size: 13, strokeWidth: 1.75 } as const;
@@ -64,7 +64,7 @@ export function FollowUps({
   return (
     <div className="mt-3 flex flex-wrap gap-2">
       {followUps.map((q) => (
-        <button key={q} type="button" onClick={() => onAsk(q)} disabled={disabled} style={PILL_RADIUS} className={PILL}>
+        <button key={q} type="button" onClick={() => onAsk(q)} disabled={disabled} className={PILL}>
           {q}
         </button>
       ))}
@@ -72,7 +72,7 @@ export function FollowUps({
         type="button"
         onClick={() => pin.mutate()}
         disabled={pinned || pin.isPending}
-        style={PILL_RADIUS}
+       
         className={PILL}
       >
         {pinned ? <Check {...ICON} aria-hidden="true" /> : <Pin {...ICON} aria-hidden="true" />}

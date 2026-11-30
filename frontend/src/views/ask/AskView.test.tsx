@@ -221,3 +221,38 @@ test("an empty workspace suggests first questions", async () => {
   expect(await screen.findByRole("heading", { name: "Ask a question about your data" })).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: /highest average order value/ })).toBeInTheDocument();
 });
+
+test("a queued question sends on arrival and leaves focus in the composer", SLOW, async () => {
+  const stream = controllableStream();
+  store.dispatch(WID, { type: "queue-ask", text: "Which region sells most?" });
+  renderView();
+  await waitFor(() => expect(mocked.streamAsk).toHaveBeenCalledWith(WID, "Which region sells most?", "sonnet", expect.anything(), expect.any(Function)));
+  expect(store.getWorkspace(WID).queuedAsk).toBeNull();
+  expect(composer()).toHaveFocus();
+  stream.end();
+});
+
+test("a question queued while the Ask view is already open sends and refocuses", SLOW, async () => {
+  renderView();
+  await screen.findByText("Ask a question about your data");
+  (document.activeElement as HTMLElement | null)?.blur();
+  const stream = controllableStream();
+  act(() => store.dispatch(WID, { type: "queue-ask", text: "Top customers?" }));
+  await waitFor(() => expect(mocked.streamAsk).toHaveBeenCalledWith(WID, "Top customers?", "sonnet", expect.anything(), expect.any(Function)));
+  expect(composer()).toHaveFocus();
+  expect(await screen.findByRole("region", { name: "Top customers?" })).toBeInTheDocument();
+  stream.end();
+});
+
+test("a question queued while another is running waits in the composer instead of being lost", SLOW, async () => {
+  const stream = controllableStream();
+  await act(async () => {
+    store.dispatch(WID, { type: "queue-ask", text: "First" });
+  });
+  renderView();
+  await waitFor(() => expect(mocked.streamAsk).toHaveBeenCalledTimes(1));
+  act(() => store.dispatch(WID, { type: "queue-ask", text: "Second" }));
+  await waitFor(() => expect(composer()).toHaveValue("Second"));
+  expect(mocked.streamAsk).toHaveBeenCalledTimes(1);
+  stream.end();
+});

@@ -6,7 +6,6 @@ import type { Briefing, Finding } from "../../api/types";
 import { openPalette } from "../../palette/openPalette";
 import type { ViewProps } from "../../shell/views";
 import { useDataActions } from "../../shell/useDataActions";
-import { useWorkspaceStoreApi } from "../../state/workspaces";
 import { Button } from "../../ui/Button";
 import { Shimmer } from "../../ui/Shimmer";
 import { Spinner } from "../../ui/Spinner";
@@ -30,7 +29,6 @@ const GRID = "mx-auto mt-[30px] grid w-[min(860px,94%)] grid-cols-1 gap-[14px] m
 /** The Briefing: the top finding as a Spotlight-style headline, an ask bar, and the findings as cards. */
 export default function BriefingView({ wid }: ViewProps) {
   const qc = useQueryClient();
-  const store = useWorkspaceStoreApi();
 
   const schema = useQuery({ queryKey: ["schema", wid], queryFn: () => api.getSchema(wid) });
   const sources = schema.data?.sources;
@@ -60,10 +58,7 @@ export default function BriefingView({ wid }: ViewProps) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["briefing", wid] }),
   });
 
-  // With no palette mounted yet (Task 18), the ask bar falls back to the Ask view.
-  const ask = () => {
-    if (!openPalette()) store.dispatch(wid, { type: "view", view: "ask" });
-  };
+  const ask = () => void openPalette();
 
   if (schema.isPending) return null;
 
@@ -215,8 +210,7 @@ function Reading({ onAsk }: { onAsk: () => void }) {
           <div
             key={i}
             data-testid="finding-placeholder"
-            style={{ borderRadius: 18 }}
-            className={`${CARD_SURFACE} flex flex-col items-start gap-3 px-5 py-[18px]`}
+            className={`${CARD_SURFACE} flex flex-col items-start gap-3 rounded-[18px] px-5 py-[18px]`}
           >
             <Shimmer className="h-3 w-20" />
             <Shimmer className="h-8 w-28" />

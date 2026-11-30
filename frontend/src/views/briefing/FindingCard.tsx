@@ -18,8 +18,7 @@ export function FindingCard({ finding, index, onOpen }: { finding: Finding; inde
       animate="visible"
       // A short stagger so the three cards arrive as one sequence; the whole thing settles under 300 ms.
       transition={reduced ? transition : { ...spring, delay: Math.min(index, 3) * 0.03 }}
-      style={{ borderRadius: 18 }}
-      className={`${CARD_SURFACE} flex min-w-0 flex-col items-start px-5 py-[18px] text-left transition-[background-color,box-shadow] duration-150 hover:bg-[color-mix(in_srgb,var(--surface)_92%,transparent)] active:scale-[0.99]`}
+      className={`${CARD_SURFACE} flex min-w-0 rounded-[18px] flex-col items-start px-5 py-[18px] text-left transition-[background-color,box-shadow] duration-150 hover:bg-[color-mix(in_srgb,var(--surface)_92%,transparent)] active:scale-[0.99]`}
     >
       <span className="text-[12px] leading-4 text-tertiary">{finding.label}</span>
       <span className="mt-1.5 text-[34px] leading-[38px] font-bold tracking-[-0.03em] text-label tabular-nums">

@@ -1,8 +1,8 @@
-import { Toaster } from "sonner";
 import { useTheme } from "./hooks/useTheme";
 import { AppShell } from "./shell/AppShell";
 import { useActiveWorkspace } from "./state/useActiveWorkspace";
 import { Button } from "./ui/Button";
+import { Toaster } from "./ui/Toaster";
 
 export default function App() {
   const { workspaceId, error, retry } = useActiveWorkspace();
@@ -28,8 +28,7 @@ export default function App() {
           )}
         </main>
       )}
-      {/* Task 18 styles the toasts with the tokens; until then sonner's defaults, bottom-center. */}
-      <Toaster position="bottom-center" />
+      <Toaster />
     </>
   );
 }

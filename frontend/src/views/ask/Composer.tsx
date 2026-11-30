@@ -1,12 +1,11 @@
 import { ArrowUp, Square } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useWorkspaceStore, useWorkspaceStoreApi } from "../../state/workspaces";
-import { PILL_RADIUS } from "./pill";
 
 const MAX_HEIGHT = 160;
 
 const ROUND_BUTTON =
-  "flex size-8 shrink-0 items-center justify-center bg-accent text-white transition-[filter,opacity] duration-150 hover:brightness-110 active:brightness-95 disabled:opacity-30 disabled:hover:brightness-100";
+  "flex size-8 shrink-0 rounded-full items-center justify-center bg-accent text-white transition-[filter,opacity] duration-150 hover:brightness-110 active:brightness-95 disabled:opacity-30 disabled:hover:brightness-100";
 
 /**
  * The floating composer. Enter sends, Shift+Enter adds a line, and Stop replaces send while a question
@@ -15,12 +14,15 @@ const ROUND_BUTTON =
 export function Composer({
   wid,
   running,
+  ready = true,
   placeholder,
   onSend,
   onStop,
 }: {
   wid: string;
   running: boolean;
+  /** False while the model for sending is still loading; a queued question waits for it. */
+  ready?: boolean;
   placeholder: string;
   onSend: (question: string) => void;
   onStop: () => void;
@@ -51,6 +53,20 @@ export function Composer({
     }
     store.dispatch(wid, { type: "prefill", text: null });
   }, [prefill, store, wid]);
+
+  // A question queued by the palette: send it through the same path as typing, then leave the caret here.
+  // While another question runs it waits in the draft instead of being dropped.
+  const queued = useWorkspaceStore((s) => s.workspaces[wid]?.queuedAsk ?? null);
+  useEffect(() => {
+    if (queued === null || !ready) return;
+    store.dispatch(wid, { type: "queue-ask", text: null });
+    const text = queued.trim();
+    if (text && !running) onSend(text);
+    else if (text) setDraft(text);
+    input.current?.focus();
+    // `running` and `onSend` are read at the moment the question arrives, not subscribed to.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queued, ready]);
 
   // Grow with the text up to a few lines, then scroll.
   useLayoutEffect(() => {
@@ -98,11 +114,11 @@ export function Composer({
         className="min-h-8 flex-1 resize-none bg-transparent py-[5px] text-[15px] leading-[22px] text-label placeholder:text-tertiary focus:outline-none focus-visible:outline-none"
       />
       {running ? (
-        <button type="button" onClick={onStop} aria-label="Stop" style={PILL_RADIUS} className={ROUND_BUTTON}>
+        <button type="button" onClick={onStop} aria-label="Stop" className={ROUND_BUTTON}>
           <Square size={11} strokeWidth={1.75} fill="currentColor" aria-hidden="true" />
         </button>
       ) : (
-        <button type="submit" aria-label="Send" disabled={!draft.trim()} style={PILL_RADIUS} className={ROUND_BUTTON}>
+        <button type="submit" aria-label="Send" disabled={!draft.trim()} className={ROUND_BUTTON}>
           <ArrowUp size={18} strokeWidth={1.75} aria-hidden="true" />
         </button>
       )}

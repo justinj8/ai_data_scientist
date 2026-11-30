@@ -40,5 +40,7 @@ export function useWorkspaceModel(wid: string | null) {
   const setModel = (model_key: string) => {
     if (wid && model_key !== model) patch.mutate({ wid, patch: { model_key } });
   };
-  return { model, setModel };
+  /** False until the workspace list and model choices have loaded (or failed), so `model` is final. */
+  const ready = list.isFetched && models.isFetched;
+  return { model, setModel, ready };
 }
