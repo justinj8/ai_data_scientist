@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, FlaskConical, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { Database, Ellipsis, FlaskConical, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "../api/client";
 import type { LoadReport, SourceOut } from "../api/types";
 import { ConnectionDialog } from "../features/data/ConnectionDialog";
 import { useWorkspaceStore, useWorkspaceStoreApi } from "../state/workspaces";
 import { Button } from "../ui/Button";
-import { ContextMenuArea, Menu } from "../ui/Menu";
+import { ContextMenuArea, Menu, type MenuItem } from "../ui/Menu";
 import { Sheet } from "../ui/Sheet";
 import { Spinner } from "../ui/Spinner";
 import { SectionHeader, SidebarItem } from "./SidebarItem";
@@ -20,6 +20,7 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
   const fileInput = useRef<HTMLInputElement>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [reconnecting, setReconnecting] = useState<SourceOut | null>(null);
+  const [removing, setRemoving] = useState<SourceOut | null>(null);
   const [dragging, setDragging] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
 
@@ -42,11 +43,12 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
     mutationFn: (name: string) => api.removeSource(wid, name),
     onSuccess: (_r, name) => {
       if (inspected?.source === name) store.dispatch(wid, { type: "inspect", target: null });
+      setRemoving(null);
     },
     onSettled: refresh,
   });
   const busy = upload.isPending || sample.isPending;
-  const error = upload.error ?? sample.error ?? remove.error ?? schema.error;
+  const error = upload.error ?? sample.error ?? schema.error;
 
   const addItems = [
     { label: "Upload files", icon: <Upload {...ICON} />, onSelect: () => fileInput.current?.click() },
@@ -107,7 +109,6 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
           <SourceGroup
             key={src.name}
             source={src}
-            showName={sources.length > 1 || src.kind === "database"}
             inspected={inspected}
             onInspect={(table) => {
               store.dispatch(wid, { type: "inspect", target: { source: src.name, table } });
@@ -115,7 +116,10 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
             }}
             onReconnect={() => setReconnecting(src)}
             onRefresh={() => void refresh()}
-            onRemove={() => remove.mutate(src.name)}
+            onRemove={() => {
+              remove.reset();
+              setRemoving(src);
+            }}
           />
         ))}
         {!schema.isLoading && sources.length === 0 && !busy && (
@@ -142,13 +146,32 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
 
       <ConnectionDialog open={connectOpen} onClose={() => setConnectOpen(false)} sessionId={wid} taken={sources.map((s) => s.name)} />
       <ReconnectSheet wid={wid} source={reconnecting} onClose={() => setReconnecting(null)} />
+      <Sheet
+        open={removing !== null}
+        onOpenChange={(o) => !o && !remove.isPending && setRemoving(null)}
+        title={removing ? `Remove ${removing.name}?` : "Remove"}
+        description="Its tables leave this workspace."
+      >
+        {remove.error && (
+          <p role="alert" className="t-callout mb-3 text-red">
+            {remove.error.message}
+          </p>
+        )}
+        <div className="flex justify-end gap-2 pt-2">
+          <Button onClick={() => setRemoving(null)} disabled={remove.isPending}>
+            Cancel
+          </Button>
+          <Button variant="destructive" onClick={() => removing && remove.mutate(removing.name)} disabled={remove.isPending}>
+            {remove.isPending ? "Removing…" : "Remove"}
+          </Button>
+        </div>
+      </Sheet>
     </section>
   );
 }
 
 function SourceGroup({
   source,
-  showName,
   inspected,
   onInspect,
   onReconnect,
@@ -156,7 +179,6 @@ function SourceGroup({
   onRemove,
 }: {
   source: SourceOut;
-  showName: boolean;
   inspected: { source: string; table: string } | null;
   onInspect: (table: string) => void;
   onReconnect: () => void;
@@ -164,31 +186,37 @@ function SourceGroup({
   onRemove: () => void;
 }) {
   const unavailable = source.status === "unavailable";
+  const items: MenuItem[] = [
+    { label: "Refresh schema", icon: <RefreshCw {...ICON} />, onSelect: onRefresh },
+    { label: "Remove", icon: <Trash2 {...ICON} />, destructive: true, onSelect: onRemove },
+  ];
   return (
-    <ContextMenuArea
-      items={[
-        { label: "Refresh schema", icon: <RefreshCw {...ICON} />, onSelect: onRefresh },
-        { label: "Remove", icon: <Trash2 {...ICON} />, destructive: true, onSelect: onRemove },
-      ]}
-    >
-      <div>
-        {(showName || unavailable) && (
-          <div className="flex min-w-0 items-center gap-1.5 px-2.5 pt-1 pb-0.5 text-[12px] leading-4">
-            <span className="truncate text-secondary" title={source.dialect ? `${source.name} · ${source.dialect}` : source.name}>
-              {source.name}
-            </span>
-            {unavailable && (
-              <>
-                <span className="shrink-0 text-tertiary" title={source.error ?? undefined}>
-                  Unavailable
-                </span>
-                <button type="button" onClick={onReconnect} className="ml-auto shrink-0 font-medium text-accent hover:underline">
-                  Reconnect
-                </button>
-              </>
-            )}
-          </div>
-        )}
+    <ContextMenuArea items={items}>
+      <div className="group">
+        <div className="flex h-[22px] min-w-0 items-center gap-1.5 pr-0.5 pl-2.5 text-[12px] leading-4">
+          <span className="truncate text-secondary" title={source.dialect ? `${source.name} · ${source.dialect}` : source.name}>
+            {source.name}
+          </span>
+          {unavailable && (
+            <>
+              <span className="shrink-0 text-tertiary" title={source.error ?? undefined}>
+                Unavailable
+              </span>
+              <button type="button" onClick={onReconnect} className="shrink-0 font-medium text-accent hover:underline">
+                Reconnect
+              </button>
+            </>
+          )}
+          <Menu items={items}>
+            <button
+              type="button"
+              aria-label={`Options for ${source.name}`}
+              className="ml-auto inline-flex size-[22px] shrink-0 items-center justify-center rounded-[6px] text-tertiary opacity-0 transition-opacity duration-100 group-hover:opacity-100 hover:bg-black/6 hover:text-label focus-visible:opacity-100 data-[state=open]:opacity-100 dark:hover:bg-white/10 [@media(hover:none)]:opacity-100"
+            >
+              <Ellipsis {...ICON} />
+            </button>
+          </Menu>
+        </div>
         {source.tables.map((t) => (
           <SidebarItem
             key={t.name}

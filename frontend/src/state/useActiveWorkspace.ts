@@ -1,14 +1,21 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
 import { readLastWorkspace, useWorkspaceStore, useWorkspaceStoreApi, writeLastWorkspace } from "./workspaces";
 
-/** Resolves the workspace to show on load: the last one used if it still exists, else the first, else a new one. */
-export function useActiveWorkspace(): { workspaceId: string | null; error: string | null } {
+/**
+ * Resolves the workspace to show: the last one used if it still exists, else the first, else a new one.
+ * Runs on load and again whenever no workspace is active (e.g. after a delete whose follow-up failed).
+ * `retry` re-runs it after an error.
+ */
+export function useActiveWorkspace(): { workspaceId: string | null; error: string | null; retry: () => void } {
   const store = useWorkspaceStoreApi();
   const workspaceId = useWorkspaceStore((s) => s.activeId);
+  const missing = workspaceId === null;
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    if (!missing) return;
     let cancelled = false;
     (async () => {
       try {
@@ -17,8 +24,8 @@ export function useActiveWorkspace(): { workspaceId: string | null; error: strin
         const chosen = workspaces.find((x) => x.id === last) ?? workspaces[0] ?? (await api.createWorkspace());
         if (cancelled) return;
         writeLastWorkspace(chosen.id);
-        store.setActive(chosen.id);
         setError(null);
+        store.setActive(chosen.id);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Could not reach the backend.");
       }
@@ -26,7 +33,12 @@ export function useActiveWorkspace(): { workspaceId: string | null; error: strin
     return () => {
       cancelled = true;
     };
-  }, [store]);
+  }, [store, missing, attempt]);
 
-  return { workspaceId, error };
+  const retry = useCallback(() => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  }, []);
+
+  return { workspaceId, error, retry };
 }

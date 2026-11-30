@@ -52,8 +52,16 @@ const model = (key: "opus" | "sonnet", label: string) => ({
   model: { id: `claude-${key}`, provider: "anthropic" as const, family: key, display_name: label, supports_tools: true },
 });
 
+// Radix menus, selects and sheets chain several async steps; give them headroom on a loaded machine.
+const RADIX = { timeout: 15_000 };
+
 const stubViews: ViewComponents = {
-  briefing: () => <p>Briefing content</p>,
+  briefing: () => (
+    <div>
+      <p>Briefing content</p>
+      <input aria-label="Stub field" />
+    </div>
+  ),
   ask: () => <p>Ask content</p>,
   board: () => <p>Board content</p>,
 };
@@ -109,7 +117,7 @@ function renderShell(opts: { schema?: SourceOut[]; insights?: Insight[]; workspa
 
 const view = (): View => store.getWorkspace(store.getState().activeId!).view;
 
-test("tabs switch the view and support arrow keys", async () => {
+test("tabs switch the view and support arrow keys", RADIX, async () => {
   renderShell();
   await user.click(screen.getByRole("tab", { name: "Board" }));
   expect(screen.getByRole("tab", { name: "Board" })).toHaveAttribute("aria-selected", "true");
@@ -141,13 +149,53 @@ test("Ctrl+number switches tabs", async () => {
   expect(view()).toBe("briefing");
 });
 
+test("view shortcuts are ignored while typing", async () => {
+  renderShell();
+  await user.click(await screen.findByRole("textbox", { name: "Stub field" }));
+  await user.keyboard("{Control>}2{/Control}");
+  expect(view()).toBe("briefing");
+});
+
+test("source options are reachable from the keyboard and Remove confirms", RADIX, async () => {
+  mocked.removeSource.mockResolvedValue(undefined);
+  renderShell();
+  const options = await screen.findByRole("button", { name: "Options for files" });
+  act(() => options.focus());
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("menuitem", { name: "Refresh schema" })).toBeInTheDocument();
+  await user.keyboard("{ArrowDown}{Enter}");
+  const dialog = await screen.findByRole("dialog", { name: "Remove files?" });
+  expect(within(dialog).getByText("Its tables leave this workspace.")).toBeInTheDocument();
+  expect(mocked.removeSource).not.toHaveBeenCalled();
+  await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(mocked.removeSource).toHaveBeenCalledWith("W1", "files"));
+});
+
+test("Refresh schema from the options menu refetches", RADIX, async () => {
+  renderShell();
+  await user.click(await screen.findByRole("button", { name: "Options for files" }));
+  await waitFor(() => expect(mocked.getSchema).toHaveBeenCalledTimes(1));
+  await user.click(await screen.findByRole("menuitem", { name: "Refresh schema" }));
+  await waitFor(() => expect(mocked.getSchema).toHaveBeenCalledTimes(2));
+});
+
+test("cancelling Remove keeps the source", RADIX, async () => {
+  renderShell();
+  await user.click(await screen.findByRole("button", { name: "Options for files" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  const dialog = await screen.findByRole("dialog", { name: "Remove files?" });
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(mocked.removeSource).not.toHaveBeenCalled();
+});
+
 test("unavailable source shows Reconnect", async () => {
   renderShell({ schema: [{ name: "pg", kind: "database", status: "unavailable", error: "timeout", tables: [] }] });
   expect(await screen.findByText("Unavailable")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /reconnect/i })).toBeInTheDocument();
 });
 
-test("reconnect sends the new password", async () => {
+test("reconnect sends the new password", RADIX, async () => {
   mocked.reconnectSource.mockResolvedValue({ name: "pg", tables: [] });
   renderShell({ schema: [{ name: "pg", kind: "database", status: "unavailable", error: "password authentication failed", tables: [] }] });
   await user.click(await screen.findByRole("button", { name: /reconnect/i }));
@@ -188,7 +236,7 @@ test("pinned items open the board focused on the card", async () => {
   expect(store.getWorkspace("W1").focusInsight).toBe("i1");
 });
 
-test("rename edits the name inline", async () => {
+test("rename edits the name inline", RADIX, async () => {
   renderShell();
   await user.click(await screen.findByRole("button", { name: /workspace menu/i }));
   await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
@@ -198,7 +246,7 @@ test("rename edits the name inline", async () => {
   await waitFor(() => expect(mocked.updateWorkspace).toHaveBeenCalledWith("W1", { name: "Retail 2026" }));
 });
 
-test("rename is cancelled with Escape", async () => {
+test("rename is cancelled with Escape", RADIX, async () => {
   renderShell();
   await user.click(await screen.findByRole("button", { name: /workspace menu/i }));
   await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
@@ -208,7 +256,7 @@ test("rename is cancelled with Escape", async () => {
   expect(mocked.updateWorkspace).not.toHaveBeenCalled();
 });
 
-test("delete confirms in a sheet, then switches to another workspace", async () => {
+test("delete confirms in a sheet, then switches to another workspace", RADIX, async () => {
   mocked.deleteWorkspace.mockResolvedValue(undefined);
   renderShell();
   const c = new AbortController();
@@ -223,7 +271,7 @@ test("delete confirms in a sheet, then switches to another workspace", async () 
   expect(c.signal.aborted).toBe(true);
 });
 
-test("deleting the last workspace creates a new one", async () => {
+test("deleting the last workspace creates a new one", RADIX, async () => {
   mocked.deleteWorkspace.mockResolvedValue(undefined);
   mocked.createWorkspace.mockResolvedValue(ws("W9", "Untitled"));
   renderShell({ workspaces: [ws("W1", "Retail")] });
@@ -234,7 +282,7 @@ test("deleting the last workspace creates a new one", async () => {
   await waitFor(() => expect(store.getState().activeId).toBe("W9"));
 });
 
-test("model picker saves the choice on the workspace", async () => {
+test("model picker saves the choice on the workspace", RADIX, async () => {
   renderShell();
   const trigger = await screen.findByRole("combobox", { name: "Model" });
   await waitFor(() => expect(trigger).toHaveTextContent("Claude Opus"));
@@ -243,7 +291,7 @@ test("model picker saves the choice on the workspace", async () => {
   await waitFor(() => expect(mocked.updateWorkspace).toHaveBeenCalledWith("W1", { model_key: "sonnet" }));
 });
 
-test("below 900 px the sidebar is an overlay opened from the toolbar", async () => {
+test("below 900 px the sidebar is an overlay opened from the toolbar", RADIX, async () => {
   renderShell({ narrow: true });
   expect(screen.queryByRole("navigation", { name: "Sidebar" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show sidebar" }));

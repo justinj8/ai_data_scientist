@@ -19,6 +19,12 @@ function isMac(): boolean {
   return /Mac|iPhone|iPad|iPod/.test(nav?.platform || nav?.userAgent || "");
 }
 
+/** Inputs, text areas, selects and editable regions keep ⌘/Ctrl+number for themselves. */
+function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])") !== null;
+}
+
 function ViewFallback() {
   return (
     <div className="space-y-6 pt-10" aria-hidden="true">
@@ -52,7 +58,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-      if (!mod || e.altKey || e.shiftKey) return;
+      if (!mod || e.altKey || e.shiftKey || isEditable(e.target)) return;
       const i = ["1", "2", "3"].indexOf(e.key);
       const id = store.getState().activeId;
       if (i < 0 || !id) return;

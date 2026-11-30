@@ -53,6 +53,12 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace | undefined 
     }
   };
 
+  /** Drop a deleted workspace from the client: its stream, state and cached queries. */
+  const forget = (wid: string) => {
+    store.remove(wid);
+    for (const key of ["schema", "insights", "briefing", "questions", "overview"]) qc.removeQueries({ queryKey: [key, wid] });
+  };
+
   const remove = async () => {
     if (!workspace) return;
     const wid = workspace.id;
@@ -60,18 +66,30 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace | undefined 
     setError(null);
     try {
       await api.deleteWorkspace(wid);
-      store.remove(wid);
-      for (const key of ["schema", "insights", "briefing", "questions", "overview"]) qc.removeQueries({ queryKey: [key, wid] });
-      const { workspaces } = await api.listWorkspaces();
-      const next = workspaces.find((w) => w.id !== wid) ?? (await api.createWorkspace());
-      qc.setQueryData(WORKSPACES_KEY, { workspaces: workspaces.some((w) => w.id === next.id) ? workspaces : [next] });
-      store.setActive(next.id);
-      setConfirming(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't delete the workspace.");
-    } finally {
       setBusy(false);
+      return;
     }
+    // Choose the next workspace before forgetting this one, so there is always an active workspace
+    // and the shell stays mounted.
+    let list: Workspace[];
+    let next: Workspace;
+    try {
+      list = (await api.listWorkspaces()).workspaces.filter((w) => w.id !== wid);
+      next = list[0] ?? (await api.createWorkspace());
+    } catch {
+      // The delete went through but no other workspace could be opened. With none active, App
+      // resolves one itself and shows the error with Retry; this menu unmounts.
+      void qc.invalidateQueries({ queryKey: WORKSPACES_KEY });
+      forget(wid);
+      return;
+    }
+    qc.setQueryData(WORKSPACES_KEY, { workspaces: list.length ? list : [next] });
+    setConfirming(false);
+    setBusy(false);
+    store.setActive(next.id);
+    forget(wid);
   };
 
   return (
