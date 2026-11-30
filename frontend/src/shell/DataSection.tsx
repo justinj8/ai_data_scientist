@@ -1,44 +1,30 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Database, Ellipsis, FlaskConical, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { api } from "../api/client";
-import type { LoadReport, SourceOut } from "../api/types";
-import { ConnectionDialog } from "../features/data/ConnectionDialog";
+import type { SourceOut } from "../api/types";
 import { useWorkspaceStore, useWorkspaceStoreApi } from "../state/workspaces";
 import { Button } from "../ui/Button";
 import { ContextMenuArea, Menu, type MenuItem } from "../ui/Menu";
 import { Sheet } from "../ui/Sheet";
 import { Spinner } from "../ui/Spinner";
 import { SectionHeader, SidebarItem } from "./SidebarItem";
+import { useDataActions } from "./useDataActions";
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
 export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () => void }) {
-  const qc = useQueryClient();
   const store = useWorkspaceStoreApi();
   const inspected = useWorkspaceStore((s) => s.workspaces[wid]?.inspector ?? null);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [connectOpen, setConnectOpen] = useState(false);
+  const data = useDataActions(wid);
   const [reconnecting, setReconnecting] = useState<SourceOut | null>(null);
   const [removing, setRemoving] = useState<SourceOut | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [warnings, setWarnings] = useState<string[]>([]);
 
   const schema = useQuery({ queryKey: ["schema", wid], queryFn: () => api.getSchema(wid) });
-  const refresh = () => qc.invalidateQueries({ queryKey: ["schema", wid] });
+  const { refresh, busy, warnings } = data;
   const sources = schema.data?.sources ?? [];
 
-  const upload = useMutation({
-    mutationFn: async (files: File[]) => {
-      const out: LoadReport[] = [];
-      for (const f of files) out.push(...(await api.uploadFile(wid, f)).tables);
-      return out;
-    },
-    onMutate: () => setWarnings([]),
-    onSuccess: (r) => setWarnings(r.flatMap((t) => t.warnings.map((w) => `${t.table}: ${w}`))),
-    onSettled: refresh,
-  });
-  const sample = useMutation({ mutationFn: () => api.loadSample(wid), onSettled: refresh });
   const remove = useMutation({
     mutationFn: (name: string) => api.removeSource(wid, name),
     onSuccess: (_r, name) => {
@@ -47,13 +33,12 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
     },
     onSettled: refresh,
   });
-  const busy = upload.isPending || sample.isPending;
-  const error = upload.error ?? sample.error ?? schema.error;
+  const error = data.error ?? schema.error;
 
   const addItems = [
-    { label: "Upload files", icon: <Upload {...ICON} />, onSelect: () => fileInput.current?.click() },
-    { label: "Connect a database", icon: <Database {...ICON} />, onSelect: () => setConnectOpen(true) },
-    { label: "Load sample data", icon: <FlaskConical {...ICON} />, onSelect: () => sample.mutate() },
+    { label: "Upload files", icon: <Upload {...ICON} />, onSelect: data.pickFiles },
+    { label: "Connect a database", icon: <Database {...ICON} />, onSelect: data.openConnect },
+    { label: "Load sample data", icon: <FlaskConical {...ICON} />, onSelect: data.loadSample },
   ];
 
   return (
@@ -71,7 +56,7 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
         e.preventDefault();
         setDragging(false);
         const files = Array.from(e.dataTransfer.files);
-        if (files.length) upload.mutate(files);
+        if (files.length) data.uploadFiles(files);
       }}
       className={`rounded-[9px] transition-shadow duration-150 ${dragging ? "shadow-[inset_0_0_0_1.5px_var(--accent)]" : ""}`}
     >
@@ -91,18 +76,7 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
       >
         Data
       </SectionHeader>
-      <input
-        ref={fileInput}
-        type="file"
-        accept=".csv,.xlsx"
-        multiple
-        hidden
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? []);
-          e.target.value = "";
-          if (files.length) upload.mutate(files);
-        }}
-      />
+      {data.host}
 
       <div className="mt-0.5 space-y-2">
         {sources.map((src) => (
@@ -127,7 +101,7 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
         )}
         {busy && (
           <p className="flex items-center gap-2 px-2.5 py-1 text-[12px] text-tertiary">
-            <Spinner size={12} label="Loading data" /> {upload.isPending ? "Loading files…" : "Loading sample data…"}
+            <Spinner size={12} label="Loading data" /> {data.uploading ? "Loading files…" : "Loading sample data…"}
           </p>
         )}
       </div>
@@ -144,7 +118,6 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
         </ul>
       )}
 
-      <ConnectionDialog open={connectOpen} onClose={() => setConnectOpen(false)} sessionId={wid} taken={sources.map((s) => s.name)} />
       <ReconnectSheet wid={wid} source={reconnecting} onClose={() => setReconnecting(null)} />
       <Sheet
         open={removing !== null}

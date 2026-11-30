@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { Suspense, useEffect, useState } from "react";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { isMac, isPaletteShortcut, openPalette } from "../palette/openPalette";
 import { useWorkspaceStore, useWorkspaceStoreApi, type View } from "../state/workspaces";
 import { fadeSlide, useReducedMotionSafe } from "../ui/motion";
 import { Shimmer } from "../ui/Shimmer";
@@ -13,11 +14,6 @@ import { DEFAULT_VIEWS, PANEL_ID, tabId, VIEW_ORDER, type ViewComponents } from 
 export type { ViewComponents, ViewProps } from "./views";
 
 export const NARROW_QUERY = "(max-width: 899px)";
-
-function isMac(): boolean {
-  const nav = typeof navigator === "undefined" ? undefined : navigator;
-  return /Mac|iPhone|iPad|iPod/.test(nav?.platform || nav?.userAgent || "");
-}
 
 /** Inputs, text areas, selects and editable regions keep ⌘/Ctrl+number for themselves. */
 function isEditable(target: EventTarget | null): boolean {
@@ -54,9 +50,16 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
     if (wid) store.dispatch(wid, { type: "view", view: v });
   };
 
-  // ⌘1/⌘2/⌘3 (Ctrl on other platforms) switch views.
+  // ⌘1/⌘2/⌘3 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field;
+  // until the palette exists (Task 18) it falls back to the Ask view.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isPaletteShortcut(e, mac)) {
+        e.preventDefault();
+        const active = store.getState().activeId;
+        if (!openPalette() && active) store.dispatch(active, { type: "view", view: "ask" });
+        return;
+      }
       const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (!mod || e.altKey || e.shiftKey || isEditable(e.target)) return;
       const i = ["1", "2", "3"].indexOf(e.key);

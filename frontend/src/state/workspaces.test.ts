@@ -84,6 +84,16 @@ describe("workspace store", () => {
     expect(s.getWorkspace("A").streaming).toBeNull();
   });
 
+  test("prefill holds a draft for the Ask composer until cleared", () => {
+    const s = createWorkspaceStore();
+    expect(s.getWorkspace("A").prefill).toBeNull();
+    s.dispatch("A", { type: "prefill", text: "Tell me more about: X" });
+    expect(s.getWorkspace("A").prefill).toBe("Tell me more about: X");
+    expect(s.getWorkspace("B").prefill).toBeNull();
+    s.dispatch("A", { type: "prefill", text: null });
+    expect(s.getWorkspace("A").prefill).toBeNull();
+  });
+
   test("subscribers are notified and state identity changes", () => {
     const s = createWorkspaceStore();
     const fn = vi.fn();

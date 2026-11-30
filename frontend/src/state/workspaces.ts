@@ -12,6 +12,11 @@ export type WorkspaceState = {
   streaming: AbortController | null;
   inspector: InspectTarget | null;
   focusInsight: string | null;
+  /**
+   * A draft question for the Ask composer, set by "Ask a follow-up" on a briefing finding.
+   * The composer (Task 15) puts it in its input and clears it with `{ type: "prefill", text: null }`.
+   */
+  prefill: string | null;
 };
 
 export type WorkspaceAction =
@@ -21,7 +26,8 @@ export type WorkspaceAction =
   | { type: "hydrate"; questions: QuestionRecord[] }
   | { type: "stream"; controller: AbortController | null }
   | { type: "inspect"; target: InspectTarget | null }
-  | { type: "focus"; insightId: string | null };
+  | { type: "focus"; insightId: string | null }
+  | { type: "prefill"; text: string | null };
 
 export type StoreState = {
   activeId: string | null;
@@ -35,6 +41,7 @@ const INITIAL: WorkspaceState = {
   streaming: null,
   inspector: null,
   focusInsight: null,
+  prefill: null,
 };
 
 function reduce(w: WorkspaceState, a: WorkspaceAction): WorkspaceState {
@@ -56,6 +63,8 @@ function reduce(w: WorkspaceState, a: WorkspaceAction): WorkspaceState {
       return { ...w, inspector: a.target };
     case "focus":
       return { ...w, focusInsight: a.insightId };
+    case "prefill":
+      return w.prefill === a.text ? w : { ...w, prefill: a.text };
   }
 }
 

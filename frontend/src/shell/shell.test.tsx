@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Insight, SourceOut, Workspace } from "../api/types";
 import { createWorkspaceStore, WorkspaceStoreProvider, type View, type WorkspaceStore } from "../state/workspaces";
+import { OPEN_PALETTE_EVENT } from "../palette/openPalette";
 import { AppShell, type ViewComponents } from "./AppShell";
 
 vi.mock("../api/client", () => ({
@@ -154,6 +155,20 @@ test("view shortcuts are ignored while typing", async () => {
   await user.click(await screen.findByRole("textbox", { name: "Stub field" }));
   await user.keyboard("{Control>}2{/Control}");
   expect(view()).toBe("briefing");
+});
+
+test("Ctrl+K opens the palette, or the Ask view while no palette listens", async () => {
+  renderShell();
+  const claim = vi.fn((e: Event) => e.preventDefault());
+  window.addEventListener(OPEN_PALETTE_EVENT, claim);
+  await user.keyboard("{Control>}k{/Control}");
+  expect(claim).toHaveBeenCalledOnce();
+  expect(view()).toBe("briefing");
+  window.removeEventListener(OPEN_PALETTE_EVENT, claim);
+  // Works from a text field too.
+  await user.click(await screen.findByRole("textbox", { name: "Stub field" }));
+  await user.keyboard("{Control>}k{/Control}");
+  expect(view()).toBe("ask");
 });
 
 test("source options are reachable from the keyboard and Remove confirms", RADIX, async () => {
