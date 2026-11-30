@@ -4,7 +4,12 @@ import type { ReactNode } from "react";
 
 export interface MenuItem {
   label: string;
-  onSelect: () => void;
+  /** Runs when the item is chosen. Optional for link items. */
+  onSelect?: () => void;
+  /** Renders the item as a link (for downloads and exports). */
+  href?: string;
+  /** With `href`: download the target instead of navigating to it. */
+  download?: boolean;
   icon?: ReactNode;
   destructive?: boolean;
   disabled?: boolean;
@@ -44,9 +49,24 @@ export function Menu({
           style={{ animation: "ui-pop-in 120ms ease-out" }}
         >
           {items.map((it) => (
-            <Dropdown.Item key={it.label} disabled={it.disabled} onSelect={it.onSelect} className={itemClass(it.destructive)}>
-              {it.icon}
-              {it.label}
+            <Dropdown.Item
+              key={it.label}
+              asChild={it.href !== undefined}
+              disabled={it.disabled}
+              onSelect={it.onSelect}
+              className={itemClass(it.destructive)}
+            >
+              {it.href !== undefined ? (
+                <a href={it.href} download={it.download || undefined}>
+                  {it.icon}
+                  {it.label}
+                </a>
+              ) : (
+                <>
+                  {it.icon}
+                  {it.label}
+                </>
+              )}
             </Dropdown.Item>
           ))}
         </Dropdown.Content>
