@@ -79,5 +79,6 @@ async def duplicate_workspace(request: Request, wid: str) -> WorkspaceOut:
 
 @router.delete("/{wid}", status_code=204)
 async def delete_workspace(request: Request, wid: str) -> Response:
+    request.app.state.briefings.cancel(wid)
     await asyncio.to_thread(_sessions(request).delete, wid)
     return Response(status_code=204)

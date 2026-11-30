@@ -1,0 +1,253 @@
+"""Builds each workspace's briefing in the background, once per version of its data.
+
+A briefing is keyed by a fingerprint of the workspace's tables (source, table, row count). ``schedule`` starts at
+most one asyncio task per workspace, and none when the stored briefing already matches the data. The task loads
+the largest tables in a thread, plans findings in a thread, optionally rewords them with the workspace's model
+(only grounded wording is kept) and stores the result. A failure is recorded as a user-readable error for that
+fingerprint, so the state is never left at "running" and a failing run is not retried until the data changes or
+the user asks again.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+from concurrent.futures import Future
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
+
+from pydantic import ValidationError
+
+from adsci.briefing.models import Briefing, BriefingStatus, TableFrame
+from adsci.briefing.planner import headline_for, plan_findings
+from adsci.briefing.wording import reword
+from adsci.data.identifiers import select_all_sql
+
+if TYPE_CHECKING:
+    from adsci.app.sessions import Session
+    from adsci.app.store import WorkspaceStore
+    from adsci.config import Settings
+    from adsci.llm.registry import ModelRegistry
+
+log = logging.getLogger(__name__)
+
+PREF_AI_BRIEFING = "ai_briefing"
+MAX_TABLES = 4
+LOAD_ROWS = 200_000
+MAX_ERROR_CHARS = 300
+
+TableKey = tuple[str, str, int | None]  # (source, table, row count)
+
+
+def list_tables(session: Session) -> list[TableKey]:
+    """Every table of the session's available sources, sorted. A source whose schema cannot be read is skipped."""
+    out: list[TableKey] = []
+    for name, src in list(session.sources.items()):
+        try:
+            out += [(name, t.name, t.row_count) for t in src.schema()]
+        except Exception as e:  # noqa: BLE001 - one broken source must not hide the others
+            log.info("briefing: schema of source %s skipped: %s", name, e)
+    return sorted(out, key=lambda k: (k[0], k[1], -1 if k[2] is None else k[2]))
+
+
+def _fingerprint(tables: list[TableKey]) -> str:
+    return hashlib.sha256(json.dumps(sorted(tables, key=str)).encode()).hexdigest()
+
+
+def fingerprint(session: Session) -> str:
+    """sha256 of the sorted (source, table, row_count) tuples of every available source."""
+    return _fingerprint(list_tables(session))
+
+
+def pick_tables(tables: list[TableKey]) -> list[TableKey]:
+    """The ``MAX_TABLES`` largest tables. A table with the same name and row count as one already picked is taken
+    to be a copy (the sample data is both uploaded files and a SQLite database) and is skipped."""
+    seen: set[tuple[str, int | None]] = set()
+    out: list[TableKey] = []
+    for key in sorted(tables, key=lambda k: -(k[2] or 0)):  # stable: ties keep source order ("files" first)
+        ident = (key[1].rsplit(".", 1)[-1].lower(), key[2])
+        if ident in seen:
+            continue
+        seen.add(ident)
+        out.append(key)
+        if len(out) == MAX_TABLES:
+            break
+    return out
+
+
+def _readable(e: BaseException) -> str:
+    first = (str(e).strip().splitlines() or [type(e).__name__])[0]
+    return f"The briefing could not be built: {first}"[:MAX_ERROR_CHARS]
+
+
+class BriefingRunner:
+    def __init__(self, settings: Settings, models: ModelRegistry, store: WorkspaceStore) -> None:
+        self.settings = settings
+        self.models = models
+        self.store = store
+        self._tasks: dict[str, asyncio.Task] = {}
+        self._errors: dict[str, tuple[str, str]] = {}  # wid -> (fingerprint that failed, message)
+        # A schedule that arrived during a build (the data changed again): rerun when the build ends.
+        self._pending: dict[str, tuple[Session, bool]] = {}
+        self._closing = False
+        self._reruns: set[asyncio.Task] = set()  # strong references to the rerun schedules
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    # -- scheduling ------------------------------------------------------------------------------
+
+    def bind(self, loop: asyncio.AbstractEventLoop) -> None:
+        """The event loop that sync (threadpool) routes schedule onto; set at app startup."""
+        self._loop = loop
+
+    def running(self, wid: str) -> bool:
+        task = self._tasks.get(wid)
+        return task is not None and not task.done()
+
+    async def schedule(self, session: Session, force: bool = False) -> bool:
+        """Start building the briefing unless one is being built, there is no data, or (without ``force``) the
+        stored briefing or the last failure is for the current data. Returns whether a build started. A call that
+        arrives during a build is remembered and run (with its ``force``) when that build ends."""
+        self._loop = self._loop or asyncio.get_running_loop()
+        wid = session.id
+        if self._closing:
+            return False
+        if self.running(wid):
+            prev = self._pending.get(wid)
+            self._pending[wid] = (session, force or (prev is not None and prev[1]))
+            return False
+        try:
+            tables, stored = await asyncio.to_thread(lambda: (list_tables(session), self.store.briefing(wid)))
+        except Exception as e:  # noqa: BLE001 - scheduling is best-effort; a later request retries
+            log.warning("briefing: could not check workspace %s: %s", wid, e)
+            return False
+        if self.running(wid):  # another schedule started while we read the tables
+            prev = self._pending.get(wid)
+            self._pending[wid] = (session, force or (prev is not None and prev[1]))
+            return False
+        if not tables or self._closing:
+            return False
+        fp = _fingerprint(tables)
+        if not force and ((stored and stored[0] == fp) or self._errors.get(wid, ("",))[0] == fp):
+            return False
+        self._errors.pop(wid, None)
+        task = asyncio.create_task(self._run(session, tables, fp), name=f"briefing:{wid}")
+        self._tasks[wid] = task
+        task.add_done_callback(lambda t: self._finished(wid, t))
+        return True
+
+    def _finished(self, wid: str, task: asyncio.Task) -> None:
+        if self._tasks.get(wid) is task:
+            self._tasks.pop(wid, None)
+        pending = self._pending.pop(wid, None)
+        if pending is not None and not self._closing and not task.cancelled():
+            rerun = asyncio.ensure_future(self.schedule(*pending))
+            self._reruns.add(rerun)
+            rerun.add_done_callback(self._reruns.discard)
+
+    def schedule_soon(self, session: Session, force: bool = False) -> Future | None:
+        """``schedule`` from a sync route (a threadpool thread): hands it to the app's event loop."""
+        if self._loop is None or self._loop.is_closed():
+            return None
+        return asyncio.run_coroutine_threadsafe(self.schedule(session, force), self._loop)
+
+    def cancel(self, wid: str) -> None:
+        """Stop a workspace's build (it is being deleted) and forget its state."""
+        self._pending.pop(wid, None)
+        task = self._tasks.pop(wid, None)
+        if task is not None:
+            task.cancel()
+        self._errors.pop(wid, None)
+
+    async def shutdown(self) -> None:
+        self._closing = True
+        self._pending.clear()
+        tasks = [*self._tasks.values(), *self._reruns]
+        self._tasks.clear()
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    # -- status ----------------------------------------------------------------------------------
+
+    def status(self, session: Session) -> BriefingStatus:
+        """The workspace's briefing state. Blocking (reads schemas and the store): call it in a thread."""
+        if not list_tables(session):
+            return BriefingStatus(state="empty")
+        briefing = self._stored(session.id)
+        if self.running(session.id):
+            return BriefingStatus(state="running", briefing=briefing)
+        failed = self._errors.get(session.id)
+        if failed is not None:
+            return BriefingStatus(state="error", briefing=briefing, error=failed[1])
+        if briefing is not None:
+            return BriefingStatus(state="ready", briefing=briefing)
+        return BriefingStatus(state="empty")
+
+    def _stored(self, wid: str) -> Briefing | None:
+        row = self.store.briefing(wid)
+        if row is None:
+            return None
+        try:
+            return Briefing.model_validate(row[1])
+        except ValidationError as e:  # written by another version: rebuilt on the next schedule with force
+            log.warning("briefing: stored briefing of %s could not be loaded: %s", wid, e)
+            return None
+
+    # -- the build -------------------------------------------------------------------------------
+
+    def _load(self, session: Session, tables: list[TableKey]) -> list[TableFrame]:
+        picked = pick_tables(tables)
+        frames: list[TableFrame] = []
+        for source, table, rows in picked:
+            src = session.sources.get(source)
+            if src is None:
+                continue
+            sql = select_all_sql(table, src.dialect, LOAD_ROWS, quote_all=src.kind == "file")
+            try:
+                df = src.query(sql, limit=LOAD_ROWS)
+            except Exception as e:  # noqa: BLE001 - one unreadable table must not sink the briefing
+                log.info("briefing: table %s.%s skipped: %s", source, table, e)
+                continue
+            frames.append(TableFrame(source, table, df, rows or 0))
+        if picked and not frames:
+            raise RuntimeError("none of the tables could be read.")
+        return frames
+
+    async def _resolve(self, key: str | None):
+        try:
+            return await self.models.resolve(key)
+        except Exception as e:  # noqa: BLE001 - no usable model means template wording
+            log.info("briefing: no model for rewording (%s): %s", key, e)
+            return None
+
+    async def _run(self, session: Session, tables: list[TableKey], fp: str) -> None:
+        wid = session.id
+        try:
+            frames = await asyncio.to_thread(self._load, session, tables)
+            findings = await asyncio.to_thread(plan_findings, frames)
+            headline, subtitle = headline_for(findings)
+            worded_by, model_id = "template", None
+            if findings and await asyncio.to_thread(self.store.get_pref, PREF_AI_BRIEFING, True):
+                resolved = await self._resolve(session.model_key)
+                if resolved is not None:
+                    adapter, model = resolved
+                    headline, worded, used = await reword(findings, headline, adapter, model)
+                    if used:
+                        findings = [f.model_copy(update={"title": worded[f.id][0], "text": worded[f.id][1]})
+                                    for f in findings]
+                        worded_by, model_id = "model", model.id
+            briefing = Briefing(fingerprint=fp, created_at=datetime.now(UTC), headline=headline, subtitle=subtitle,
+                                findings=findings, worded_by=worded_by, model_id=model_id)
+
+            def save() -> None:
+                if self.store.get(wid) is not None:  # the workspace may have been deleted meanwhile
+                    self.store.put_briefing(wid, fp, briefing.model_dump(mode="json"))
+
+            await asyncio.to_thread(save)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - recorded as the briefing's error state
+            log.exception("briefing: build failed for workspace %s", wid)
+            self._errors[wid] = (fp, _readable(e))

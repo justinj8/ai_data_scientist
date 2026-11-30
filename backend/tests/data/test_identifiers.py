@@ -21,3 +21,14 @@ def test_normalize_identifier(raw, expected):
 
 def test_dedupe():
     assert dedupe(["a", "a", "b", "a"]) == ["a", "a_2", "b", "a_3"]
+
+
+def test_select_all_sql_quotes_per_dialect():
+    from adsci.data.identifiers import select_all_sql
+
+    assert select_all_sql("orders", "duckdb", 200000, quote_all=True) == 'SELECT * FROM "orders" LIMIT 200000'
+    assert select_all_sql("orders", "sqlite", 5) == "SELECT * FROM orders LIMIT 5"
+    assert select_all_sql("order", "sqlite", 5) == 'SELECT * FROM "order" LIMIT 5'
+    assert select_all_sql("public.Orders", "postgres", 5) == 'SELECT * FROM public."Orders" LIMIT 5'
+    assert select_all_sql("My Table", "mysql", 5) == "SELECT * FROM `My Table` LIMIT 5"
+    assert select_all_sql("orders", "tsql", 5) == "SELECT TOP 5 * FROM orders"

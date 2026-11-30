@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 import pandas as pd
@@ -38,3 +39,21 @@ class Finding(BaseModel):
     source: str
     table: str
     method: str
+
+
+class Briefing(BaseModel):
+    """A workspace's stored briefing, built for the data whose ``fingerprint`` it carries."""
+
+    fingerprint: str
+    created_at: datetime
+    headline: str
+    subtitle: str
+    findings: list[Finding]
+    worded_by: Literal["template", "model"]
+    model_id: str | None = None
+
+
+class BriefingStatus(BaseModel):
+    state: Literal["empty", "running", "ready", "error"]
+    briefing: Briefing | None = None
+    error: str | None = None

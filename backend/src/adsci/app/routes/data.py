@@ -24,6 +24,11 @@ def _session(request: Request, wid: str) -> Session:
     return request.app.state.sessions.get(wid)
 
 
+def _data_changed(request: Request, s: Session) -> None:
+    """Rebuild the briefing in the background (a no-op when the data's fingerprint is unchanged)."""
+    request.app.state.briefings.schedule_soon(s)
+
+
 class SourceOut(BaseModel):
     name: str
     kind: str
@@ -84,6 +89,7 @@ def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dic
         reports = s.files.add_file(dest)
     except Exception as e:  # noqa: BLE001 - surface loader errors to the user
         raise HTTPException(status_code=400, detail=f"Could not read {name}: {e}") from None
+    _data_changed(request, s)
     return {"tables": reports}
 
 
@@ -113,6 +119,7 @@ def add_connection(request: Request, wid: str, body: NewConnection) -> dict[str,
         raise HTTPException(status_code=400, detail=str(e)) from None
     s.sources[body.name] = src
     request.app.state.store.put_source(wid, body.name, body.config)
+    _data_changed(request, s)
     return {"name": body.name, "tables": tables}
 
 
@@ -125,6 +132,7 @@ def delete_source(request: Request, wid: str, name: str) -> Response:
     if src is not None:
         src.close()
     request.app.state.store.delete_source(wid, name)
+    _data_changed(request, s)
     return Response(status_code=204)
 
 
@@ -136,6 +144,7 @@ def reconnect_source(request: Request, wid: str, name: str, body: Reconnect | No
         tables = src.schema()
     except ConnectionFailed as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
+    _data_changed(request, s)
     return {"name": name, "tables": tables}
 
 
@@ -156,4 +165,5 @@ def load_sample(request: Request, wid: str, dataset: str) -> dict[str, object]:
         s.sources[SAMPLE_SQLITE] = SQLAlchemyDataSource(SAMPLE_SQLITE, cfg, s.settings)
         s.unavailable.pop(SAMPLE_SQLITE, None)
         request.app.state.store.put_source(wid, SAMPLE_SQLITE, cfg)
+    _data_changed(request, s)
     return {"sources": [FILES_SOURCE, SAMPLE_SQLITE]}

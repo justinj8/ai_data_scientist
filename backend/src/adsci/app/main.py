@@ -14,12 +14,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from adsci.agent.orchestrator import Orchestrator
 from adsci.agent.verifier import Verifier
 from adsci.app.boundary import SandboxBoundaryMiddleware
-from adsci.app.routes import auth, chat, data, insights, internal, models, workspaces
+from adsci.app.routes import auth, briefing, chat, data, insights, internal, models, preferences, workspaces
 from adsci.app.sessions import SessionManager
 from adsci.app.store import WorkspaceStore
 from adsci.auth.chatgpt import ChatGPTAuth
 from adsci.auth.grok import GrokAuth
 from adsci.auth.store import CredentialStore, load_store_key
+from adsci.briefing.runner import BriefingRunner
 from adsci.config import Settings, get_settings
 from adsci.llm.registry import AdapterFactory, ModelRegistry
 from adsci.tools.base import default_registry
@@ -42,11 +43,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await asyncio.sleep(REAP_INTERVAL_S)
                 await asyncio.to_thread(sessions.reap_idle, datetime.now(UTC))
 
+        app.state.briefings.bind(asyncio.get_running_loop())
         task = asyncio.create_task(reaper())
         try:
             yield
         finally:
             task.cancel()
+            await app.state.briefings.shutdown()
             await asyncio.to_thread(sessions.close_all)
 
     app = FastAPI(title="AI Data Scientist", version="0.1.0", lifespan=lifespan)
@@ -61,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.credentials = store
     app.state.adapters = AdapterFactory(store)
     app.state.models = ModelRegistry(store, lambda provider: app.state.adapters(provider))
+    app.state.briefings = BriefingRunner(settings, app.state.models, workspace_store)
     app.state.orchestrator = Orchestrator(default_registry(), Verifier(settings), settings)
     app.state.chatgpt = ChatGPTAuth(store, settings)
     app.state.grok = GrokAuth(store, client_id=settings.xai_oauth_client_id)
@@ -78,6 +82,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(chat.router)
     app.include_router(insights.router)
+    app.include_router(briefing.router)
+    app.include_router(preferences.router)
     if settings.static_dir is not None and (settings.static_dir / "index.html").exists():
         _mount_frontend(app, settings.static_dir)
     return app

@@ -245,7 +245,7 @@ class FileDataSource:
                     ColumnInfo(name=c, dtype=dtype, nullable=nullable == "YES", original_name=originals.get((t, c)))
                 )
             for t, info in tables.items():
-                info.row_count = self._con.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0]
+                info.row_count = self._con.execute(f'SELECT count(*) FROM "{t}"').fetchall()[0][0]  # fetchall: an unfinished result blocks register()
         return list(tables.values())
 
     def query(self, sql: str, limit: int | None = None) -> pd.DataFrame:

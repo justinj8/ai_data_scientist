@@ -153,3 +153,14 @@ def test_runaway_duckdb_query_times_out(tmp_path):
         src.query("select count(*) from range(100000000000) a, range(100000000000) b")
     assert time.monotonic() - t0 < 10
     assert len(src.query("select 1 as x")) == 1  # the connection is still usable
+
+
+def test_add_file_after_schema(tmp_path):
+    # schema() counts rows; an unfetched count result used to block the next upload's register() in DuckDB 2.
+    src = FileDataSource("files", tmp_path / "s.duckdb")
+    (tmp_path / "a.csv").write_text("x\n1\n2\n")
+    (tmp_path / "b.csv").write_text("y\n3\n")
+    src.add_file(tmp_path / "a.csv")
+    assert [t.row_count for t in src.schema()] == [2]
+    src.add_file(tmp_path / "b.csv")
+    assert {t.name: t.row_count for t in src.schema()} == {"a": 2, "b": 1}

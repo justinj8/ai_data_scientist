@@ -1,9 +1,11 @@
-"""Turn arbitrary file/sheet/column names into safe, unquoted SQL identifiers."""
+"""Turn arbitrary file/sheet/column names into safe, unquoted SQL identifiers, and quote table names."""
 
 from __future__ import annotations
 
 import re
 import unicodedata
+
+from sqlglot import exp
 
 RESERVED = {
     "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "between", "both", "by", "case",
@@ -47,3 +49,27 @@ def dedupe(names: list[str]) -> list[str]:
             seen[name] = 1
             out.append(name)
     return out
+
+
+_PLAIN = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def table_expr(name: str, quote_all: bool = False) -> exp.Table:
+    """A table reference for ``name`` ("table", "schema.table" or "catalog.schema.table").
+
+    With ``quote_all`` every part is quoted (DuckDB file tables, whose names are exact). Otherwise only parts
+    that are not plain lower-case identifiers are quoted: SQLAlchemy reports case-insensitive names in lower
+    case, which must stay unquoted on case-folding databases (Snowflake, Oracle), while any other name (or a reserved word)
+    needs quotes to be found.
+    """
+    raw = name.split(".")
+    if len(raw) > 3:  # a dot inside a name: treat the whole name as one identifier
+        raw = [name]
+    parts = [exp.to_identifier(p, quoted=quote_all or p in RESERVED or not _PLAIN.match(p)) for p in raw]
+    this, db, catalog = parts[-1], parts[-2] if len(parts) > 1 else None, parts[-3] if len(parts) > 2 else None
+    return exp.Table(this=this, db=db, catalog=catalog)
+
+
+def select_all_sql(name: str, dialect: str, limit: int, quote_all: bool = False) -> str:
+    """``SELECT * FROM <quoted name> LIMIT <limit>`` in ``dialect``."""
+    return exp.select("*").from_(table_expr(name, quote_all)).limit(limit).sql(dialect=dialect)

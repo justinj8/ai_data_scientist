@@ -1,0 +1,41 @@
+"""App-wide preferences."""
+
+from __future__ import annotations
+
+import asyncio
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, StrictBool
+
+from adsci.briefing.runner import PREF_AI_BRIEFING
+
+router = APIRouter(prefix="/api/preferences")
+
+
+class Preferences(BaseModel):
+    ai_briefing: bool
+
+
+class PreferencesPatch(BaseModel):
+    ai_briefing: StrictBool = True  # omitted leaves it unchanged; null is rejected
+
+
+def _read(store) -> Preferences:
+    return Preferences(ai_briefing=bool(store.get_pref(PREF_AI_BRIEFING, True)))
+
+
+@router.get("")
+async def get_preferences(request: Request) -> Preferences:
+    return await asyncio.to_thread(_read, request.app.state.store)
+
+
+@router.patch("")
+async def patch_preferences(request: Request, body: PreferencesPatch) -> Preferences:
+    store = request.app.state.store
+
+    def apply() -> Preferences:
+        if "ai_briefing" in body.model_fields_set:
+            store.set_pref(PREF_AI_BRIEFING, body.ai_briefing)
+        return _read(store)
+
+    return await asyncio.to_thread(apply)
