@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { Suspense, useEffect, useState } from "react";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { TableInspector } from "../inspector/TableInspector";
 import { isMac, isPaletteShortcut, openPalette } from "../palette/openPalette";
 import { useWorkspaceStore, useWorkspaceStoreApi, type View } from "../state/workspaces";
 import { fadeSlide, useReducedMotionSafe } from "../ui/motion";
@@ -138,6 +139,8 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
         </div>
       </main>
 
+      {/* Overlays whichever view is showing. */}
+      {wid && <TableInspector wid={wid} />}
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );

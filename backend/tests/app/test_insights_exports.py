@@ -43,6 +43,35 @@ def test_overview(client):
     assert client.get(f"/api/workspaces/{sid}/overview", params={"source": "files", "table": "nope"}).status_code == 404
 
 
+def test_overview_has_preview(client):
+    sid = _session(client)
+    o = client.get(f"/api/workspaces/{sid}/overview", params={"source": "files", "table": "orders"}).json()
+    preview = o["preview"]
+    assert len(preview["rows"]) == 200 and "revenue" in preview["columns"]
+    assert all(len(r) == len(preview["columns"]) for r in preview["rows"])
+    # JSON-safe values: dates as ISO strings, missing values as null.
+    row = dict(zip(preview["columns"], preview["rows"][0], strict=True))
+    assert row["order_date"].startswith("2023-01-01")
+
+
+def test_overview_preview_is_json_safe_and_capped():
+    import math
+
+    import pandas as pd
+
+    from adsci.app.overview import build_overview
+
+    df = pd.DataFrame({
+        "x": [1.5, math.nan] * 150,
+        "when": [pd.Timestamp("2024-02-03"), pd.NaT] * 150,
+    })
+    preview = build_overview(df)["preview"]
+    assert preview["columns"] == ["x", "when"] and len(preview["rows"]) == 200
+    assert preview["rows"][1] == [None, None]
+    assert preview["rows"][0][1].startswith("2024-02-03")
+    json.dumps(preview, allow_nan=False)
+
+
 def test_insights_pin_patch_unpin(client):
     sid = _session(client)
     block = {"type": "text", "text": "West leads", "format": "plain"}

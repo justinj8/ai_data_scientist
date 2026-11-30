@@ -1,8 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Database, Ellipsis, FlaskConical, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api/client";
 import type { SourceOut } from "../api/types";
+import { ConnectionDialog } from "../features/data/ConnectionDialog";
 import { useWorkspaceStore, useWorkspaceStoreApi } from "../state/workspaces";
 import { Button } from "../ui/Button";
 import { ContextMenuArea, Menu, type MenuItem } from "../ui/Menu";
@@ -118,7 +119,12 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
         </ul>
       )}
 
-      <ReconnectSheet wid={wid} source={reconnecting} onClose={() => setReconnecting(null)} />
+      <ConnectionDialog
+        open={reconnecting !== null}
+        reconnect={reconnecting}
+        sessionId={wid}
+        onClose={() => setReconnecting(null)}
+      />
       <Sheet
         open={removing !== null}
         onOpenChange={(o) => !o && !remove.isPending && setRemoving(null)}
@@ -205,65 +211,5 @@ function SourceGroup({
         ))}
       </div>
     </ContextMenuArea>
-  );
-}
-
-function ReconnectSheet({ wid, source, onClose }: { wid: string; source: SourceOut | null; onClose: () => void }) {
-  const qc = useQueryClient();
-  const [password, setPassword] = useState("");
-  const reconnect = useMutation({
-    mutationFn: () => api.reconnectSource(wid, source!.name, password || undefined),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["schema", wid] });
-      close();
-    },
-  });
-  const close = () => {
-    setPassword("");
-    reconnect.reset();
-    onClose();
-  };
-  return (
-    <Sheet
-      open={source !== null}
-      onOpenChange={(o) => !o && !reconnect.isPending && close()}
-      title={source ? `Reconnect ${source.name}` : "Reconnect"}
-      description="Enter the password if it changed, or leave it empty to try the saved settings again."
-    >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          reconnect.mutate();
-        }}
-        className="space-y-4"
-      >
-        {source?.error && (
-          <p className="t-callout rounded-control bg-fill px-3 py-2 text-secondary">{source.error}</p>
-        )}
-        <label className="block">
-          <span className="t-caption mb-1 block text-secondary">Password</span>
-          <input
-            type="password"
-            autoComplete="off"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="t-body w-full rounded-control bg-surface px-3 py-1.5 text-label outline-none hairline focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_30%,transparent)]"
-          />
-        </label>
-        {reconnect.error && (
-          <p role="alert" className="t-callout text-red">
-            {reconnect.error.message}
-          </p>
-        )}
-        <div className="flex justify-end gap-2">
-          <Button onClick={close} disabled={reconnect.isPending}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="primary" disabled={reconnect.isPending}>
-            {reconnect.isPending ? "Reconnecting…" : "Reconnect"}
-          </Button>
-        </div>
-      </form>
-    </Sheet>
   );
 }

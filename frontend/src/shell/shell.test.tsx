@@ -25,8 +25,10 @@ vi.mock("../api/client", () => ({
     credentials: vi.fn(),
     testConnection: vi.fn(),
     addConnection: vi.fn(),
+    getOverview: vi.fn(),
   },
 }));
+vi.mock("../components/PlotlyChart", () => ({ PlotlyChart: () => <div data-testid="chart" /> }));
 
 import { api } from "../api/client";
 const mocked = vi.mocked(api);
@@ -227,6 +229,27 @@ test("tables list their row counts and open the inspector", async () => {
   expect(within(row).getByText("71,630")).toBeInTheDocument();
   await user.click(row);
   expect(store.getWorkspace("W1").inspector).toEqual({ source: "files", table: "orders" });
+});
+
+test("a sidebar table opens the inspector over the view, and Escape closes it", async () => {
+  mocked.getOverview.mockResolvedValue({
+    metrics: [{ label: "Rows", value: "71,630" }],
+    warnings: [],
+    distributions: [],
+    correlation: null,
+    columns: [],
+    sampled: false,
+    preview: { columns: ["order_id"], rows: [[1], [2]] },
+  });
+  renderShell();
+  await user.click(await screen.findByRole("button", { name: /orders/ }));
+  const panel = await screen.findByRole("complementary", { name: "orders" });
+  expect(await within(panel).findByText("71,630")).toBeInTheDocument();
+  expect(screen.getByText("Briefing content")).toBeInTheDocument();
+  expect(mocked.getOverview).toHaveBeenCalledWith("W1", "files", "orders");
+  await user.keyboard("{Escape}");
+  expect(store.getWorkspace("W1").inspector).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("complementary")).not.toBeInTheDocument());
 });
 
 test("workspaces list switches the active workspace", async () => {

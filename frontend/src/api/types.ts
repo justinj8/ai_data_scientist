@@ -125,6 +125,8 @@ export type Overview = {
   correlation: ChartBlock | null;
   columns: { name: string; semantic: string; missing_pct: number; n_unique: number }[];
   sampled: boolean;
+  /** The first rows (at most 200) as JSON-safe values. */
+  preview: { columns: string[]; rows: unknown[][] };
 };
 
 export type StepRecord = {

@@ -7,10 +7,11 @@ import plotly.express as px
 
 from adsci.analytics.profile import profile_frame
 from adsci.kernel.plotly_json import figure_to_plain
-from adsci.tools.base import ChartBlock, Metric
+from adsci.tools.base import ChartBlock, Metric, frame_to_table
 
 MAX_DISTRIBUTIONS = 8
 SAMPLE_FOR_PLOTS = 50_000
+PREVIEW_ROWS = 200
 
 
 def build_overview(df: pd.DataFrame) -> dict:
@@ -53,10 +54,13 @@ def build_overview(df: pd.DataFrame) -> dict:
         fig = px.imshow(z, x=names, y=names, zmin=-1, zmax=1, color_continuous_scale="RdBu_r", text_auto=".2f",
                         title="Correlations")
         correlation = ChartBlock(figure=figure_to_plain(fig), title="Correlations")
+    # The first rows as JSON-safe values (ISO dates, null for NaN/NaT), for the inspector's preview table.
+    preview = frame_to_table(df, max_rows=PREVIEW_ROWS)
     return {
         "metrics": [m.model_dump() for m in metrics],
         "warnings": [w.model_dump() for w in p.warnings],
         "distributions": [c.model_dump() for c in charts],
         "correlation": correlation.model_dump() if correlation else None,
         "columns": [c.model_dump(include={"name", "semantic", "missing_pct", "n_unique"}) for c in p.columns],
+        "preview": {"columns": preview.columns, "rows": preview.rows},
     }
