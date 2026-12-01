@@ -70,9 +70,8 @@ def test_orders_join_customers_all_matched(svc):
     assert p.row_count == 71_630 and p.match.left_matched == 71_630
     assert p.match.left_total == 71_630 and p.match.right_total == 5_000 and p.match.max_fanout == 1
     assert len(p.rows) == PREVIEW_ROWS and "customers_region" in p.columns
-    # each customer matches several orders: the fan-out is reported, phrased with table names
-    assert any(w.startswith("Each customers matches about ") and w.endswith("Summarize orders first?")
-               for w in p.warnings)
+    # a many-to-one lookup on the customer id: customers' columns are attributes, so nothing is repeated wrongly
+    assert p.warnings == []
 
 
 def test_stack_2025_sheet_with_2024_orders(svc, truth):
@@ -105,7 +104,7 @@ def test_explosion_guard_rejects_save(svc):
     assert svc.list() == [] and views(svc) == {} and snap_tables(svc) == set()
     p = svc.preview(R(RECIPE_MANY_TO_MANY_ON_REGION))
     assert p.estimated_rows > EXPLOSION_LIMIT and len(p.rows) == PREVIEW_ROWS
-    [guard] = [w for w in p.warnings if "Summarize one side first" in w]
+    [guard] = [w for w in p.warnings if w.startswith("This would create about")]
     assert guard == (f"This would create about {p.estimated_rows:,} rows because keys repeat on both sides. "
                      "Summarize one side first.")
     d = svc.create(R(RECIPE_ORDERS_JOIN_CUSTOMERS))
@@ -446,3 +445,134 @@ def test_workspace_without_datasets_gets_no_combined_source(settings):
     assert s.combine.list() == []
     mgr.close_all()
 
+
+
+# --- review fixes -------------------------------------------------------------------------------------------
+
+
+def _sqlite(path, ddl: str, rows: list[tuple], table: str) -> None:
+    import sqlite3
+
+    with sqlite3.connect(path) as con:
+        con.execute(ddl)
+        con.executemany(f"INSERT INTO {table} VALUES ({', '.join('?' * len(rows[0]))})", rows)
+
+
+ORDER_LINES_2025 = {  # one row per order, with its month: still at order level, so targets repeat per order
+    "ref": ORDERS, "filter": [{"column": "order_date", "op": "between", "value": ["2025-01-01", "2025-12-31"]}],
+    "summarize": {"by": [{"column": "order_id"}, {"column": "order_date", "bucket": "month"}, {"column": "region"}],
+                  "measures": [{"column": "revenue", "agg": "sum"}]},
+}
+
+
+def test_fan_out_warnings_follow_which_side_repeats(svc):
+    # only the left repeats, and the right has a measure: its totals would be counted many times
+    p = svc.preview(R({"name": "lines + targets", "kind": "join", "inputs": [ORDER_LINES_2025, {"ref": TARGETS}],
+                       "keys": [{"left": "order_date_month", "right": "month"}, {"left": "region", "right": "region"}]}))
+    [w] = p.warnings
+    n = round(p.match.left_matched / p.match.right_matched)
+    assert w == (f"Each retail_workbook__targets row is repeated for about {n:,} orders rows, so totals of "
+                 f"revenue_target will be counted {n:,} times. Summarize orders first?")
+    # the right repeats per left key: left rows are duplicated
+    p = svc.preview(R(RECIPE_ORDERS_JOIN_CUSTOMERS, inputs=[{"ref": CUSTOMERS}, {"ref": ORDERS}]))
+    assert p.warnings == [f"Some customers rows appear up to {p.match.max_fanout:,} times because orders has "
+                          "repeated keys."] and p.match.max_fanout > 1
+    # both repeat: the strong warning, and the guard text once past the limit
+    p = svc.preview(R(RECIPE_MANY_TO_MANY_ON_REGION))
+    assert (f"Keys repeat on both sides: about {p.row_count:,} rows instead of {p.match.left_total:,}. "
+            "Summarize one side first.") in p.warnings
+
+
+def test_guard_wording_depends_on_which_sides_repeat():
+    from adsci.combine.service import explosion_message
+
+    assert explosion_message(3_000_000, both=True) == (
+        "This would create about 3,000,000 rows because keys repeat on both sides. Summarize one side first.")
+    assert explosion_message(3_000_000, both=False) == "This would create about 3,000,000 rows. Filter or summarize first."
+
+
+def test_refresh_recounts_every_dataset_reading_the_snapshot(svc, session):
+    import sqlite3
+
+    a = svc.create(R(RECIPE_ORDERS_JOIN_CUSTOMERS))
+    b = svc.create(R({"name": "orders and targets", "kind": "stack", "inputs": [{"ref": ORDERS}, {"ref": TARGETS}]}))
+    c = svc.create(R({"name": "b again", "kind": "stack", "inputs": [{"ref": {"dataset": b.id}}, {"ref": TARGETS}]}))
+    with sqlite3.connect(session.sources[DB].cfg.database) as con:
+        con.execute("DELETE FROM orders WHERE region = 'West'")
+    svc.refresh(a.id)  # re-pulls orders, which b (and c through b) read too
+    src = combined(svc)
+    counts = {t.name: t.row_count for t in src.schema()}
+    for d in svc.list():
+        real = src.query(f'SELECT count(*) AS n FROM "{d_slug(d)}"').n[0]
+        assert d.rows == counts[d_slug(d)] == real
+    assert counts[d_slug(c)] == counts[d_slug(b)] + 48 and counts[d_slug(b)] < 71_630 + 48
+
+
+def test_sampled_date_type_that_later_rows_break(svc, session, tmp_path, settings):
+    path = tmp_path / "events.db"
+    rows = [(f"2024-01-{d % 28 + 1:02d}", d) for d in range(600)] + [("TBD", 600)]
+    _sqlite(path, "CREATE TABLE events (d TEXT, v INTEGER)", rows, "events")
+    session.sources["ev"] = SampleDb(path, settings, name="ev")
+    csv = tmp_path / "days.csv"
+    csv.write_text("d,label\n2024-01-01,first\n2024-01-02,second\n")
+    session.files.add_file(csv)
+    recipe = {"name": "days + events", "kind": "join",
+              "inputs": [{"ref": {"source": "files", "table": "days"}}, {"ref": {"source": "ev", "table": "events"}}],
+              "keys": [{"left": "d", "right": "d"}], "keep": "left"}
+    # the first 500 rows look like dates; "TBD" keeps the copy as text, which a date key can't meet
+    for call in (svc.preview, svc.create):
+        with pytest.raises(ValueError) as e:
+            call(R(recipe))
+        assert e.value.messages == ['days.d is a date and events.d is text. Turn on "Ignore case and spaces" '
+                                    'or group days by d.']
+    assert svc.catalog().columns(R(recipe).inputs[1].ref)["d"] == "text"
+    p = svc.preview(R(recipe, normalize=True))  # compared as text it runs
+    assert p.match.left_total == 2
+    d = svc.create(R(recipe, normalize=True))
+    assert d.status == "ok" and d.rows is not None
+
+
+def test_database_errors_become_recipe_errors(svc, monkeypatch):
+    import duckdb
+
+    def boom(*a, **k):
+        raise duckdb.ConversionException("Conversion Error: bad value\nLINE 1: SELECT secret_sql")
+
+    monkeypatch.setattr(svc, "_match", boom)
+    for call in (svc.preview, svc.create):
+        with pytest.raises(ValueError) as e:
+            call(R(RECIPE_ORDERS_JOIN_CUSTOMERS))
+        assert e.value.messages == ["Couldn't combine these tables: Conversion Error: bad value"]
+
+
+def test_empty_text_keys_never_match(svc, session, tmp_path, settings):
+    path = tmp_path / "codes.db"
+    _sqlite(path, "CREATE TABLE lhs (k TEXT, v INTEGER)", [("a", 1), ("", 2), ("b", 3)], "lhs")
+    _sqlite(path, "CREATE TABLE rhs (k TEXT, w INTEGER)", [("a", 10), ("", 20), ("  ", 30)], "rhs")
+    session.sources["codes"] = SampleDb(path, settings, name="codes")
+    recipe = {"name": "codes", "kind": "join", "inputs": [{"ref": {"source": "codes", "table": "lhs"}},
+                                                         {"ref": {"source": "codes", "table": "rhs"}}],
+              "keys": [{"left": "k", "right": "k"}], "keep": "left"}
+    p = svc.preview(R(recipe))
+    assert (p.match.left_matched, p.match.right_matched) == (1, 1)
+    assert "2 rows have an empty key and won't match." in p.warnings
+    p = svc.preview(R(recipe, normalize=True))  # whitespace-only is empty too once trimmed
+    assert (p.match.left_matched, p.match.right_matched) == (1, 1)
+    assert "3 rows have an empty key and won't match." in p.warnings
+    d = svc.create(R(recipe, normalize=True))
+    df = combined(svc).query(f'SELECT * FROM "{d_slug(d)}" ORDER BY v')
+    assert list(df["w"].fillna(-1)) == [10, -1, -1]
+
+
+def test_unavailable_source_shows_its_reason(svc, session):
+    d = svc.create(R(RECIPE_ORDERS_SUMMED_JOIN_TARGETS))
+    session.sources.pop(DB).close()
+    session.unavailable[DB] = "Couldn't connect: database is locked"
+    assert svc.list()[0].status == "ok"  # the snapshot still serves
+    session.files.execute(f'DROP TABLE snap."{d.snapshots[0].key}"')
+    [out] = svc.list()
+    assert (out.status, out.problem) == ("broken", "Couldn't connect: database is locked")
+    with pytest.raises(ValueError) as e:
+        svc.preview(R(RECIPE_ORDERS_JOIN_CUSTOMERS))  # customers was never copied: no types, no snapshot
+    assert "Couldn't connect: database is locked" in e.value.messages
+    assert not any(m.startswith("Missing input") for m in e.value.messages)

@@ -23,6 +23,7 @@ import duckdb
 from pydantic import BaseModel
 from sqlglot import exp
 
+from adsci.analytics.profile import semantic_type
 from adsci.combine.recipe import (
     _ISO_DATE,
     DatasetRef,
@@ -30,6 +31,7 @@ from adsci.combine.recipe import (
     Recipe,
     Ref,
     TableRef,
+    _measure_name,
     dataset_slug,
     output_types,
     validate_recipe,
@@ -63,8 +65,8 @@ DatasetStatus = Literal["ok", "partial", "broken"]
 
 
 class MatchStats(BaseModel):
-    """How a join's keys meet: rows on each side with a partner, and the most right rows one left key meets
-    (``left_total × max_fanout`` bounds the result). All zeros for a stack."""
+    """How a join's keys meet: rows on each side with a partner, and ``max_fanout``, the most right rows one left
+    row meets (so each left row appears at most that many times). All zeros for a stack."""
 
     left_matched: int = 0
     left_total: int = 0
@@ -101,8 +103,16 @@ class RecipeError(ValueError):
         self.messages = messages
 
 
-def explosion_message(n: int) -> str:
-    return f"This would create about {n:,} rows because keys repeat on both sides. Summarize one side first."
+def explosion_message(n: int, both: bool = True) -> str:
+    """The guard's text; ``both`` when keys repeat on both sides (the usual cause)."""
+    if both:
+        return f"This would create about {n:,} rows because keys repeat on both sides. Summarize one side first."
+    return f"This would create about {n:,} rows. Filter or summarize first."
+
+
+def _combine_error(e: duckdb.Error) -> RecipeError:
+    """A DuckDB failure while combining, as a message: its first line only (later lines quote the SQL)."""
+    return RecipeError([f"Couldn't combine these tables: {_first_line(e)}"])
 
 
 def _first_line(e: BaseException) -> str:
@@ -152,6 +162,21 @@ class _Side:
     label: str  # how messages and source_table name the input
     snapshot: SnapshotInfo | None = None
     dataset: _Dataset | None = None
+    downgraded: bool = False  # a column the catalog typed date/number was copied as text
+
+
+@dataclass
+class _Match:
+    stats: MatchStats
+    total: int  # exact result size
+    inner: int  # rows from matched keys
+    max_ln: int  # most left rows sharing one key
+    max_rn: int  # most right rows sharing one key
+    empty: int  # rows whose key is empty, on both sides
+
+    @property
+    def both_repeat(self) -> bool:
+        return self.max_ln > 1 and self.max_rn > 1
 
 
 class _Catalog:
@@ -257,7 +282,7 @@ class _Ctx:
                 if info is None:
                     if pullable and ref.source in svc.session.sources:
                         continue
-                    return f"Missing input: {ref.table}", partial
+                    return svc.session.unavailable.get(ref.source) or f"Missing input: {ref.table}", partial
                 partial = partial or info.truncated
         return None, partial
 
@@ -417,9 +442,23 @@ class CombineService:
         else:
             snapshot = self._snapshot(ref, inp, col_types, preview=preview)
             expr = self.snapshots.table(snapshot.key)
-        probe = exp.select("*").from_(_rel(expr, "s")).limit(0)
-        columns = [str(c) for c in self.session.files.fetch_df(probe.sql("duckdb")).columns]
-        return _Side(expr, columns, output_types(inp, types), label, snapshot, dataset)
+        probe = exp.select("*").from_(_rel(expr, "s"))
+        described = self.session.files.execute(f"DESCRIBE {probe.sql('duckdb')}")
+        side = _Side(expr, [str(r[0]) for r in described], output_types(inp, types), label, snapshot, dataset)
+        if snapshot is not None:
+            self._downgrade(ref, side, {str(r[0]): dtype_kind(str(r[1])) for r in described})
+        return side
+
+    def _downgrade(self, ref: TableRef, side: _Side, actual: dict[str, str]) -> None:
+        """A database column typed date or number from a sample can hold other text further down (the copy keeps
+        it as text then). Use the copy's real type for the side, and for the table in the catalog cache."""
+        cached = self._db_types.get((ref.source, ref.table))
+        for col, kind in actual.items():
+            if kind == "text" and side.types.get(col) in ("date", "number"):
+                side.types[col] = "text"
+                side.downgraded = True
+                if cached and col in cached:
+                    cached[col] = "text"
 
     def _snapshot(self, ref: TableRef, inp: Input, col_types: dict[str, str] | None, *, preview: bool) -> SnapshotInfo:
         src = self.session.sources.get(ref.source)
@@ -443,14 +482,15 @@ class CombineService:
 
     # -- matching -------------------------------------------------------------------------------------------
 
-    def _match(self, recipe: Recipe, sides: list[_Side]) -> tuple[MatchStats, int, list[str]]:
-        """Match stats, the exact result size (from per-key counts, without running the join) and warnings."""
+    def _match(self, recipe: Recipe, sides: list[_Side]) -> _Match:
+        """Match stats and the exact result size, from per-key counts (the join itself never runs)."""
         left, right = sides
 
         def grouped(side: _Side, alias: str, names: list[str]) -> tuple[str, str]:
             keys = [key_expr(n, alias, recipe.normalize, side.types.get(n)) for n in names]
             q = exp.select(*[exp.alias_(k, f"k{i}") for i, k in enumerate(keys)],
-                           exp.alias_(exp.Count(this=exp.Star()), "n")).from_(_rel(side.expr, alias)).group_by(*[k.copy() for k in keys])
+                           exp.alias_(exp.Count(this=exp.Star()), "n"))
+            q = q.from_(_rel(side.expr, alias)).group_by(*[k.copy() for k in keys])
             nulls = " OR ".join(f"k{i} IS NULL" for i in range(len(keys)))
             return q.sql("duckdb"), nulls
 
@@ -468,21 +508,47 @@ class CombineService:
         lt, rt, lm, rm, inner, max_rn, max_ln, lnulls, rnulls = (int(v) for v in self.session.files.execute(sql)[0])
         total = inner + (lt - lm if recipe.keep in ("left", "all") else 0) + (rt - rm if recipe.keep == "all" else 0)
         stats = MatchStats(left_matched=lm, left_total=lt, right_matched=rm, right_total=rt, max_fanout=max_rn)
+        return _Match(stats, total, inner, max_ln, max_rn, lnulls + rnulls)
 
+    def _match_warnings(self, recipe: Recipe, sides: list[_Side], m: _Match) -> list[str]:
+        """Ruling R7: say which side repeats, and only warn about a many-to-one lookup when totals would be
+        counted again (the right side carries measures)."""
+        left, right = sides
+        st = m.stats
         warnings: list[str] = []
-        if max_ln > 1:  # several left rows share one right row
-            n = round(inner / rm)
-            warnings.append(f"Each {right.label} matches about {n if n > 1 else max_ln:,} {left.label} rows. "
-                            f"Summarize {left.label} first?")
-        if max_rn > 1:  # one left row meets several right rows: left rows repeat
-            n = round(inner / lm)
-            warnings.append(f"Each {left.label} matches about {n if n > 1 else max_rn:,} {right.label} rows. "
-                            f"Summarize {right.label} first?")
-        empty = lnulls + rnulls
-        if empty:
-            warnings.append("1 row has an empty key and won't match." if empty == 1
-                            else f"{empty:,} rows have an empty key and won't match.")
-        return stats, total, warnings
+        if m.both_repeat:
+            expected = st.left_total + (st.right_total - st.right_matched if recipe.keep == "all" else 0)
+            warnings.append(f"Keys repeat on both sides: about {m.total:,} rows instead of {expected:,}. "
+                            "Summarize one side first.")
+        elif m.max_rn > 1:
+            warnings.append(f"Some {left.label} rows appear up to {m.max_rn:,} times because {right.label} has "
+                            "repeated keys.")
+        elif m.max_ln > 1:
+            measures = self._measures(recipe, right, recipe.inputs[1])
+            if measures:
+                n = round(m.inner / st.right_matched) if st.right_matched else m.max_ln
+                n = n if n > 1 else m.max_ln
+                warnings.append(f"Each {right.label} row is repeated for about {n:,} {left.label} rows, so totals of "
+                                f"{', '.join(measures)} will be counted {n:,} times. Summarize {left.label} first?")
+        if m.empty:
+            warnings.append("1 row has an empty key and won't match." if m.empty == 1
+                            else f"{m.empty:,} rows have an empty key and won't match.")
+        return warnings
+
+    def _measures(self, recipe: Recipe, side: _Side, inp: Input) -> list[str]:
+        """The right side's measure columns: a summary's measures, else its numeric non-key columns that aren't
+        id-like. A lookup on an id key (an entity such as a customer) carries attributes, not measures."""
+        keys = {p.right for p in recipe.keys}
+        if inp.summarize is not None:
+            return [n for n in (_measure_name(m) for m in inp.summarize.measures) if n not in keys and n in side.columns]
+        numeric = [c for c in side.columns if side.types.get(c) == "number" and c not in keys]
+        if not numeric:
+            return []
+        sample = self.session.files.fetch_df(
+            exp.select("*").from_(_rel(side.expr, "s")).limit(TYPE_SAMPLE_ROWS).sql("duckdb"))
+        if all(semantic_type(sample[k]) == "id" for k in keys if k in sample.columns):
+            return []
+        return [c for c in numeric if semantic_type(sample[c]) != "id"]
 
     def _side_warnings(self, ctx: _Ctx, sides: list[_Side]) -> list[str]:
         out = []
@@ -505,6 +571,12 @@ class CombineService:
 
     def _validate(self, ctx: _Ctx, recipe: Recipe, self_id: str | None, *, check_name: bool) -> list[str]:
         msgs = validate_recipe(recipe, ctx.catalog, self_id=self_id)
+        for inp in recipe.inputs:  # an unavailable source says why rather than "Missing input"
+            ref = inp.ref
+            reason = isinstance(ref, TableRef) and self.session.unavailable.get(ref.source)
+            if reason:
+                msgs = [reason if m == f"Missing input: {ref.table}" else m for m in msgs]
+        msgs = list(dict.fromkeys(msgs))
         if check_name:
             slug = dataset_slug(recipe.name)
             for d in ctx.datasets.values():
@@ -514,6 +586,24 @@ class CombineService:
 
     def _col_types(self, ctx: _Ctx, recipe: Recipe) -> list[dict[str, str] | None]:
         return [ctx.catalog.columns(i.ref) for i in recipe.inputs]
+
+    def _checked_sides(self, recipe: Recipe, self_id: str | None, *, check_name: bool,
+                       ) -> tuple[_Ctx, list[dict[str, str] | None], list[_Side]]:
+        """Validate, then build the sides from preview copies. When a copy shows a column the catalog typed
+        date or number is really text, validate again with the real type, so it can't reach the SQL."""
+        ctx = self._ctx()
+        msgs = self._validate(ctx, recipe, self_id, check_name=check_name)
+        if msgs:
+            raise RecipeError(msgs)
+        col_types = self._col_types(ctx, recipe)
+        sides = self._sides(ctx, recipe, col_types, preview=True)
+        if any(s.downgraded for s in sides):
+            ctx = self._ctx()
+            msgs = self._validate(ctx, recipe, self_id, check_name=check_name)
+            if msgs:
+                raise RecipeError(msgs)
+            col_types = self._col_types(ctx, recipe)
+        return ctx, col_types, sides
 
     # -- public: read ---------------------------------------------------------------------------------------
 
@@ -556,24 +646,24 @@ class CombineService:
         """Rows, size, match stats and warnings for ``recipe``, from preview snapshots; no view is created.
         ``id`` is the dataset being edited, so including itself is refused."""
         with self._lock:
-            ctx = self._ctx()
-            msgs = self._validate(ctx, recipe, id, check_name=False)
-            if msgs:
-                raise RecipeError(msgs)
-            sides = self._sides(ctx, recipe, self._col_types(ctx, recipe), preview=True)
-            body = self._body(recipe, sides)
-            warnings = self._side_warnings(ctx, sides)
-            if recipe.kind == "join":
-                match, total, join_warnings = self._match(recipe, sides)
-                warnings += join_warnings
-                if total > EXPLOSION_LIMIT:
-                    warnings.append(explosion_message(total))
-            else:
-                match = MatchStats()
-                total = int(self.session.files.execute(f"SELECT count(*) FROM ({body.sql('duckdb')})")[0][0])
-                warnings += self._stack_warnings(sides)
-            df = self.session.files.fetch_df(
-                exp.select("*").from_(_rel(body, "p")).limit(PREVIEW_ROWS).sql("duckdb"))
+            try:
+                ctx, _, sides = self._checked_sides(recipe, id, check_name=False)
+                body = self._body(recipe, sides)
+                warnings = self._side_warnings(ctx, sides)
+                if recipe.kind == "join":
+                    m = self._match(recipe, sides)
+                    match, total = m.stats, m.total
+                    warnings += self._match_warnings(recipe, sides, m)
+                    if total > EXPLOSION_LIMIT:
+                        warnings.append(explosion_message(total, m.both_repeat))
+                else:
+                    match = MatchStats()
+                    total = int(self.session.files.execute(f"SELECT count(*) FROM ({body.sql('duckdb')})")[0][0])
+                    warnings += self._stack_warnings(sides)
+                df = self.session.files.fetch_df(
+                    exp.select("*").from_(_rel(body, "p")).limit(PREVIEW_ROWS).sql("duckdb"))
+            except duckdb.Error as e:
+                raise _combine_error(e) from None
             return PreviewOut(columns=[str(c) for c in df.columns], rows=_jsonable(df), row_count=total, match=match,
                               warnings=warnings, estimated_rows=total)
 
@@ -587,27 +677,26 @@ class CombineService:
 
     def _save(self, id: str | None, recipe: Recipe) -> DatasetOut:  # noqa: A002
         with self._lock:
-            ctx = self._ctx()
             old = None
             if id is not None:
-                old = ctx.datasets.get(id)
+                old = self._ctx().datasets.get(id)
                 if old is None:
                     raise KeyError(id)
-            msgs = self._validate(ctx, recipe, id, check_name=True)
-            if msgs:
-                raise RecipeError(msgs)
-            col_types = self._col_types(ctx, recipe)
-            if recipe.kind == "join":  # the guard runs on the preview copies, before anything is saved
-                _, total, _ = self._match(recipe, self._sides(ctx, recipe, col_types, preview=True))
-                if total > EXPLOSION_LIMIT:
-                    raise RecipeError([explosion_message(total)])
-            sides = self._sides(ctx, recipe, col_types, preview=False)  # promotes every database input to snap
+            try:
+                ctx, col_types, sides = self._checked_sides(recipe, id, check_name=True)
+                if recipe.kind == "join":  # the guard runs on the preview copies, before anything is saved
+                    m = self._match(recipe, sides)
+                    if m.total > EXPLOSION_LIMIT:
+                        raise RecipeError([explosion_message(m.total, m.both_repeat)])
+                sides = self._sides(ctx, recipe, col_types, preview=False)  # promotes every database input to snap
+                slug = dataset_slug(recipe.name)
+                self._create_view(slug, recipe, sides)
+                rows = self._count(slug)
+            except duckdb.Error as e:
+                raise _combine_error(e) from None
             did = id or secrets.token_hex(8)
-            slug = dataset_slug(recipe.name)
-            self._create_view(slug, recipe, sides)
             if old is not None and old.slug != slug:
                 self._drop_view(old.slug)
-            rows = self._count(slug)
             self.store.put_dataset(self.wid, did, recipe.name, recipe.model_dump(mode="json"),
                                    meta={"rows": rows, "col_types": col_types})
             self.build_errors.pop(did, None)
@@ -659,6 +748,8 @@ class CombineService:
                     self._refresh_one(key, ref, inp, ct)
             ctx = self._ctx()
             ids = {d.id for d in targets}
+            ids |= {d.id for d in ctx.datasets.values()  # other datasets reading a snapshot that just changed
+                    if any(isinstance(i.ref, TableRef) and snapshot_key(i.ref.source, i) in done for i in d.recipe.inputs)}
             ids |= {r.id for r in ctx.readers(ids)}
             self._rebuild(ctx, [d for d in ctx.ordered() if d.id in ids])
             ctx = self._ctx()

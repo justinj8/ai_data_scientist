@@ -334,12 +334,14 @@ def _integer_text(c: exp.Expression) -> exp.Expression:
 
 def key_expr(name: str, table: str, normalize: bool, kind: str | None = None) -> exp.Expression:
     """A join key as compared: the column itself, or with ``normalize`` its trimmed lower-case text (numbers
-    written without a trailing ``.0``). ``kind`` is the column's recipe type."""
+    written without a trailing ``.0``). Empty text ('' or, normalized, blanks) becomes NULL, so it never matches.
+    ``kind`` is the column's recipe type."""
     c: exp.Expression = _col(name, True, table)
-    if not normalize:
-        return c
+    blank = exp.Literal.string("")
+    if not normalize:  # an empty text key is no key: it matches nothing, like NULL
+        return exp.Nullif(this=c, expression=blank) if kind == "text" else c
     text = _integer_text(c) if kind == "number" else _as_text(c)
-    return exp.Lower(this=exp.Trim(this=text))
+    return exp.Nullif(this=exp.Lower(this=exp.Trim(this=text)), expression=blank)
 
 
 def _join_select(recipe: Recipe, sides: list[exp.Expression], input_columns: list[list[str]], right_table: str,
