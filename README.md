@@ -29,8 +29,9 @@ See [Screenshots](#screenshots) below, and [docs/demo-script.md](docs/demo-scrip
   | `what_if` | Scenario on a fitted model | Reports a model prediction, not a causal estimate |
   | `run_sql`, `run_python`, `create_chart` | Anything else | Read-only SQL guard; a stateful Jupyter kernel |
 
-- **A briefing when you load data:** the app profiles your tables and writes a short list of findings, each with
-  a chart. The numbers in a finding are computed in code, not by a model. If a model is configured, it can
+- **A briefing when you load data:** the app profiles your largest tables (up to 4) and writes a short list of
+  findings; each finding has a chart except the data-quality summary. The numbers in a finding are computed in
+  code, not by a model. If a model is configured, it can
   reword the findings, and its wording is checked against the computed numbers. With no API key you still get
   the full briefing in plain template wording.
 - **Streaming Ask:** answers stream in as they are written. Each answer leads with a headline, and a
@@ -57,10 +58,15 @@ Requires Docker.
 docker compose up --build
 ```
 
-Open http://127.0.0.1:8000 and click **Load sample data**. The briefing appears with no key needed. To use Ask,
+Open http://127.0.0.1:8000 and click **Load sample data**. The briefing appears with no key needed; the first
+briefing in a fresh container can take about 30 seconds. To use Ask,
 add a key (or sign in with ChatGPT) under **Settings**, then try a suggested question. Workspaces are saved in
 the `adsci-data` volume, so they survive `docker compose restart app`. A demo Postgres database with the same data runs alongside: connect to it from the
 app with host `postgres`, port `5432`, database `retail`, user `analyst`, password `analyst` (read-only).
+
+If you ran v1 before, its demo Postgres volume has no `experiment` table. Recreate it once with
+`docker compose up -d --force-recreate --renew-anon-volumes postgres` (or `docker compose down -v`, which also
+deletes your saved workspaces).
 
 Keys can also go in a `.env` file (copy `.env.example`).
 
@@ -183,7 +189,9 @@ evals/        evaluation questions and results
 - **AI wording is checked for numbers only.** The check confirms that every number in the reworded text matches a
   computed value. It does not judge whether the sentence around the number is a fair reading.
 - **Very large tables are briefed from their first 200,000 rows.** Findings say so when this applies.
-- **What-if results are model predictions, not causal estimates.**
+- **What-if results are model predictions, not causal estimates.** Their interval reflects row sampling
+  (a bootstrap over rows) only, not the uncertainty of the model itself.
+- **The briefing covers at most the 4 largest tables.** Ask about any other table directly.
 
 ## License
 

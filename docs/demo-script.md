@@ -4,7 +4,7 @@ Record at 1440x900 in the light theme, then repeat a short clip in dark. Start w
 and a model key added in Settings (the briefing itself needs no key; Ask does).
 
 1. **Load and brief (0:00-0:15).** Click *Load sample data*. The briefing appears on its own: a short list of
-   findings, each with a chart. Say that the numbers are computed in code.
+   findings, each with a chart except the data-quality summary. Say that the numbers are computed in code.
 2. **Open a finding (0:15-0:25).** Click one finding (for example the A/B test lift in `experiment.csv`) to see
    its chart and the numbers behind it.
 3. **Ask a follow-up (0:25-0:50).** Press the follow-up on the finding, or type *"What predicts customer
