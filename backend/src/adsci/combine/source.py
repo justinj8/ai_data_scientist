@@ -25,7 +25,7 @@ class CombinedDataSource:
     ``row_counts`` returns view name -> row count as cached when each dataset was saved or refreshed, so listing
     the schema never counts rows under the shared lock. Without it, rows are counted (tests, tools)."""
 
-    kind: Literal["file"] = "file"  # local DuckDB data, like uploads; the frontend knows "file" and "database"
+    kind: Literal["combined"] = "combined"  # local DuckDB views; the data map and briefing tell them apart by kind
     dialect = "duckdb"
 
     def __init__(self, files: FileDataSource, name: str = COMBINED_SOURCE,

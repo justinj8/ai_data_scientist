@@ -116,7 +116,7 @@ def _to_datetime(s: pd.Series) -> pd.Series | None:
     return None
 
 
-def _describe(src: DataSource, e: Exception) -> str:
+def describe_error(src: DataSource, e: Exception) -> str:
     """A one-line error safe to show: scrubbed by the source itself, or only the error's type if it can't."""
     scrub = getattr(src, "scrub", None)
     if scrub is None:
@@ -233,7 +233,7 @@ class SnapshotManager:
             try:
                 df, truncated = self._pull(src, inp, col_types)
             except Exception as e:  # noqa: BLE001 - every driver raises its own types
-                raise SnapshotError(_describe(src, e)) from None
+                raise SnapshotError(describe_error(src, e)) from None
             info = self._info(key, source_name, inp, df, truncated)
             self._write(key, df, temp=preview)
             if preview:
@@ -254,7 +254,7 @@ class SnapshotManager:
             try:
                 df, truncated = self._pull(src, inp, col_types)
             except Exception as e:  # noqa: BLE001 - every driver raises its own types
-                message = _describe(src, e)
+                message = describe_error(src, e)
                 if old is None:
                     raise SnapshotError(message) from None
                 return old.model_copy(update={"error": message})

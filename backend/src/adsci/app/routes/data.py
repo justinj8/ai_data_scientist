@@ -7,9 +7,11 @@ import shutil
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from adsci.app.sessions import FILES_SOURCE, Session
+from adsci.combine.source import COMBINED_SOURCE
 from adsci.data.base import LoadReport, TableInfo
 from adsci.data.databases import ConnectionConfig, ConnectionFailed, SQLAlchemyDataSource
 from adsci.samples import ensure_samples
@@ -18,6 +20,7 @@ router = APIRouter(prefix="/api")
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 ALLOWED_SUFFIXES = {".csv", ".xlsx"}
 SAMPLE_SQLITE = "retail_sqlite"
+RESERVED_NAMES = {FILES_SOURCE, COMBINED_SOURCE}  # the uploads and the combined datasets
 
 
 def _session(request: Request, wid: str) -> Session:
@@ -109,6 +112,8 @@ def test_connection(request: Request, cfg: ConnectionConfig) -> dict[str, object
 @router.post("/workspaces/{wid}/connections")
 def add_connection(request: Request, wid: str, body: NewConnection) -> dict[str, object]:
     s = _session(request, wid)
+    if body.name in RESERVED_NAMES:
+        raise HTTPException(status_code=409, detail=f"'{body.name}' is reserved. Pick another name.")
     if body.name in s.sources or body.name in s.unavailable:
         raise HTTPException(status_code=409, detail=f"A source named '{body.name}' already exists.")
     try:
@@ -123,15 +128,38 @@ def add_connection(request: Request, wid: str, body: NewConnection) -> dict[str,
     return {"name": body.name, "tables": tables}
 
 
+def _and(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 @router.delete("/workspaces/{wid}/sources/{name}", status_code=204)
-def delete_source(request: Request, wid: str, name: str) -> Response:
+def delete_source(request: Request, wid: str, name: str, force: bool = False) -> Response:
+    """Remove a source. When combined datasets read it, answer 409 with their names unless ``force``; with
+    ``force`` they stay, shown as broken ("Missing input: ..."), never deleted silently."""
     s = _session(request, wid)
-    src = s.sources.pop(name, None)
-    if src is None and s.unavailable.pop(name, None) is None:
+    if name == COMBINED_SOURCE:
+        raise HTTPException(status_code=409, detail="Combined datasets are removed one at a time, not as a source.")
+    if name not in s.sources and name not in s.unavailable:
         raise HTTPException(status_code=404, detail=f"No source named '{name}'.")
+    if name == FILES_SOURCE and s.combine is not None:
+        # Every combined dataset (its view and snapshots) lives in the uploads' DuckDB, so closing it would pull
+        # the ground from under all of them, whatever they read: they have to go first.
+        every = [d.name for d in s.combine.list()]
+        if every:
+            return JSONResponse(status_code=409, content={
+                "detail": f"Used by {_and(every)}. Delete those combined datasets first.", "used_by": every})
+    used = s.combine.used_by(name) if s.combine is not None else []
+    if used and not force:
+        return JSONResponse(status_code=409, content={"detail": f"Used by {_and(used)}.", "used_by": used})
+    src = s.sources.pop(name, None)
+    s.unavailable.pop(name, None)
     if src is not None:
         src.close()
+    if name == FILES_SOURCE and (views := s.sources.pop(COMBINED_SOURCE, None)) is not None:
+        views.close()  # it reads through the connection just closed; the next saved dataset registers it again
     request.app.state.store.delete_source(wid, name)
+    if s.combine is not None:
+        s.combine.mark_broken_for(name)  # recomputed under the workspace lock: a dataset saved meanwhile counts
     _data_changed(request, s)
     return Response(status_code=204)
 

@@ -284,6 +284,9 @@ class WorkspaceStore:
         r = self._one("SELECT json FROM prefs WHERE key = ?", (key,))
         return json.loads(r[0]) if r else default
 
+    def delete_pref(self, key: str) -> None:
+        self._run("DELETE FROM prefs WHERE key = ?", (key,))
+
     def set_pref(self, key: str, value: Any) -> None:
         self._run(
             "INSERT INTO prefs VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET json = excluded.json",

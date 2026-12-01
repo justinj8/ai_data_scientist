@@ -30,6 +30,11 @@ DEFAULT_NAME = "My workspace"
 MAX_NAME = 80
 
 
+def datamap_pref(wid: str) -> str:
+    """The prefs key of a workspace's data map card positions."""
+    return f"datamap:{wid}"
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -337,6 +342,9 @@ class SessionManager:
         try:
             shutil.copytree(src.dir, self._dir(new.id))
             self.store.copy_rows(src.id, new.id)
+            layout = self.store.get_pref(datamap_pref(src.id))
+            if layout is not None:
+                self.store.set_pref(datamap_pref(new.id), layout)
             for name, cfg in self.store.sources(new.id):
                 # A source stored inside the workspace folder (the sample SQLite file) moves with the copy.
                 if cfg.engine == "sqlite" and cfg.database and cfg.database.startswith(str(src.dir)):
@@ -344,6 +352,7 @@ class SessionManager:
                     self.store.put_source(new.id, name, cfg.model_copy(update={"database": moved}))
         except Exception:
             self.store.delete(new.id)
+            self.store.delete_pref(datamap_pref(new.id))
             shutil.rmtree(self._dir(new.id), ignore_errors=True)
             raise
         copy = self.get(new.id)
@@ -362,6 +371,7 @@ class SessionManager:
         rebuilding a half-deleted session; then release the session and remove its files."""
         self.row(wid)
         self.store.delete(wid)
+        self.store.delete_pref(datamap_pref(wid))
         self.close(wid)
         shutil.rmtree(self._dir(wid), ignore_errors=True)
 

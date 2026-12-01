@@ -1,8 +1,8 @@
 """Builds each workspace's briefing in the background, once per version of its data.
 
-A briefing is keyed by a fingerprint of the workspace's tables (source, table, row count). ``schedule`` starts at
-most one asyncio task per workspace, and none when the stored briefing already matches the data. The task loads
-the largest tables in a thread, plans findings in a thread, optionally rewords them with the workspace's model
+A briefing is keyed by a fingerprint of the workspace's tables (source, table, row count) and of its combined
+datasets (recipe, snapshot times). ``schedule`` starts at most one asyncio task per workspace, and none when the
+stored briefing already matches the data. The task loads combined datasets first, then the largest tables, in a thread, plans findings in a thread, optionally rewords them with the workspace's model
 (only grounded wording is kept) and stores the result. A failure is recorded as a user-readable error for that
 fingerprint, so the state is never left at "running" and a failing run is not retried until the data changes or
 the user asks again.
@@ -23,6 +23,8 @@ from pydantic import ValidationError
 from adsci.briefing.models import Briefing, BriefingStatus, TableFrame
 from adsci.briefing.planner import headline_for, plan_findings
 from adsci.briefing.wording import reword
+from adsci.combine.recipe import dataset_slug
+from adsci.combine.source import COMBINED_SOURCE
 from adsci.data.identifiers import select_all_sql
 
 if TYPE_CHECKING:
@@ -53,26 +55,57 @@ def list_tables(session: Session) -> list[TableKey]:
     return sorted(out, key=lambda k: (k[0], k[1], -1 if k[2] is None else k[2]))
 
 
-def _fingerprint(tables: list[TableKey]) -> str:
-    return hashlib.sha256(json.dumps(sorted(tables, key=str)).encode()).hexdigest()
+def dataset_state(session: Session) -> list:
+    """Each combined dataset's id, recipe and snapshot times (empty without datasets). A store read only."""
+    svc = getattr(session, "combine", None)
+    return svc.state() if svc is not None else []
+
+
+def dataset_inputs(session: Session) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """("combined", view) -> the (source, table) of each of that dataset's direct inputs."""
+    svc = getattr(session, "combine", None)
+    if svc is None:
+        return {}
+    return {(COMBINED_SOURCE, view): refs for view, refs in svc.inputs_by_view().items()}
+
+
+def _fingerprint(tables: list[TableKey], datasets: list | None = None) -> str:
+    payload: object = sorted(tables, key=str)
+    if datasets:  # without datasets the fingerprint is what it always was, so no briefing is rebuilt needlessly
+        payload = {"tables": payload, "datasets": datasets}
+    return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
 
 
 def fingerprint(session: Session) -> str:
-    """sha256 of the sorted (source, table, row_count) tuples of every available source."""
-    return _fingerprint(list_tables(session))
+    """sha256 of the sorted (source, table, row_count) tuples of every available source, plus each combined
+    dataset's recipe and snapshot times, so an edit or a refresh builds a new briefing."""
+    return _fingerprint(list_tables(session), dataset_state(session))
 
 
-def pick_tables(tables: list[TableKey]) -> list[TableKey]:
-    """The ``MAX_TABLES`` largest tables. A table with the same name and row count as one already picked is taken
-    to be a copy (the sample data is both uploaded files and a SQLite database) and is skipped."""
+def pick_tables(tables: list[TableKey],
+                inputs: dict[tuple[str, str], list[tuple[str, str]]] | None = None) -> list[TableKey]:
+    """At most ``MAX_TABLES`` tables: combined datasets first, then the largest tables.
+
+    A picked dataset's direct inputs (``inputs``: ("combined", view) -> its inputs) are skipped: the dataset
+    already holds them. Datasets that another dataset reads come after their readers, so a chain is briefed once,
+    at its end. A table with the same name and row count as one already picked is taken to be a copy (the sample
+    data is both uploaded files and a SQLite database) and is skipped."""
+    inputs = inputs or {}
+    read = {ref for refs in inputs.values() for ref in refs}
+    by_size = sorted(tables, key=lambda k: -(k[2] or 0))  # stable: ties keep source order ("files" first)
+    combined = sorted((k for k in by_size if k[0] == COMBINED_SOURCE), key=lambda k: (k[0], k[1]) in read)
     seen: set[tuple[str, int | None]] = set()
+    skip: set[tuple[str, str]] = set()
     out: list[TableKey] = []
-    for key in sorted(tables, key=lambda k: -(k[2] or 0)):  # stable: ties keep source order ("files" first)
+    for key in combined + [k for k in by_size if k[0] != COMBINED_SOURCE]:
+        if (key[0], key[1]) in skip:
+            continue
         ident = (key[1].rsplit(".", 1)[-1].lower(), key[2])
         if ident in seen:
             continue
         seen.add(ident)
         out.append(key)
+        skip.update(inputs.get((key[0], key[1]), ()))
         if len(out) == MAX_TABLES:
             break
     return out
@@ -119,7 +152,8 @@ class BriefingRunner:
             self._pending[wid] = (session, force or (prev is not None and prev[1]))
             return False
         try:
-            tables, stored = await asyncio.to_thread(lambda: (list_tables(session), self.store.briefing(wid)))
+            tables, datasets, stored = await asyncio.to_thread(
+                lambda: (list_tables(session), dataset_state(session), self.store.briefing(wid)))
         except Exception as e:  # noqa: BLE001 - scheduling is best-effort; a later request retries
             log.warning("briefing: could not check workspace %s: %s", wid, e)
             return False
@@ -129,7 +163,7 @@ class BriefingRunner:
             return False
         if not tables or self._closing:
             return False
-        fp = _fingerprint(tables)
+        fp = _fingerprint(tables, datasets)
         if stored is not None and self._load_briefing(wid, stored[1]) is None:
             stored = None  # unreadable (another version wrote it): rebuild it as if missing
         if not force and ((stored and stored[0] == fp) or self._errors.get(wid, ("",))[0] == fp):
@@ -203,13 +237,14 @@ class BriefingRunner:
     # -- the build -------------------------------------------------------------------------------
 
     def _load(self, session: Session, tables: list[TableKey]) -> list[TableFrame]:
-        picked = pick_tables(tables)
+        picked = pick_tables(tables, dataset_inputs(session))
+        partial = self._partial(session) if any(k[0] == COMBINED_SOURCE for k in picked) else set()
         frames: list[TableFrame] = []
         for source, table, rows in picked:
             src = session.sources.get(source)
             if src is None:
                 continue
-            sql = select_all_sql(table, src.dialect, LOAD_ROWS, quote_all=src.kind == "file")
+            sql = select_all_sql(table, src.dialect, LOAD_ROWS, quote_all=src.kind in ("file", "combined"))
             try:
                 df = src.query(sql, limit=LOAD_ROWS)
             except Exception as e:  # noqa: BLE001 - one unreadable table must not sink the briefing
@@ -218,10 +253,24 @@ class BriefingRunner:
             # A frame that hit the limit while the reported count is missing or no larger (an estimate, or an
             # engine without counts) is cut short: the planner must treat it as a sample of unknown size.
             truncated = len(df) >= LOAD_ROWS and (rows is None or rows <= len(df))
+            # A dataset over a cut snapshot is a sample too, however many rows it has.
+            truncated = truncated or (source == COMBINED_SOURCE and table in partial)
             frames.append(TableFrame(source, table, df, 0 if truncated else (rows or 0), truncated=truncated))
         if picked and not frames:
             raise RuntimeError("none of the tables could be read.")
         return frames
+
+    @staticmethod
+    def _partial(session: Session) -> set[str]:
+        """Views of the combined datasets built on a truncated snapshot."""
+        svc = getattr(session, "combine", None)
+        if svc is None:
+            return set()
+        try:
+            return {dataset_slug(d.name) for d in svc.list() if d.status == "partial"}
+        except Exception as e:  # noqa: BLE001 - statuses are a refinement; the briefing still runs
+            log.info("briefing: combined dataset statuses skipped: %s", e)
+            return set()
 
     async def _resolve(self, key: str | None):
         try:

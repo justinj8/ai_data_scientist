@@ -1,0 +1,205 @@
+"""Combined datasets: list, create, edit, delete, preview, match suggestions, refresh, and the data map.
+
+Pulls from databases can take seconds, so every call into the combine service runs in a thread. Errors come back
+as JSON: a recipe that can't be saved or previewed is 422 ``{"detail": [messages]}``, an unknown dataset 404, and a
+snapshot or DuckDB failure 409 with a scrubbed one-line reason (never a 500 that quotes SQL).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from typing import Annotated, Any
+
+import duckdb
+from fastapi import APIRouter, Body, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints, ValidationError
+
+from adsci.app.routes.data import _data_changed
+from adsci.app.sessions import Session, datamap_pref
+from adsci.combine.datamap import DataMap, build_datamap
+from adsci.combine.recipe import Recipe, Ref
+from adsci.combine.service import CombineService, DatasetOut, PreviewOut, RecipeError
+from adsci.combine.snapshots import SnapshotError
+from adsci.combine.suggest import Suggestion, SummarizeHint, suggest
+
+router = APIRouter(prefix="/api/workspaces/{wid}")
+
+MAX_LAYOUT_CARDS = 2000
+NO_DATASET = "No combined dataset with that id."
+_ERROR_CHARS = 300
+
+
+class DatasetsOut(BaseModel):
+    datasets: list[DatasetOut]
+
+
+class SuggestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    left: Ref
+    right: Ref
+
+
+class SuggestOut(BaseModel):
+    suggestions: list[Suggestion]
+    summarize: SummarizeHint | None
+
+
+CardKey = Annotated[str, StringConstraints(min_length=1, max_length=512)]
+
+
+class Layout(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    positions: Annotated[dict[CardKey, tuple[FiniteFloat, FiniteFloat]], Field(max_length=MAX_LAYOUT_CARDS)] = {}
+
+
+def _messages(e: ValidationError) -> list[str]:
+    """Pydantic errors as plain sentences: a recipe-level rule reads as written, a field error names its place."""
+    out: list[str] = []
+    for err in e.errors():
+        msg = str(err["msg"]).removeprefix("Value error, ")
+        loc = ".".join(str(p) for p in err["loc"])
+        out.append(f"{loc}: {msg}" if loc else msg)
+    return list(dict.fromkeys(out))
+
+
+def _parse[T](model: type[T], body: Any) -> T:
+    try:
+        return model.model_validate(body)  # type: ignore[attr-defined]
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=_messages(e)) from None
+
+
+async def _session(request: Request, wid: str) -> Session:
+    s = await asyncio.to_thread(request.app.state.sessions.get, wid)  # 404 for an unknown workspace
+    if s.combine is None:  # set when the manager builds a session; a session made another way gets one here
+        s.combine = CombineService(s, request.app.state.store)
+    return s
+
+
+def _svc(s: Session) -> CombineService:
+    return s.combine
+
+
+def _first_line(e: BaseException) -> str:
+    lines = str(e).strip().splitlines()
+    return (lines[0] if lines else type(e).__name__)[:_ERROR_CHARS]
+
+
+async def _call[T](fn: Callable[..., T], *args: Any, unknown_is_404: bool = False) -> T:
+    """Run a combine-service call in a thread and turn its failures into clean JSON errors."""
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except RecipeError as e:
+        raise HTTPException(status_code=422, detail=e.messages) from None
+    except KeyError:
+        if unknown_is_404:
+            raise HTTPException(status_code=404, detail=NO_DATASET) from None
+        raise
+    except SnapshotError as e:  # already scrubbed of the source's secrets
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    except duckdb.Error as e:
+        raise HTTPException(status_code=409, detail=f"Couldn't combine these tables: {_first_line(e)}") from None
+
+
+# -- datasets -----------------------------------------------------------------------------------------------------
+
+
+@router.get("/datasets")
+async def list_datasets(request: Request, wid: str) -> DatasetsOut:
+    s = await _session(request, wid)
+    return DatasetsOut(datasets=await _call(_svc(s).list))
+
+
+@router.post("/datasets", status_code=201)
+async def create_dataset(request: Request, wid: str, body: Annotated[Any, Body()]) -> DatasetOut:
+    recipe = _parse(Recipe, body)
+    s = await _session(request, wid)
+    out = await _call(_svc(s).create, recipe)
+    _data_changed(request, s)
+    return out
+
+
+@router.post("/datasets/preview")
+async def preview_dataset(request: Request, wid: str, body: Annotated[Any, Body()], id: str | None = None) -> PreviewOut:  # noqa: A002
+    """Rows, size, match stats and warnings for a recipe; ``id`` is the dataset being edited."""
+    recipe = _parse(Recipe, body)
+    s = await _session(request, wid)
+    return await _call(_svc(s).preview, recipe, id)
+
+
+@router.post("/datasets/suggest")
+async def suggest_keys(request: Request, wid: str, body: Annotated[Any, Body()]) -> SuggestOut:
+    """Ranked key pairs and a summarize-first hint for two tables, from row samples of each (ruling R11)."""
+    refs = _parse(SuggestIn, body)
+    s = await _session(request, wid)
+    svc = _svc(s)
+
+    def run() -> tuple[list[Suggestion], SummarizeHint | None]:
+        return suggest(svc.sample(refs.left), svc.sample(refs.right))
+
+    suggestions, hint = await _call(run)
+    return SuggestOut(suggestions=suggestions, summarize=hint)
+
+
+@router.put("/datasets/{dataset_id}")
+async def update_dataset(request: Request, wid: str, dataset_id: str, body: Annotated[Any, Body()]) -> DatasetOut:
+    recipe = _parse(Recipe, body)
+    s = await _session(request, wid)
+    out = await _call(_svc(s).update, dataset_id, recipe, unknown_is_404=True)
+    _data_changed(request, s)
+    return out
+
+
+@router.delete("/datasets/{dataset_id}", status_code=204)
+async def delete_dataset(request: Request, wid: str, dataset_id: str) -> Response:
+    s = await _session(request, wid)
+    await _call(_svc(s).delete, dataset_id, unknown_is_404=True)
+    _data_changed(request, s)
+    return Response(status_code=204)
+
+
+@router.post("/datasets/{dataset_id}/refresh")
+async def refresh_dataset(request: Request, wid: str, dataset_id: str) -> DatasetsOut:
+    """Pull the dataset's database inputs again. Returns every dataset: others reading the same snapshot change too.
+    A failed pull keeps the old snapshot and shows the scrubbed reason on that snapshot's ``error``."""
+    s = await _session(request, wid)
+    svc = _svc(s)
+    await _call(svc.refresh, dataset_id, unknown_is_404=True)
+    _data_changed(request, s)
+    return DatasetsOut(datasets=await _call(svc.list))
+
+
+@router.post("/snapshots/refresh")
+async def refresh_snapshots(request: Request, wid: str) -> DatasetsOut:
+    s = await _session(request, wid)
+    svc = _svc(s)
+    await _call(svc.refresh, None)
+    _data_changed(request, s)
+    return DatasetsOut(datasets=await _call(svc.list))
+
+
+# -- data map -------------------------------------------------------------------------------------------------------
+
+
+@router.get("/datamap", response_model_by_alias=True)
+async def get_datamap(request: Request, wid: str) -> DataMap:
+    s = await _session(request, wid)
+    store = request.app.state.store
+
+    def build() -> DataMap:
+        layout = store.get_pref(datamap_pref(wid)) or {"positions": {}}
+        return build_datamap(s, store, layout)
+
+    return await _call(build)
+
+
+@router.put("/datamap/layout", status_code=204)
+async def put_datamap_layout(request: Request, wid: str, body: Annotated[Any, Body()]) -> Response:
+    layout = _parse(Layout, body)
+    await _session(request, wid)
+    store = request.app.state.store
+    await asyncio.to_thread(store.set_pref, datamap_pref(wid), layout.model_dump(mode="json"))
+    return Response(status_code=204)

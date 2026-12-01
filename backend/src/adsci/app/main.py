@@ -14,7 +14,18 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from adsci.agent.orchestrator import Orchestrator
 from adsci.agent.verifier import Verifier
 from adsci.app.boundary import SandboxBoundaryMiddleware
-from adsci.app.routes import auth, briefing, chat, data, insights, internal, models, preferences, workspaces
+from adsci.app.routes import (
+    auth,
+    briefing,
+    chat,
+    data,
+    datasets,
+    insights,
+    internal,
+    models,
+    preferences,
+    workspaces,
+)
 from adsci.app.sessions import SessionManager
 from adsci.app.store import WorkspaceStore
 from adsci.auth.chatgpt import ChatGPTAuth
@@ -77,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(workspaces.router)
     app.include_router(data.router)
+    app.include_router(datasets.router)
     app.include_router(internal.router)
     app.include_router(models.router)
     app.include_router(auth.router)

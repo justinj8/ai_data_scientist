@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from adsci.combine.source import COMBINED_SOURCE
 from adsci.llm.types import ToolSpec
 
 SCHEMA_BUDGET = 12_000
@@ -22,6 +23,7 @@ and confidence interval, and mention failed assumptions or small samples.
 similar records, segment.
 - Questions that span several data sources: load each side with sql(query, source=...) inside \
 run_python and join them in pandas.
+- When a combined dataset already joins the tables a question needs, query it (source "combined") instead of joining in Python.
 - If a tool returns an error, read it, fix the query or code, and try again.
 - Charts help: create one when it makes the answer clearer.
 
@@ -41,8 +43,20 @@ KERNEL_NOTE = (
 )
 
 
+def _datasets(session) -> dict[str, str]:
+    """View name -> "<name>: <recipe summary>; snapshot <time>" for the session's combined datasets."""
+    svc = getattr(session, "combine", None)
+    if svc is None or COMBINED_SOURCE not in session.sources:
+        return {}
+    try:
+        return svc.describe()
+    except Exception:  # noqa: BLE001 - the tables are still listed without their recipes
+        return {}
+
+
 def schema_section(session) -> str:
     lines: list[str] = []
+    described = _datasets(session)
     for name, src in session.sources.items():
         try:
             tables = src.schema()
@@ -55,11 +69,15 @@ def schema_section(session) -> str:
             orig = f" (from {t.original_name})" if t.original_name else ""
             cols = ", ".join(f"{c.name} {c.dtype}" for c in t.columns)
             lines.append(f"- {t.name}{orig}{rows}: {cols}")
+            if name == COMBINED_SOURCE and t.name in described:
+                lines.append(f"  {described[t.name]}")
     text = "\n".join(lines)
     if len(text) > SCHEMA_BUDGET:
         compact = []
         for name, src in session.sources.items():
             compact.append(f"\nSource `{name}` ({src.dialect}) tables: " + ", ".join(t.name for t in src.schema()))
+            if name == COMBINED_SOURCE:
+                compact += [f"- {view}: {line}" for view, line in described.items()]
         text = "\n".join(compact) + "\n(Schemas are large; query information_schema or run a LIMIT 5 query for columns.)"
     return text or "\n(No data sources are connected yet. Ask the user to upload a file or connect a database.)"
 

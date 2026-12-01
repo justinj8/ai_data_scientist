@@ -112,3 +112,15 @@ def svc(session, ws_store):
     from adsci.combine.service import CombineService
 
     return CombineService(session, ws_store)
+
+
+def sample_workspace(mgr, name: str = "W"):
+    """A workspace session built by ``mgr`` with the workbook uploaded and a saved copy of retail.db connected."""
+    s = mgr.create(name)
+    s.files.add_file(SAMPLE_OUT / "retail_workbook.xlsx")
+    db = s.dir / "retail.db"
+    shutil.copy(SAMPLE_OUT / "retail.db", db)
+    cfg = ConnectionConfig(engine="sqlite", database=str(db))
+    mgr.store.put_source(s.id, DB, cfg)
+    s.sources[DB] = mgr._open_source(DB, cfg)
+    return s

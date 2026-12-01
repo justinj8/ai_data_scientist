@@ -15,17 +15,20 @@ import json
 import logging
 import secrets
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 import duckdb
+import pandas as pd
 from pydantic import BaseModel
 from sqlglot import exp
 
 from adsci.analytics.profile import semantic_type
 from adsci.combine.recipe import (
     _ISO_DATE,
+    Condition,
     DatasetRef,
     Input,
     Recipe,
@@ -41,13 +44,15 @@ from adsci.combine.snapshots import (
     SnapshotError,
     SnapshotInfo,
     SnapshotManager,
+    coerce_frame,
+    describe_error,
     dtype_kind,
     snapshot_key,
 )
 from adsci.combine.source import COMBINED_SOURCE, CombinedDataSource
 from adsci.combine.sql import VIEW_SCHEMA, combine_select, input_select, key_expr, stack_conflicts
 from adsci.data.files import FileDataSource
-from adsci.data.identifiers import select_all_sql
+from adsci.data.identifiers import select_all_sql, table_expr
 
 if TYPE_CHECKING:
     from adsci.app.sessions import Session
@@ -60,6 +65,9 @@ PREVIEW_ROWS = 50
 TYPE_SAMPLE_ROWS = 500  # rows read to tell ISO date text from other text in a database's TEXT columns
 DELETED_DATASET = "a deleted combined dataset"
 _ERROR_CHARS = 300
+SAMPLE_ROWS = 5000  # rows per table read for match suggestions (ruling R11: row samples, not distinct values)
+_AGG_WORDS = {"sum": "summed", "mean": "averaged", "count": "counted"}
+_SHOWN_VALUES = 5
 
 DatasetStatus = Literal["ok", "partial", "broken"]
 
@@ -118,6 +126,60 @@ def _combine_error(e: duckdb.Error) -> RecipeError:
 def _first_line(e: BaseException) -> str:
     lines = str(e).strip().splitlines()
     return (lines[0] if lines else type(e).__name__)[:_ERROR_CHARS]
+
+
+def _and(items: list[str]) -> str:
+    """``a``, ``a and b``, ``a, b and c``."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _value(v: Any) -> str:
+    return str(v).lower() if isinstance(v, bool) else str(v)
+
+
+def _condition_text(c: Condition) -> str:
+    v = c.value
+    if c.op == "between" and isinstance(v, list) and len(v) == 2:
+        return f"{c.column} between {_value(v[0])} and {_value(v[1])}"
+    if c.op == "in" and isinstance(v, list):
+        shown = ", ".join(_value(x) for x in v[:_SHOWN_VALUES])
+        more = f" and {len(v) - _SHOWN_VALUES} more" if len(v) > _SHOWN_VALUES else ""
+        return f"{c.column} in ({shown}{more})"
+    if c.op == "is_empty":
+        return f"{c.column} is empty"
+    if c.op == "not_empty":
+        return f"{c.column} is not empty"
+    return f"{c.column} {c.op} {_value(v)}"
+
+
+def _input_text(inp: Input, label: str) -> str:
+    text = label
+    if inp.filter:
+        text += " where " + " and ".join(_condition_text(c) for c in inp.filter)
+    s = inp.summarize
+    if s is not None:
+        aggs = {m.agg for m in s.measures}
+        verb = _AGG_WORDS.get(aggs.pop(), "summarized") if len(aggs) == 1 else "summarized"
+        by = [k.bucket or k.column for k in s.by]
+        text += f", {verb} per {_and(by)}" if by else f", {verb}"
+    return text
+
+
+def recipe_summary(recipe: Recipe, label: Callable[[Ref], str]) -> str:
+    """One line saying what a recipe does, for the agent: "orders where ..., summed per month and region, joined
+    to targets on order_date_month = month and region (all orders kept)"."""
+    names = [label(i.ref) for i in recipe.inputs]
+    parts = [_input_text(i, n) for i, n in zip(recipe.inputs, names, strict=True)]
+    if recipe.kind == "stack":
+        return f"{parts[0]} stacked with {_and(parts[1:])}"
+    keys = _and([p.left if p.left == p.right else f"{p.left} = {p.right}" for p in recipe.keys])
+    keep = {"matches": "only matching rows", "left": f"all {names[0]} kept", "all": "all rows of both kept"}[recipe.keep]
+    case = ", ignoring case and spaces" if recipe.normalize else ""
+    return f"{parts[0]}, joined to {parts[1]} on {keys} ({keep}{case})"
+
+
+def _stamp(t: datetime) -> str:
+    return (t.astimezone(UTC) if t.tzinfo else t).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def _quoted(name: str) -> exp.Identifier:
@@ -641,6 +703,99 @@ class CombineService:
                   if any(isinstance(i.ref, TableRef) and i.ref.source == source for i in d.recipe.inputs)}
         hit = direct | {d.id for d in ctx.readers(direct)}
         return [d for d in ctx.datasets.values() if d.id in hit]
+
+    # -- public: what other features read (briefing, prompt, data map, suggestions) ---------------------------
+
+    def state(self) -> list[list[Any]]:
+        """Per dataset: id, its recipe as canonical JSON and the ``taken_at`` of the snapshots it reads. Store reads
+        only (no DuckDB), so the briefing can fingerprint it cheaply; an edit or a refresh changes it."""
+        rows = self.store.datasets(self.wid)
+        if not rows:
+            return []
+        snaps = self.store.snapshots(self.wid)
+        out: list[list[Any]] = []
+        for row in rows:
+            taken: list[str] = []
+            try:
+                recipe = Recipe.model_validate(row["recipe"])
+            except ValueError:
+                recipe = None
+            for inp in recipe.inputs if recipe else []:
+                if isinstance(inp.ref, TableRef):
+                    info = snaps.get(snapshot_key(inp.ref.source, inp))
+                    if info is not None:
+                        taken.append(str(info["taken_at"]))
+            out.append([row["id"], json.dumps(row["recipe"], sort_keys=True), sorted(taken)])
+        return sorted(out)
+
+    def inputs_by_view(self) -> dict[str, list[tuple[str, str]]]:
+        """View name -> the (source, table) of each direct input; a dataset input is ``("combined", its view)``."""
+        ctx = self._ctx()
+        out: dict[str, list[tuple[str, str]]] = {}
+        for d in ctx.datasets.values():
+            refs: list[tuple[str, str]] = []
+            for inp in d.recipe.inputs:
+                if isinstance(inp.ref, DatasetRef):
+                    dep = ctx.datasets.get(inp.ref.dataset)
+                    if dep is not None:
+                        refs.append((COMBINED_SOURCE, dep.slug))
+                else:
+                    refs.append((inp.ref.source, inp.ref.table))
+            out[d.slug] = refs
+        return out
+
+    def describe(self) -> dict[str, str]:
+        """View name -> ``<name>: <recipe summary>; snapshot <time>`` for every dataset that can be queried."""
+        if not self.store.datasets(self.wid):
+            return {}
+        with self._lock:
+            ctx = self._ctx()
+            out: dict[str, str] = {}
+            for d in ctx.datasets.values():
+                o = self._out(ctx, d)
+                if o.status == "broken":
+                    continue
+                line = f"{d.name}: {recipe_summary(d.recipe, ctx.catalog.label)}"
+                if o.snapshots:
+                    oldest = min(s.taken_at for s in o.snapshots)
+                    line += f"; snapshot {_stamp(oldest)}"
+                if o.status == "partial":
+                    line += "; partial (a database input was cut at the row cap, so totals are incomplete)"
+                out[d.slug] = line
+            return out
+
+    def stored_types(self, ref: TableRef) -> dict[str, str] | None:
+        """The column types recorded for ``ref`` when a dataset last read it (for a source that is unavailable)."""
+        return self._ctx().stored_types(ref)
+
+    def sample(self, ref: Ref, rows: int = SAMPLE_ROWS) -> pd.DataFrame:
+        """Up to ``rows`` rows of a table or dataset, spread over the table (random order when the engine can),
+        through the source's guarded ``query``, with columns typed as the catalog types them (ISO text dates
+        become dates). Raises RecipeError when the table can't be read."""
+        ctx = self._ctx()
+        label = ctx.catalog.label(ref)
+        if isinstance(ref, TableRef) and ref.source in self.session.unavailable:
+            raise RecipeError([self.session.unavailable[ref.source]])
+        types = ctx.catalog.columns(ref)
+        if types is None:
+            raise RecipeError([f"Missing input: {label}"])
+        if isinstance(ref, DatasetRef):
+            with self._lock:
+                self._register_source()
+                src: Any = self.session.sources[COMBINED_SOURCE]
+            table, quote_all = ctx.datasets[ref.dataset].slug, True
+        else:
+            src = self.session.sources[ref.source]
+            table, quote_all = ref.table, self.is_file_ref(ref)
+        spread = exp.select("*").from_(table_expr(table, quote_all)).order_by(exp.Rand()).limit(rows)
+        try:
+            df = src.query(spread.sql(dialect=src.dialect), limit=rows)
+        except Exception:  # noqa: BLE001 - an engine without a usable random(): the first rows will do
+            try:
+                df = src.query(select_all_sql(table, src.dialect, rows, quote_all=quote_all), limit=rows)
+            except Exception as e:  # noqa: BLE001 - shown to the user, scrubbed
+                raise RecipeError([f"Couldn't read {label}: {describe_error(src, e)}"]) from None
+        return coerce_frame(df, types)
 
     def preview(self, recipe: Recipe, id: str | None = None) -> PreviewOut:  # noqa: A002 - the dataset being edited
         """Rows, size, match stats and warnings for ``recipe``, from preview snapshots; no view is created.
