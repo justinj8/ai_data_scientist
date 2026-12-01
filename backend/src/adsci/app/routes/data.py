@@ -148,6 +148,24 @@ def reconnect_source(request: Request, wid: str, name: str, body: Reconnect | No
     return {"name": name, "tables": tables}
 
 
+@router.post("/workspaces/{wid}/sources/{name}/refresh")
+def refresh_source(request: Request, wid: str, name: str) -> dict[str, object]:
+    """Read a source's tables and row counts again (database schemas are cached until this is called)."""
+    s = _session(request, wid)
+    if name in s.unavailable:
+        raise HTTPException(status_code=409, detail=f"'{name}' is unavailable. Reconnect it, then refresh.")
+    src = s.sources.get(name)
+    if src is None:
+        raise HTTPException(status_code=404, detail=f"No source named '{name}'.")
+    try:
+        tables = src.schema(refresh=True) if isinstance(src, SQLAlchemyDataSource) else src.schema()
+    except Exception as e:  # noqa: BLE001 - a dropped connection must reach the user, scrubbed
+        raise HTTPException(status_code=400, detail=f"Could not refresh '{name}'. Check the connection and try "
+                                                    f"again, or reconnect it. ({type(e).__name__})") from None
+    _data_changed(request, s)
+    return {"name": name, "tables": tables}
+
+
 @router.post("/workspaces/{wid}/samples/{dataset}")
 def load_sample(request: Request, wid: str, dataset: str) -> dict[str, object]:
     if dataset != "retail":

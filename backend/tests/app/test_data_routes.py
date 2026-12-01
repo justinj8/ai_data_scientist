@@ -94,3 +94,33 @@ def test_reap_idle_stops_kernels_but_keeps_session_data(client):
     assert manager.reap_idle(datetime.now(UTC)) == 1
     assert stopped == [True] and session.kernel is None
     assert client.get(f"/api/workspaces/{sid}/schema").status_code == 200  # data, history and board survive
+
+
+def test_refresh_source_reads_new_tables_and_rebuilds_the_briefing(client, tmp_path):
+    import sqlite3
+
+    db = tmp_path / "live.db"
+    with sqlite3.connect(db) as con:
+        con.execute("create table t(a int)")
+    sid = _new(client)
+    assert client.post(f"/api/workspaces/{sid}/connections",
+                       json={"name": "live", "config": {"engine": "sqlite", "database": str(db)}}).status_code == 200
+    with sqlite3.connect(db) as con:
+        con.execute("create table u(b int)")
+        con.execute("insert into t values (1), (2)")
+    assert [t["name"] for t in _sources(client, sid)["live"]["tables"]] == ["t"]  # cached until refreshed
+    scheduled = []
+    client.app.state.briefings.schedule_soon = lambda s: scheduled.append(s.id)
+    r = client.post(f"/api/workspaces/{sid}/sources/live/refresh")
+    assert r.status_code == 200, r.text
+    assert {t["name"]: t["row_count"] for t in r.json()["tables"]} == {"t": 2, "u": 0}
+    assert [t["name"] for t in _sources(client, sid)["live"]["tables"]] == ["t", "u"]
+    assert scheduled == [sid]
+    assert client.post(f"/api/workspaces/{sid}/sources/nope/refresh").status_code == 404
+
+
+def test_refresh_unavailable_source_asks_for_reconnect(client):
+    sid = _new(client)
+    client.app.state.sessions.get(sid).unavailable["gone"] = "Could not connect."
+    r = client.post(f"/api/workspaces/{sid}/sources/gone/refresh")
+    assert r.status_code == 409 and "Reconnect" in r.json()["detail"]

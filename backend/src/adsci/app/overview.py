@@ -45,7 +45,7 @@ def build_overview(df: pd.DataFrame) -> dict:
             fig = px.line(counts, x="month", y="rows", title=f"{c.name} (rows per month)")
         else:
             continue
-        fig.update_layout(showlegend=False, margin={"l": 30, "r": 10, "t": 40, "b": 30}, height=260)
+        fig.update_layout(showlegend=False, margin={"r": 10, "t": 40, "b": 30}, height=260)
         charts.append(ChartBlock(figure=figure_to_plain(fig), title=c.name))
     correlation = None
     if p.correlations:

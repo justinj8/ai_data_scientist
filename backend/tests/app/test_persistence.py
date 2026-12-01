@@ -182,6 +182,21 @@ def test_reorder_insights(client, wid):
     assert [i["id"] for i in client.app.state.store.insights(wid)] == ids[::-1]
 
 
+def test_reorder_then_duplicate_keeps_order_after_restart(settings):
+    with TestClient(create_app(settings)) as c:
+        wid = c.post("/api/workspaces", json={"name": "Ord"}).json()["id"]
+        ids = [c.post(f"/api/workspaces/{wid}/insights",
+                      json={"title": t, "block": {"type": "text", "text": t}}).json()["id"] for t in "ABC"]
+        assert c.put(f"/api/workspaces/{wid}/insights/order", json={"ids": ids[::-1]}).status_code == 204
+        copy = c.post(f"/api/workspaces/{wid}/duplicate").json()["id"]
+        titles = [i["title"] for i in c.get(f"/api/workspaces/{copy}/insights").json()["insights"]]
+        assert titles == ["C", "B", "A"]
+    with TestClient(create_app(settings)) as c2:
+        for w in (wid, copy):
+            titles = [i["title"] for i in c2.get(f"/api/workspaces/{w}/insights").json()["insights"]]
+            assert titles == ["C", "B", "A"], w
+
+
 def test_insight_changes_write_through(client, wid):
     store = client.app.state.store
     a = client.post(f"/api/workspaces/{wid}/insights", json={"title": "a", "block": {"type": "text", "text": "a"}})

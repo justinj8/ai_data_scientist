@@ -162,12 +162,16 @@ def test_persist_writes_history_questions_insights(client):
     s = mgr.get(wid)
     s.history = [{"role": "user", "parts": [{"type": "text", "text": "hi"}]}]
     s.questions = [QuestionRecord(id="q1", question="Why?", model_id="m", answer="Because")]
-    s.insights = [{"id": "i1", "title": "T"}]
+    from adsci.app.routes.insights import Insight
+
+    block = {"type": "text", "text": "x"}
+    s.insights = [Insight(id="i2", title="Second", block=block, order=1),
+                  Insight(id="i1", title="First", block=block, order=0)]
     mgr.persist(s)
     st = client.app.state.store
     assert st.load_messages(wid) == s.history
     assert [q["id"] for q in st.questions(wid)] == ["q1"] and st.questions(wid)[0]["answer"] == "Because"
-    assert st.insights(wid) == [{"id": "i1", "title": "T"}]
+    assert [(i["id"], i["title"]) for i in st.insights(wid)] == [("i1", "First"), ("i2", "Second")]  # display order
 
 
 def test_concurrent_first_launch_seeds_one_workspace(client):
@@ -179,3 +183,35 @@ def test_concurrent_first_launch_seeds_one_workspace(client):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert [w.name for w in mgr.store.list()] == ["My workspace"]
+
+
+def test_delete_removes_the_row_before_closing_so_a_concurrent_get_cannot_rebuild(client, monkeypatch):
+    import shutil
+
+    from fastapi import HTTPException
+
+    from adsci.app import sessions as sessions_mod
+
+    mgr = client.app.state.sessions
+    wid = client.post("/api/workspaces", json={"name": "Gone"}).json()["id"]
+    client.post(f"/api/workspaces/{wid}/samples/retail")
+    seen = []
+
+    def concurrent_get():
+        try:
+            mgr.get(wid)
+            seen.append("rebuilt")
+        except HTTPException as e:
+            seen.append(e.status_code)
+
+    real_rmtree = shutil.rmtree
+
+    def rmtree(path, *a, **kw):
+        concurrent_get()  # a briefing poll landing mid-delete
+        return real_rmtree(path, *a, **kw)
+
+    monkeypatch.setattr(sessions_mod.shutil, "rmtree", rmtree)
+    assert client.delete(f"/api/workspaces/{wid}").status_code == 204
+    assert seen == [404]
+    assert wid not in mgr._sessions
+    assert not mgr._dir(wid).exists()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Request
@@ -14,6 +15,8 @@ from adsci.agent.events import DoneEvent, ErrorEvent
 from adsci.llm.base import ProviderError
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger(__name__)
+NOT_SAVED = "Your answer is shown but couldn't be saved. Ask again to keep it in this workspace."
 
 
 class AskBody(BaseModel):
@@ -55,7 +58,13 @@ async def ask(request: Request, wid: str, body: AskBody) -> EventSourceResponse:
             async for event in orchestrator.run(session, body.question, adapter, model):
                 if isinstance(event, DoneEvent):
                     # Saved before the client hears "done", so a finished question is never lost.
-                    await asyncio.to_thread(sessions.save_question, session, session.questions[-1])
+                    try:
+                        await asyncio.to_thread(sessions.save_question, session, session.questions[-1])
+                    except Exception:  # noqa: BLE001 - the stream must still end with an event the UI understands
+                        log.exception("Workspace %s: could not save question %s", wid, event.question_id)
+                        err = ErrorEvent(message=NOT_SAVED, user_action="retry")
+                        yield {"event": err.type, "data": err.model_dump_json()}
+                        return
                 yield {"event": event.type, "data": event.model_dump_json()}
         finally:
             release()

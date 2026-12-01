@@ -73,3 +73,36 @@ def test_existing_files_unchanged(tmp_path):
     generate(tmp_path)
     assert _sha(tmp_path / "orders.csv") == ORDERS_SHA_V1
     assert _sha(tmp_path / "customers.csv") == CUSTOMERS_SHA_V1
+
+
+def test_ensure_samples_regenerates_a_v1_samples_dir_without_the_experiment(tmp_path, monkeypatch):
+    import sqlite3
+    from types import SimpleNamespace
+
+    import adsci.samples as samples
+
+    monkeypatch.setattr(samples, "__file__", str(tmp_path / "nowhere" / "a" / "b" / "samples.py"))
+    out = tmp_path / "data" / "samples"
+    generate(out)
+    (out / "experiment.csv").unlink()  # what a v1 build left behind
+    with sqlite3.connect(out / "retail.db") as con:
+        con.execute("drop table experiment")
+    settings = SimpleNamespace(sample_dir=None, data_dir=tmp_path / "data")
+    assert samples.ensure_samples(settings) == out
+    assert (out / "experiment.csv").exists()
+    with sqlite3.connect(out / "retail.db") as con:
+        assert con.execute("select count(*) from experiment").fetchone()[0] > 0
+
+
+def test_ensure_samples_skips_a_configured_dir_missing_the_experiment(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import adsci.samples as samples
+
+    monkeypatch.setattr(samples, "__file__", str(tmp_path / "nowhere" / "a" / "b" / "samples.py"))
+    old = tmp_path / "old"
+    generate(old)
+    (old / "experiment.csv").unlink()
+    settings = SimpleNamespace(sample_dir=old, data_dir=tmp_path / "data")
+    got = samples.ensure_samples(settings)
+    assert got != old and (got / "experiment.csv").exists()

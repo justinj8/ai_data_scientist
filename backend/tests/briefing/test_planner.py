@@ -65,6 +65,20 @@ def test_ab(findings, sample):
     assert f.value == "+1.0 pts" and f.title == "Variant B lifts conversion by 1.0 points."
 
 
+def test_ab_test_ranks_in_top_three_and_definitional_groups_are_dropped(findings):
+    assert "ab_test" in [f.kind for f in findings[:3]], [(f.kind, f.importance) for f in findings]
+    for f in by_kind(findings, "group_difference"):
+        assert f.metrics["variance_explained"] < 0.5, f.title
+    assert not [f for f in by_kind(findings, "group_difference") if f.metrics["group_col"] == "plan"]
+
+
+def test_charts_leave_the_left_margin_to_the_frontend(findings):
+    charts = [f.chart for f in findings if f.chart]
+    assert charts
+    for chart in charts:
+        assert "l" not in chart["layout"].get("margin", {})
+
+
 def test_templates_ground(findings):
     for f in findings:
         assert ground(f"{f.title} {f.text}", [f.metrics, f.evidence], "") == [], f.id
@@ -137,9 +151,41 @@ def test_segment_group_column_is_not_an_experiment(sample):
         assert _ab_setup(df, _roles(df)) is None, name
 
 
+@pytest.mark.parametrize(("name", "levels", "binned"), [
+    ("age_bucket", ["18-34", "35-54", "55+"], "age"),
+    ("price_bucket", ["low", "mid", "high"], "monthly_spend"),
+])
+def test_observational_bucket_is_not_an_experiment(sample, name, levels, binned):
+    customers = pd.read_csv(sample.dir / "customers.csv")
+    customers[name] = pd.qcut(customers[binned if binned in customers else "tenure_months"].rank(method="first"),
+                              len(levels), labels=levels).astype(str)
+    fs = plan_findings([TableFrame("files", "customers", customers, 0)])
+    assert not by_kind(fs, "ab_test"), [f.title for f in fs]
+    assert by_kind(fs, "drivers")
+    assert not fs[0].title.startswith("Variant")
+
+
+@pytest.mark.parametrize(("name", "levels"), [
+    ("tier_arm", ["A", "B", "C"]), ("variation", ["a", "b", "c", "d"]), ("bucket", ["A", "B", "C"]),
+    ("group", ["A", "B", "C"]), ("arm", ["gold", "silver"]),
+])
+def test_weak_variant_names_need_experiment_levels(name, levels):
+    from adsci.briefing.planner import _ab_setup, _roles
+
+    df = pd.DataFrame({name: levels * 20, "converted": [0, 1] * (10 * len(levels))})
+    assert _ab_setup(df, _roles(df)) is None, name
+
+
+def test_explicit_variant_allows_more_than_two_letters():
+    from adsci.briefing.planner import _ab_setup, _roles
+
+    df = pd.DataFrame({"variant": ["A", "B", "C"] * 20, "converted": [0, 1] * 30})
+    assert _ab_setup(df, _roles(df)) == ("variant", "converted")
+
+
 @pytest.mark.parametrize(("name", "levels"), [
     ("variant", ["A", "B"]), ("test_group", ["control", "treatment"]), ("experimentArm", ["a", "b", "c"]),
-    ("group", ["control", "variant_1"]), ("bucket", ["x", "y"]),
+    ("group", ["control", "variant_1"]), ("bucket", ["control", "treatment"]), ("ab", ["a", "b"]),
 ])
 def test_experiment_columns_are_detected(name, levels):
     from adsci.briefing.planner import _ab_setup, _roles

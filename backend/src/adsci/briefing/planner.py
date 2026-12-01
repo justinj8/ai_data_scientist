@@ -31,6 +31,8 @@ log = logging.getLogger(__name__)
 GROUP_SAMPLE = 50_000
 DRIVER_SAMPLE = 20_000
 MAX_GROUP_FINDINGS = 2
+# A grouping that explains this much of the measure's variance is near-definitional (plan sets spend), not news.
+MAX_GROUP_VARIANCE_EXPLAINED = 0.5
 ALPHA = 0.05
 MIN_LEVELS, MAX_LEVELS = 2, 12
 
@@ -45,17 +47,21 @@ _NON_ADDITIVE = {"monthly", "yearly", "annual", "annualized", "avg", "average", 
 _ENTITY_DATE = {"signup", "birth", "birthday", "dob", "created", "registered", "joined"}
 _ID_NAME = re.compile(r"(^id$|_id$|[a-z]Id$|ID$)")
 _TARGET = re.compile(r"churn|convert|cancel|default|fraud|attrition|subscribed", re.IGNORECASE)
-# Name tokens that mark an experiment's assignment column. A bare "group" token only counts when the levels
-# also look like an experiment's (A/B, control/treatment, ...), so age_group or customer_group do not.
-_VARIANT_TOKENS = {"variant", "variation", "arm", "treatment", "experiment", "bucket", "ab"}
+# Name tokens that mark an experiment's assignment column. Only the explicit ones are enough on their own; the
+# weak ones (age_bucket, price_bucket, customer_group, ...) also need levels that look like an experiment's
+# (A/B, control/treatment, ...), and a third or fourth single letter (A/B/C tiers) never counts for them.
+_STRONG_VARIANT_TOKENS = {"variant", "experiment", "treatment"}
+_WEAK_VARIANT_TOKENS = {"variation", "arm", "bucket", "ab", "group"}
 _EXPERIMENT_LEVEL = re.compile(
     r"^(?:[a-d]|control|ctrl|treatment|treated|test|baseline|holdout|variant|"
     r"(?:variant|group|arm|treatment|test|v)[ _-]?(?:[a-d]|\d+))$", re.IGNORECASE)
+_TIER_LETTER = re.compile(r"^[c-z]$", re.IGNORECASE)
 _ISO_DATE = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?")
 _OTHER_DATE = re.compile(r"^\d{1,2}/\d{1,2}/\d{2,4}$")
 _WARNING_RANK = {"high_missing": 0, "duplicates": 1, "constant": 2, "possible_leakage": 3, "outliers": 4,
                  "high_skew": 5}
-_CHART_LAYOUT = {"margin": {"l": 30, "r": 10, "t": 30, "b": 30}, "height": 260, "showlegend": False}
+# No left margin: the frontend sizes it to fit the axis labels (automargin).
+_CHART_LAYOUT = {"margin": {"r": 10, "t": 30, "b": 30}, "height": 260, "showlegend": False}
 
 
 # ---------------------------------------------------------------------------------------------- formatting
@@ -371,11 +377,13 @@ def _group_differences(t: TableFrame, df: pd.DataFrame, r: Roles, skip: set[str]
         if rest_mean <= 0:
             continue
         ratio = top_mean / rest_mean
-        candidates.append((_variance_explained(res.effect_size_name, res.effect_size), col, res, means, top,
-                           top_mean, rest_mean, ratio))
+        explained = _variance_explained(res.effect_size_name, res.effect_size)
+        if explained >= MAX_GROUP_VARIANCE_EXPLAINED:
+            continue
+        candidates.append((explained, col, res, means, top, top_mean, rest_mean, ratio))
     candidates.sort(key=lambda c: -c[0])
     out = []
-    for _, col, res, means, top, top_mean, rest_mean, ratio in candidates[:MAX_GROUP_FINDINGS]:
+    for explained, col, res, means, top, top_mean, rest_mean, ratio in candidates[:MAX_GROUP_FINDINGS]:
         ratio_pct = (ratio - 1) * 100
         shown = f"{abs(ratio_pct):.0f}" if abs(ratio_pct) >= 2 else f"{abs(ratio_pct):.1f}"
         more = "more" if ratio >= 1 else "less"
@@ -396,7 +404,7 @@ def _group_differences(t: TableFrame, df: pd.DataFrame, r: Roles, skip: set[str]
             title=title, text=text,
             metrics={"group_col": col, "top_level": top, "ratio": ratio, "ratio_pct": ratio_pct,
                      "top_mean": top_mean, "rest_mean": rest_mean, "p_value": res.p_value,
-                     "effect_size": float(res.effect_size or 0.0)},
+                     "effect_size": float(res.effect_size or 0.0), "variance_explained": explained},
             evidence={"means": {str(k): float(v) for k, v in means.items()}, "test": res.test},
             chart=_chart(fig), importance=0.3 + min(abs(math.log(ratio)), 1.0) * 0.3,
             method=res.test,
@@ -472,10 +480,11 @@ def _is_variant_col(s: pd.Series) -> bool:
     if not 2 <= s.nunique(dropna=True) <= 4:
         return False
     tokens = set(_tokens(s.name))
-    if tokens & _VARIANT_TOKENS:
+    if tokens & _STRONG_VARIANT_TOKENS:
         return True
-    if "group" in tokens:
-        return all(_EXPERIMENT_LEVEL.match(str(v).strip()) for v in s.dropna().unique())
+    if tokens & _WEAK_VARIANT_TOKENS:
+        levels = [str(v).strip() for v in s.dropna().unique()]
+        return all(_EXPERIMENT_LEVEL.match(v) and not _TIER_LETTER.match(v) for v in levels)
     return False
 
 

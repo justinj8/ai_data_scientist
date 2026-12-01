@@ -7,8 +7,11 @@ import pytest
 from adsci.llm.base import AuthError
 from adsci.llm.types import ModelInfo
 
+# Region shifts amount without defining it (a region that explains most of the variance is dropped as
+# near-definitional), so the table yields a group-difference finding.
 SMALL_CSV = "region,amount\n" + "".join(
-    f"{r},{a}\n" for r, a in [("North", 10), ("South", 12), ("North", 11), ("South", 13)] * 20)
+    f"{r},{a}\n" for r, a in [("North", 10), ("South", 12), ("North", 13), ("South", 15), ("North", 11),
+                              ("South", 11), ("North", 14), ("South", 16)] * 10)
 
 
 def poll(fetch, until, timeout=30.0, interval=0.2):

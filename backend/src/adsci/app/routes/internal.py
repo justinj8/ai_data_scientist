@@ -23,9 +23,14 @@ class SQLRequest(BaseModel):
 def kernel_sql(request: Request, sid: str, body: SQLRequest, x_adsci_token: str = Header("")) -> Response:
     if request.client is None or request.client.host not in LOCAL_HOSTS:
         raise HTTPException(status_code=403, detail="Forbidden.")
-    s = request.app.state.sessions.get(sid)
+    # Only a live session has a kernel that can call here, so look in the cache only: an unauthenticated call
+    # must never build a session (reading the store, opening database connections).
+    s = request.app.state.sessions.peek(sid)
+    if s is None:
+        raise HTTPException(status_code=404, detail="No running session with that id.")
     if not hmac.compare_digest(x_adsci_token.encode(), s.internal_token.encode()):
         raise HTTPException(status_code=403, detail="Invalid session token.")
+    s.touch()
     try:
         df = s.get_source(body.source).query(body.query, limit=s.settings.analysis_row_limit)
     except KeyError as e:

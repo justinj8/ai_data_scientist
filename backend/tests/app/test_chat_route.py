@@ -83,3 +83,25 @@ def test_unexpected_exception_becomes_error_event(client):
     client.app.state.models.resolve = resolve
     events = parse_sse(client.post(f"/api/workspaces/{sid}/ask", json={"question": "q"}).text)
     assert events[-1]["type"] == "error" and events[-1]["user_action"] == "retry"
+
+
+def test_failed_save_on_done_ends_with_an_error_the_ui_understands(client, caplog):
+    sid = _session_with_data(client)
+
+    async def resolve(key):
+        return FakeAdapter(lambda messages: [TextDelta(text="Done."), TurnEnd(stop_reason="end_turn", usage=U)]), MODEL
+
+    client.app.state.models.resolve = resolve
+    mgr = client.app.state.sessions
+
+    def broken_save(s, record):
+        raise OSError("disk full")
+
+    mgr.save_question = broken_save
+    events = parse_sse(client.post(f"/api/workspaces/{sid}/ask", json={"question": "How many?"}).text)
+    kinds = [e["type"] for e in events]
+    assert "answer" in kinds and "done" not in kinds
+    assert events[-1]["type"] == "error"
+    assert events[-1]["message"].startswith("Your answer is shown but couldn't be saved.")
+    assert "disk full" in caplog.text
+    assert not mgr.get(sid).lock.locked()

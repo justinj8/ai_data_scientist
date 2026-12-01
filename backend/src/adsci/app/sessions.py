@@ -191,6 +191,11 @@ class SessionManager:
             raise HTTPException(status_code=404, detail="Workspace not found.")
         return row
 
+    def peek(self, wid: str) -> Session | None:
+        """The cached session, or None. Never builds one (no store read, no database connections)."""
+        with self._lock:
+            return self._sessions.get(wid)
+
     def get(self, wid: str) -> Session:
         with self._lock:
             s = self._sessions.get(wid)
@@ -308,7 +313,7 @@ class SessionManager:
         for q in s.questions:
             record = _dump(q)
             self.store.put_question(s.id, record["id"], record)
-        self.store.save_insights(s.id, [_dump(i) for i in s.insights] + s.unloaded_insights)
+        self.save_insights(s)
 
     def duplicate(self, wid: str) -> Session:
         src = self.get(wid)
@@ -339,10 +344,12 @@ class SessionManager:
             s.close()
 
     def delete(self, wid: str) -> None:
+        """Remove the stored row first, so a request racing the delete (a briefing poll) gets 404 instead of
+        rebuilding a half-deleted session; then release the session and remove its files."""
         self.row(wid)
+        self.store.delete(wid)
         self.close(wid)
         shutil.rmtree(self._dir(wid), ignore_errors=True)
-        self.store.delete(wid)
 
     def close_all(self) -> None:
         for wid in list(self._sessions):

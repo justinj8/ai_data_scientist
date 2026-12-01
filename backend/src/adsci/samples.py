@@ -244,14 +244,23 @@ def generate(out_dir: Path, seed: int = 42) -> dict:
     return truth
 
 
+# Every file "Load sample data" reads. A samples folder written by v1 lacks experiment.csv (and the experiment
+# table in retail.db), so it is regenerated rather than used.
+SAMPLE_FILES = ("retail.db", "orders.csv", "customers.csv", "experiment.csv")
+
+
+def _complete(d: Path) -> bool:
+    return all((d / f).exists() for f in SAMPLE_FILES)
+
+
 def ensure_samples(settings) -> Path:
     """Return a directory with the sample files, generating them under ``data_dir`` if needed."""
     candidates = [settings.sample_dir] if settings.sample_dir else []
     candidates.append(Path(__file__).resolve().parents[3] / "sample_data" / "out")
     for d in candidates:
-        if d and (Path(d) / "retail.db").exists() and (Path(d) / "orders.csv").exists():
+        if d and _complete(Path(d)):
             return Path(d)
     out = Path(settings.data_dir) / "samples"
-    if not (out / "retail.db").exists():
+    if not _complete(out):
         generate(out)
     return out
