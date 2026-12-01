@@ -20,7 +20,7 @@ import pandas as pd
 from pydantic import BaseModel
 from sqlglot import exp
 
-from adsci.combine.recipe import Input, TableRef
+from adsci.combine.recipe import Input, TableRef, output_types
 from adsci.combine.sql import pull_sql
 from adsci.data.base import DataSource
 from adsci.data.files import FRAME, FileDataSource
@@ -85,6 +85,37 @@ def schema_col_types(src: DataSource, table: str) -> dict[str, str] | None:
     return None
 
 
+def coerce_frame(df: pd.DataFrame, types: dict[str, str]) -> pd.DataFrame:
+    """Store pulled columns as the type the catalog reports for them: ISO text the catalog reads as dates becomes
+    dates (SQLite keeps dates as TEXT), and number-typed object columns (decimals) become numbers. A column is
+    left as it is when converting would lose a value."""
+    out = df
+    for col, kind in types.items():
+        if col not in df.columns:
+            continue
+        s = df[col]
+        if kind == "date" and not pd.api.types.is_datetime64_any_dtype(s):
+            converted = _to_datetime(s)
+        elif kind == "number" and s.dtype == object:
+            converted = pd.to_numeric(s, errors="coerce")
+        else:
+            continue
+        if converted is not None and int(converted.notna().sum()) == int(s.notna().sum()):
+            if out is df:
+                out = df.copy()
+            out[col] = converted
+    return out
+
+
+def _to_datetime(s: pd.Series) -> pd.Series | None:
+    for fmt in ("ISO8601", None):
+        try:
+            return pd.to_datetime(s, errors="coerce", format=fmt)
+        except (TypeError, ValueError):  # mixed time zones, or values pandas can't hold
+            continue
+    return None
+
+
 def _describe(src: DataSource, e: Exception) -> str:
     """A one-line error safe to show: scrubbed by the source itself, or only the error's type if it can't."""
     scrub = getattr(src, "scrub", None)
@@ -140,7 +171,9 @@ class SnapshotManager:
         types = col_types if col_types is not None else schema_col_types(src, table)
         df = src.query(pull_sql(table, inp, src.dialect, self.cap, col_types=types), limit=self.cap + 1)
         truncated = len(df) > self.cap
-        return (df.head(self.cap) if truncated else df), truncated
+        if truncated:
+            df = df.head(self.cap)
+        return (coerce_frame(df, output_types(inp, types)) if types else df), truncated
 
     def _info(self, key: str, source: str, inp: Input, df: pd.DataFrame, truncated: bool) -> SnapshotInfo:
         return SnapshotInfo(key=key, source=source, table=inp.ref.table, taken_at=datetime.now(UTC),  # type: ignore[union-attr]

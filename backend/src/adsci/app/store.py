@@ -59,6 +59,14 @@ class WorkspaceRow(BaseModel):
     model_key: str | None = None
 
 
+def _split_dataset(raw: str) -> tuple[Any, dict]:
+    """A stored dataset's (recipe, meta). Rows written before meta existed hold the bare recipe."""
+    obj = json.loads(raw)
+    if isinstance(obj, dict) and set(obj) == {"recipe", "meta"}:
+        return obj["recipe"], obj["meta"] or {}
+    return obj, {}
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -220,21 +228,36 @@ class WorkspaceStore:
 
     # -- combined datasets and snapshots ---------------------------------------------------------
 
-    def put_dataset(self, wid: str, id: str, name: str, recipe: dict) -> None:  # noqa: A002 - the column's name
+    def put_dataset(self, wid: str, id: str, name: str, recipe: dict, meta: dict | None = None) -> None:  # noqa: A002 - the column's name
+        """Upsert a dataset. ``meta`` (row count, column types...) is kept beside the recipe, never inside it."""
         now = _now()
         self._run(
             "INSERT INTO datasets VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(workspace_id, id) DO UPDATE SET "
             "name = excluded.name, json = excluded.json, updated_at = excluded.updated_at",
-            (id, wid, name, json.dumps(recipe), now, now),
+            (id, wid, name, json.dumps({"recipe": recipe, "meta": meta or {}}), now, now),
         )
+
+    def set_dataset_meta(self, wid: str, id: str, meta: dict) -> None:  # noqa: A002
+        """Replace a dataset's meta only (a refresh): the recipe and ``updated_at`` stay."""
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT json FROM datasets WHERE workspace_id = ? AND id = ?", (wid, id)
+            ).fetchone()
+            if row is None:
+                return
+            recipe, _ = _split_dataset(row[0])
+            self._conn.execute("UPDATE datasets SET json = ? WHERE workspace_id = ? AND id = ?",
+                               (json.dumps({"recipe": recipe, "meta": meta}), wid, id))
 
     def datasets(self, wid: str) -> list[dict]:
         rows = self._all(
             "SELECT id, name, json, created_at, updated_at FROM datasets WHERE workspace_id = ? ORDER BY rowid", (wid,)
         )
-        return [
-            {"id": i, "name": n, "recipe": json.loads(j), "created_at": c, "updated_at": u} for i, n, j, c, u in rows
-        ]
+        out = []
+        for i, n, j, c, u in rows:
+            recipe, meta = _split_dataset(j)
+            out.append({"id": i, "name": n, "recipe": recipe, "meta": meta, "created_at": c, "updated_at": u})
+        return out
 
     def delete_dataset(self, wid: str, id: str) -> None:  # noqa: A002
         self._run("DELETE FROM datasets WHERE workspace_id = ? AND id = ?", (wid, id))

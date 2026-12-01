@@ -137,3 +137,20 @@ def test_store_datasets_snapshots_roundtrip_and_copy(tmp_path):
     for table in ("datasets", "snapshots"):
         n = st._conn.execute(f"SELECT COUNT(*) FROM {table} WHERE workspace_id = ?", (b.id,)).fetchone()[0]
         assert n == 0
+
+
+def test_store_dataset_meta_is_kept_apart_from_the_recipe(tmp_path):
+    st = WorkspaceStore(tmp_path / "adsci.db", Fernet.generate_key())
+    a = st.create("A")
+    recipe = {"name": "Orders + targets", "kind": "join"}
+    st.put_dataset(a.id, "d1", "Orders + targets", recipe, meta={"rows": 48})
+    [d] = st.datasets(a.id)
+    assert d["recipe"] == recipe and d["meta"] == {"rows": 48}
+    st.set_dataset_meta(a.id, "d1", {"rows": 12})  # a refresh: the recipe and updated_at stay
+    [again] = st.datasets(a.id)
+    assert again["recipe"] == recipe and again["meta"] == {"rows": 12} and again["updated_at"] == d["updated_at"]
+    st.set_dataset_meta(a.id, "missing", {"rows": 1})  # no row, nothing written
+    assert len(st.datasets(a.id)) == 1
+    st._conn.execute("UPDATE datasets SET json = ? WHERE id = 'd1'", ('{"name": "bare"}',))  # a row written before meta
+    [bare] = st.datasets(a.id)
+    assert bare["recipe"] == {"name": "bare"} and bare["meta"] == {}

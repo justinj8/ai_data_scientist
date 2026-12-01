@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable, Mapping
 from typing import Literal
 
 import duckdb
@@ -19,14 +20,19 @@ COMBINED_SOURCE = "combined"
 
 class CombinedDataSource:
     """Reads the views through its own cursor whose search path is ``combined``, so ``SELECT * FROM "x"`` finds
-    the dataset ``x``. Queries are guarded like the files source's and share its limits, timeout and lock."""
+    the dataset ``x``. Queries are guarded like the files source's and share its limits, timeout and lock.
+
+    ``row_counts`` returns view name -> row count as cached when each dataset was saved or refreshed, so listing
+    the schema never counts rows under the shared lock. Without it, rows are counted (tests, tools)."""
 
     kind: Literal["file"] = "file"  # local DuckDB data, like uploads; the frontend knows "file" and "database"
     dialect = "duckdb"
 
-    def __init__(self, files: FileDataSource, name: str = COMBINED_SOURCE) -> None:
+    def __init__(self, files: FileDataSource, name: str = COMBINED_SOURCE,
+                 row_counts: Callable[[], Mapping[str, int | None]] | None = None) -> None:
         self.name = name
         self._files = files
+        self._row_counts = row_counts
         self.row_limit = files.row_limit
         self.max_limit = files.max_limit
         self.timeout_s = files.timeout_s
@@ -49,12 +55,22 @@ class CombinedDataSource:
             for t, c, dtype, nullable in cols:
                 if t in tables:
                     tables[t].columns.append(ColumnInfo(name=c, dtype=dtype, nullable=nullable == "YES"))
+            if self._row_counts is not None:
+                counts = self._row_counts()
+                for v, info in tables.items():
+                    info.row_count = counts.get(v)
+                return list(tables.values())
             for v, info in tables.items():
                 try:
                     info.row_count = self._cur.execute(f"SELECT count(*) FROM {ident(v, True).sql('duckdb')}").fetchall()[0][0]
                 except duckdb.Error:  # an input went missing: the view is broken, its rows unknown
                     info.row_count = None
         return list(tables.values())
+
+    @property
+    def files(self) -> FileDataSource:
+        """The files source whose DuckDB holds the views."""
+        return self._files
 
     def query(self, sql: str, limit: int | None = None) -> pd.DataFrame:
         """Run a guarded, read-only query returning ``limit`` rows (default ``row_limit``, capped at ``max_limit``)."""

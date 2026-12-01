@@ -100,6 +100,7 @@ class Session:
     kernel: Any = None
     kernel_user: str | None = None
     kernel_pool: KernelUserPool | None = None
+    combine: Any = None  # CombineService: the workspace's combined datasets (set when the session is built)
     internal_token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     last_active: datetime = field(default_factory=_now)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -226,6 +227,7 @@ class SessionManager:
                 s.sources[name] = self._open_source(name, cfg)
             except ConnectionFailed as e:
                 s.unavailable[name] = str(e)
+        self._restore_datasets(s)
         s.history, s.unloaded_messages = _load_history(row.id, self.store.load_messages(row.id))
         # Unloadable question rows simply stay in the table: questions are saved by upsert, never replace-all.
         s.questions, _ = _load_rows(row.id, "question", QuestionRecord, self.store.questions(row.id))
@@ -233,6 +235,16 @@ class SessionManager:
         for n, ins in enumerate(s.insights):
             ins.order = n
         return s
+
+    def _restore_datasets(self, s: Session) -> None:
+        """Attach the combined-dataset service, recreate missing views and register the ``combined`` source."""
+        from adsci.combine.service import CombineService
+
+        s.combine = CombineService(s, self.store)
+        try:
+            s.combine.restore()
+        except Exception:  # noqa: BLE001 - a broken dataset must never stop the workspace opening
+            log.exception("Workspace %s: combined datasets could not be restored", s.id)
 
     def _open_source(self, name: str, cfg: ConnectionConfig) -> SQLAlchemyDataSource:
         """Open a database source and check that it answers; raises ConnectionFailed (scrubbed) if not."""
@@ -334,7 +346,9 @@ class SessionManager:
             self.store.delete(new.id)
             shutil.rmtree(self._dir(new.id), ignore_errors=True)
             raise
-        return self.get(new.id)
+        copy = self.get(new.id)
+        copy.combine.gc()  # the copy keeps only the snapshots its own datasets read
+        return copy
 
     def close(self, wid: str) -> None:
         """Release the workspace's kernel and connections; its files and saved data stay."""

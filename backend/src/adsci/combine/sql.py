@@ -322,14 +322,32 @@ def _relation(side: exp.Expression, alias: str) -> exp.Expression:
     return exp.Subquery(this=side.copy(), alias=exp.TableAlias(this=exp.to_identifier(alias)))
 
 
-def _key_side(name: str, table: str, normalize: bool) -> exp.Expression:
+def _integer_text(c: exp.Expression) -> exp.Expression:
+    """A number as text, with integral values written as integers: 1.0 (an integer column that held a NULL,
+    read back as a float) becomes "1", so it matches the "1" of an integer or text column."""
+    integral = exp.and_(
+        exp.EQ(this=c.copy(), expression=exp.Anonymous(this="TRUNC", expressions=[c.copy()])),
+        exp.LT(this=exp.Abs(this=c.copy()), expression=exp.convert(10**15)),
+    )
+    return exp.Case(ifs=[exp.If(this=integral, true=_as_text(exp.cast(c.copy(), "bigint")))], default=_as_text(c.copy()))
+
+
+def key_expr(name: str, table: str, normalize: bool, kind: str | None = None) -> exp.Expression:
+    """A join key as compared: the column itself, or with ``normalize`` its trimmed lower-case text (numbers
+    written without a trailing ``.0``). ``kind`` is the column's recipe type."""
     c: exp.Expression = _col(name, True, table)
-    return exp.Lower(this=exp.Trim(this=_as_text(c))) if normalize else c
+    if not normalize:
+        return c
+    text = _integer_text(c) if kind == "number" else _as_text(c)
+    return exp.Lower(this=exp.Trim(this=text))
 
 
-def _join_select(recipe: Recipe, sides: list[exp.Expression], input_columns: list[list[str]], right_table: str) -> exp.Select:
+def _join_select(recipe: Recipe, sides: list[exp.Expression], input_columns: list[list[str]], right_table: str,
+                 input_types: list[dict[str, str]] | None) -> exp.Select:
+    ltypes, rtypes = input_types if input_types else ({}, {})
     on = exp.and_(*[
-        exp.EQ(this=_key_side(p.left, "l", recipe.normalize), expression=_key_side(p.right, "r", recipe.normalize))
+        exp.EQ(this=key_expr(p.left, "l", recipe.normalize, ltypes.get(p.left)),
+               expression=key_expr(p.right, "r", recipe.normalize, rtypes.get(p.right)))
         for p in recipe.keys
     ])
     kind = {"matches": "INNER", "left": "LEFT", "all": "FULL OUTER"}[recipe.keep]
@@ -338,7 +356,7 @@ def _join_select(recipe: Recipe, sides: list[exp.Expression], input_columns: lis
 
 
 def _stack_select(recipe: Recipe, sides: list[exp.Expression], input_columns: list[list[str]],
-                  input_types: list[dict[str, str]] | None) -> exp.Expression:
+                  input_types: list[dict[str, str]] | None, labels: list[str] | None) -> exp.Expression:
     per_input, out = _stack_names(input_columns)
     to_text = set(stack_conflicts(input_columns, input_types)) if input_types else set()
     arms: list[exp.Select] = []
@@ -347,7 +365,7 @@ def _stack_select(recipe: Recipe, sides: list[exp.Expression], input_columns: li
         for raw, name in mapping.items():
             e: exp.Expression = _col(raw, True, f"s{i}")
             cols.append(_alias(_as_text(e) if name in to_text else e, name))
-        cols.append(_alias(exp.Literal.string(_label(inp)), out[-1]))
+        cols.append(_alias(exp.Literal.string(labels[i] if labels else _label(inp)), out[-1]))
         arms.append(exp.select(*cols).from_(_relation(side, f"s{i}")))
     union: exp.Expression = arms[0]
     for arm in arms[1:]:
@@ -356,19 +374,26 @@ def _stack_select(recipe: Recipe, sides: list[exp.Expression], input_columns: li
     return exp.select(*[_col(name, True) for name in out]).from_(_relation(union, "u"))
 
 
-def view_sql(recipe: Recipe, sides: list[exp.Expression], input_columns: list[list[str]], right_table: str,
-             input_types: list[dict[str, str]] | None = None) -> str:
-    """``CREATE OR REPLACE VIEW combined."<slug>"`` joining or stacking ``sides`` (DuckDB tables or SELECTs).
+def combine_select(recipe: Recipe, sides: list[exp.Expression], input_columns: list[list[str]], right_table: str,
+                   input_types: list[dict[str, str]] | None = None, labels: list[str] | None = None) -> exp.Expression:
+    """The SELECT joining or stacking ``sides`` (DuckDB tables or SELECTs), without the view around it.
 
-    ``input_columns[i]`` are the columns of ``sides[i]``. For a stack, ``input_types`` (column ->
-    ``number|text|date|bool`` per input) marks columns whose type differs across inputs; those are cast to text.
+    ``input_columns[i]`` are the columns of ``sides[i]`` and ``input_types[i]`` their ``number|text|date|bool``
+    types: a stack casts columns whose type differs across inputs to text, and a normalized join compares numbers
+    without a trailing ``.0``. ``labels[i]`` is what a stack's ``source_table`` says for input ``i`` (by default
+    the table name, or the dataset id).
     """
     if len(sides) != len(recipe.inputs) or len(input_columns) != len(recipe.inputs):
         raise ValueError("view_sql needs one side and one column list per input.")
     if recipe.kind == "join":
-        body = _join_select(recipe, sides, input_columns, right_table)
-    else:
-        body = _stack_select(recipe, sides, input_columns, input_types)
+        return _join_select(recipe, sides, input_columns, right_table, input_types)
+    return _stack_select(recipe, sides, input_columns, input_types, labels)
+
+
+def view_sql(recipe: Recipe, sides: list[exp.Expression], input_columns: list[list[str]], right_table: str,
+             input_types: list[dict[str, str]] | None = None, labels: list[str] | None = None) -> str:
+    """``CREATE OR REPLACE VIEW combined."<slug>"`` over ``combine_select`` (see there for the arguments)."""
+    body = combine_select(recipe, sides, input_columns, right_table, input_types, labels)
     name = exp.Table(this=exp.to_identifier(dataset_slug(recipe.name), quoted=True),
                      db=exp.to_identifier(VIEW_SCHEMA))
     return exp.Create(this=name, kind="VIEW", replace=True, expression=body).sql(dialect="duckdb")

@@ -101,6 +101,8 @@ class Catalog(Protocol):
     def dataset_inputs(self, dataset_id: str) -> list[Ref]:
         """The inputs of a saved combined dataset (empty when unknown)."""
 
+    # Optional: ``label(ref) -> str`` names a ref in messages (a dataset's name rather than its id).
+
 
 def dataset_slug(name: str) -> str:
     return normalize_identifier(name)
@@ -118,7 +120,11 @@ def recipe_type(series: pd.Series) -> ColType:
     return "text"
 
 
-def _label(ref: Ref) -> str:
+def _label(ref: Ref, catalog: Catalog | None = None) -> str:
+    """How messages name a ref: the catalog's label when it has one (datasets by name), else the table or id."""
+    label = getattr(catalog, "label", None)
+    if label is not None:
+        return label(ref)
     return ref.table if isinstance(ref, TableRef) else ref.dataset
 
 
@@ -255,6 +261,13 @@ def _summarize_output(label: str, s: Summarize, cols: dict[str, str]) -> tuple[d
     return out, problems
 
 
+def output_types(inp: Input, cols: dict[str, str]) -> dict[str, str]:
+    """Column -> type of an input after its summary (its own columns when it isn't summarized)."""
+    if inp.summarize is None:
+        return dict(cols)
+    return _summarize_output("", inp.summarize, cols)[0]
+
+
 def _reaches(catalog: Catalog, start: str, target: str) -> bool:
     seen: set[str] = set()
     stack = [start]
@@ -277,7 +290,7 @@ def validate_recipe(recipe: Recipe, catalog: Catalog, self_id: str | None = None
     msgs: list[str] = []
     outputs: list[dict[str, str] | None] = []
     for inp in recipe.inputs:
-        label = _label(inp.ref)
+        label = _label(inp.ref, catalog)
         if self_id is not None and isinstance(inp.ref, DatasetRef) and _reaches(catalog, inp.ref.dataset, self_id):
             msg = "A combined dataset can't include itself"
             if msg not in msgs:
@@ -300,7 +313,7 @@ def validate_recipe(recipe: Recipe, catalog: Catalog, self_id: str | None = None
 
     if recipe.kind == "join" and len(recipe.inputs) == 2 and all(o is not None for o in outputs):
         left, right = outputs
-        lname, rname = _label(recipe.inputs[0].ref), _label(recipe.inputs[1].ref)
+        lname, rname = _label(recipe.inputs[0].ref, catalog), _label(recipe.inputs[1].ref, catalog)
         for pair in recipe.keys:
             missing = False
             for side, name, key in ((left, lname, pair.left), (right, rname, pair.right)):
