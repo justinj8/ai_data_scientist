@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime
 from typing import Any, Literal, Protocol
 
@@ -20,55 +21,60 @@ Agg = Literal["sum", "mean", "count", "min", "max"]
 MAX_IN_VALUES = 200
 
 
-class TableRef(BaseModel):
+class _Model(BaseModel):
+    """Recipes are saved, hashed and written by UI/LLM code: an unknown key is an error, never silently dropped."""
+
     model_config = ConfigDict(extra="forbid")
 
+
+class TableRef(_Model):
     source: str
     table: str
 
 
-class DatasetRef(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class DatasetRef(_Model):
     dataset: str
 
 
 Ref = TableRef | DatasetRef
 
 
-class Condition(BaseModel):
+Scalar = str | int | float | bool | None  # JSON scalars only, so a recipe round-trips through JSON unchanged
+
+
+class Condition(_Model):
     column: str
     op: Op
-    value: Any = None
+    value: Scalar | list[Scalar] = None
 
 
-class GroupKey(BaseModel):
+class GroupKey(_Model):
     column: str
     bucket: Bucket | None = None
 
 
-class Measure(BaseModel):
+class Measure(_Model):
     column: str
     agg: Agg
 
 
-class Summarize(BaseModel):
+class Summarize(_Model):
     by: list[GroupKey] = []
     measures: list[Measure] = []
 
 
-class Input(BaseModel):
+class Input(_Model):
     ref: Ref
     filter: list[Condition] = []
     summarize: Summarize | None = None
 
 
-class KeyPair(BaseModel):
+class KeyPair(_Model):
     left: str
     right: str
 
 
-class Recipe(BaseModel):
+class Recipe(_Model):
     name: str = Field(min_length=1, max_length=80)
     kind: Literal["join", "stack"]
     inputs: list[Input] = Field(min_length=2, max_length=8)
@@ -116,22 +122,47 @@ def _label(ref: Ref) -> str:
     return ref.table if isinstance(ref, TableRef) else ref.dataset
 
 
-def _is_number(v: Any) -> bool:
+_NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?")
+
+
+def parse_number(v: Any) -> float:
+    """A finite number from an int/float or a plain decimal string. Rejects bools, separators ("1,000", "1_000"), nan, inf."""
     if isinstance(v, bool):
-        return False
+        raise ValueError("not a number")
+    if isinstance(v, int | float):
+        out = float(v)
+    elif isinstance(v, str) and _NUMBER.fullmatch(v.strip()):
+        out = float(v.strip())
+    else:
+        raise ValueError("not a number")
+    if not math.isfinite(out):
+        raise ValueError("not a finite number")
+    return out
+
+
+def parse_iso_date(v: Any) -> date:
+    """The date of ``YYYY-MM-DD`` or a full ISO datetime. Rejects compact (20240101) and week (2024-W01-1) forms."""
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    if isinstance(v, str) and _ISO_DATE.fullmatch(v.strip()):
+        return date.fromisoformat(v.strip()[:10])  # ValueError for impossible dates
+    raise ValueError("not an ISO date")
+
+
+def _is_number(v: Any) -> bool:
     try:
-        return math.isfinite(float(v))
-    except (TypeError, ValueError):
+        parse_number(v)
+        return True
+    except ValueError:
         return False
 
 
 def _is_iso_date(v: Any) -> bool:
-    if isinstance(v, datetime | date):
-        return True
-    if not isinstance(v, str):
-        return False
     try:
-        datetime.fromisoformat(v.strip())
+        parse_iso_date(v)
         return True
     except ValueError:
         return False
@@ -144,6 +175,13 @@ def _is_bool(v: Any) -> bool:
 _PARSES = {"number": _is_number, "date": _is_iso_date, "bool": _is_bool, "text": lambda v: isinstance(v, str)}
 _PARSE_HINT = {"number": "a number", "date": "a date like 2025-01-31", "bool": "true or false", "text": "text"}
 _ORDERED_OPS = {">", ">=", "<", "<=", "between"}
+
+
+def _bad_value(where: str, ctype: str, values: list, hint: str, prefix: str) -> list[str]:
+    msg = f"{where}: {prefix} {hint}."
+    if ctype == "number" and any(isinstance(v, str) and re.fullmatch(r"[+-]?[\d,_ ]+(\.\d+)?", v.strip()) for v in values):
+        msg += " Use 1000 without separators."
+    return [msg]
 
 
 def _check_condition(label: str, cond: Condition, cols: dict[str, str]) -> list[str]:
@@ -162,14 +200,14 @@ def _check_condition(label: str, cond: Condition, cols: dict[str, str]) -> list[
     if op == "between":
         if not isinstance(value, list | tuple) or len(value) != 2:
             return [f"{where}: between needs two values."]
-        return [] if all(parses(v) for v in value) else [f"{where}: both values must be {hint}."]
+        return [] if all(parses(v) for v in value) else _bad_value(where, ctype, list(value), hint, "both values must be")
     if op == "in":
         if not isinstance(value, list | tuple) or not 1 <= len(value) <= MAX_IN_VALUES:
             return [f"{where}: in needs 1 to {MAX_IN_VALUES} values."]
-        return [] if all(parses(v) for v in value) else [f"{where}: every value must be {hint}."]
-    if value is None or isinstance(value, list | tuple | dict):
+        return [] if all(parses(v) for v in value) else _bad_value(where, ctype, list(value), hint, "every value must be")
+    if value is None or isinstance(value, list | tuple):
         return [f"{where}: {op} needs one value."]
-    return [] if parses(value) else [f"{where}: {value!r} isn't {hint}."]
+    return [] if parses(value) else _bad_value(where, ctype, [value], hint, f"{value!r} isn't")
 
 
 def _output_name(key: GroupKey) -> str:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -17,6 +18,8 @@ from adsci.combine.recipe import (
     Summarize,
     TableRef,
     dataset_slug,
+    parse_iso_date,
+    parse_number,
     recipe_type,
     validate_recipe,
 )
@@ -118,41 +121,91 @@ def test_missing_input_and_cycle(catalog):
     assert validate_recipe(ok, catalog, self_id="D9") == []
 
 
+def has(msgs, text):
+    return any(text in m for m in msgs)
+
+
 def test_filter_validation(catalog):
-    msgs = validate_recipe(with_filter(cond("order_date", "between", ["2024-01-01"])), catalog)
-    assert any("between needs two values" in m for m in msgs)
-    assert validate_recipe(with_filter(cond("region", "in", ["West"] * 201)), catalog)  # over 200
-    assert validate_recipe(with_filter(cond("region", "in", ["West"] * 200)), catalog) == []
-    assert validate_recipe(with_filter(cond("region", "in", [])), catalog)
-    assert validate_recipe(with_filter(cond("order_date", "between", ["2024-01-01", "2024-06-30"])), catalog) == []
-    assert any("not found" in m for m in validate_recipe(with_filter(cond("nope", "=", 1)), catalog))
-    assert validate_recipe(with_filter(cond("revenue", ">", "abc")), catalog)  # not a number
-    assert validate_recipe(with_filter(cond("revenue", ">", "12.5")), catalog) == []
-    assert validate_recipe(with_filter(cond("order_date", ">=", "01/02/2024")), catalog)  # not ISO
-    assert validate_recipe(with_filter(cond("region", ">", "A")), catalog)  # text can't compare
-    assert validate_recipe(with_filter(cond("revenue", "contains", "1")), catalog)  # number can't contain
-    assert validate_recipe(with_filter(cond("region", "contains", "We")), catalog) == []
-    assert validate_recipe(with_filter(cond("region", "is_empty")), catalog) == []
-    assert validate_recipe(with_filter(cond("region", "is_empty", "x")), catalog)  # takes no value
-    assert validate_recipe(with_filter(cond("region", "=")), catalog)  # needs a value
-    assert validate_recipe(with_filter(cond("promo", "=", True)), catalog) == []
+    f = lambda c: validate_recipe(with_filter(c), catalog)  # noqa: E731
+    assert has(f(cond("order_date", "between", ["2024-01-01"])), "between needs two values")
+    assert has(f(cond("region", "in", ["West"] * 201)), "in needs 1 to 200 values")
+    assert f(cond("region", "in", ["West"] * 200)) == []
+    assert has(f(cond("region", "in", [])), "in needs 1 to 200 values")
+    assert f(cond("order_date", "between", ["2024-01-01", "2024-06-30"])) == []
+    assert has(f(cond("nope", "=", 1)), "Column nope not found in orders")
+    assert has(f(cond("revenue", ">", "abc")), "isn't a number")
+    assert f(cond("revenue", ">", "12.5")) == []
+    assert has(f(cond("revenue", ">", "1,000")), "Use 1000 without separators.")
+    assert has(f(cond("revenue", ">", "1_000")), "isn't a number")
+    assert has(f(cond("revenue", ">", "nan")), "isn't a number")
+    assert has(f(cond("order_date", ">=", "01/02/2024")), "isn't a date")
+    assert has(f(cond("order_date", ">=", "20240101")), "isn't a date")
+    assert has(f(cond("order_date", ">=", "2024-W01-1")), "isn't a date")
+    assert has(f(cond("order_date", ">=", "2024-02-30")), "isn't a date")
+    assert f(cond("order_date", ">=", "2024-01-31T10:30:00Z")) == []
+    assert has(f(cond("region", ">", "A")), "doesn't apply")
+    assert has(f(cond("revenue", "contains", "1")), "only works on text")
+    assert f(cond("region", "contains", "We")) == []
+    assert f(cond("region", "is_empty")) == []
+    assert has(f(cond("region", "is_empty", "x")), "takes no value")
+    assert has(f(cond("region", "=")), "needs one value")
+    assert f(cond("promo", "=", True)) == []
 
 
 def test_summarize_validation(catalog):
     def summ(by, measures):
         s = Summarize(by=[GroupKey(column=c, bucket=b) for c, b in by], measures=[Measure(column=c, agg=a) for c, a in measures])
-        return Recipe(name="r", kind="stack", inputs=[Input(ref=T("orders"), summarize=s), Input(ref=T("orders"))])
+        return validate_recipe(Recipe(name="r", kind="stack", inputs=[Input(ref=T("orders"), summarize=s), Input(ref=T("orders"))]), catalog)
 
-    assert validate_recipe(summ([("order_date", "month"), ("region", None)], [("revenue", "sum"), ("order_id", "count")]), catalog) == []
-    assert any("not found" in m for m in validate_recipe(summ([("zip", None)], [("revenue", "sum")]), catalog))
-    assert validate_recipe(summ([("region", "month")], [("revenue", "sum")]), catalog)  # bucket needs a date
-    assert validate_recipe(summ([("region", None)], [("region", "sum")]), catalog)  # sum of text
-    assert validate_recipe(summ([("region", None)], [("order_date", "mean")]), catalog)
-    assert validate_recipe(summ([("region", None)], [("order_date", "max")]), catalog) == []
-    assert validate_recipe(summ([("region", None)], [("region", "min")]), catalog)  # min of text
-    assert validate_recipe(summ([("region", None)], [("region", "count")]), catalog) == []
-    assert validate_recipe(summ([], []), catalog)  # nothing to summarize
-    assert validate_recipe(summ([("region", None)], [("revenue", "sum"), ("revenue", "sum")]), catalog)  # clash
+    assert summ([("order_date", "month"), ("region", None)], [("revenue", "sum"), ("order_id", "count")]) == []
+    assert has(summ([("zip", None)], [("revenue", "sum")]), "Column zip not found")
+    assert has(summ([("region", "month")], [("revenue", "sum")]), "isn't a date")
+    assert has(summ([("region", None)], [("region", "sum")]), "can't use sum")
+    assert has(summ([("region", None)], [("order_date", "mean")]), "can't use mean")
+    assert summ([("region", None)], [("order_date", "max")]) == []
+    assert has(summ([("region", None)], [("region", "min")]), "can't use min")
+    assert summ([("region", None)], [("region", "count")]) == []
+    assert has(summ([], []), "needs a group or a measure")
+    assert has(summ([("region", None)], [("revenue", "sum"), ("revenue", "sum")]), "revenue twice")
+
+
+def test_unknown_keys_are_rejected():
+    inp = {"ref": {"source": "files", "table": "a"}}
+    base = {"name": "r", "kind": "stack", "inputs": [inp, inp]}
+    for bad in (
+        {**base, "inputs": [{**inp, "filters": []}, inp]},
+        {**base, "inputs": [{**inp, "summarise": {"by": []}}, inp]},
+        {**base, "inputs": [{**inp, "filter": [{"column": "a", "op": "=", "val": 1}]}, inp]},
+        {**base, "inputs": [{**inp, "summarize": {"by": [{"column": "a", "bucket": None, "x": 1}]}}, inp]},
+        {**base, "inputs": [{**inp, "summarize": {"measures": [{"column": "a", "agg": "sum", "x": 1}]}}, inp]},
+        {**base, "keep_all": True},
+        {"name": "r", "kind": "join", "inputs": [inp, inp], "keys": [{"left": "a", "right": "b", "x": 1}]},
+    ):
+        with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+            Recipe.model_validate(bad)
+
+
+def test_condition_values_are_json_scalars_and_round_trip():
+    for good in (None, "a", 1, 2.5, True, ["a", 1, None]):
+        c = Condition(column="a", op="in", value=good)
+        assert Condition.model_validate_json(c.model_dump_json()) == c
+        assert c.value == good and type(c.value) is type(good)
+    for bad in ({"a": 1}, [["a"]], object()):
+        with pytest.raises(ValidationError):
+            Condition(column="a", op="=", value=bad)
+
+
+def test_shared_parsers():
+    assert parse_number("1.5") == 1.5 and parse_number(3) == 3.0 and parse_number(" -2e3 ") == -2000.0
+    for bad in ("1_000", "1,000", "nan", "inf", "", True, None, "0x10"):
+        with pytest.raises(ValueError):
+            parse_number(bad)
+    assert parse_iso_date("2024-01-31") == date(2024, 1, 31)
+    assert parse_iso_date("2024-01-31T23:59:59+02:00") == date(2024, 1, 31)
+    assert parse_iso_date("2024-01-31 10:00") == date(2024, 1, 31)
+    for bad in ("20240101", "2024-W01-1", "2024-02-30", "01/02/2024", "2024-01", 20240101, None):
+        with pytest.raises(ValueError):
+            parse_iso_date(bad)
 
 
 def join_summarized(left, by, measures, right, keys):
