@@ -1,14 +1,17 @@
-import { lazy, type ComponentType } from "react";
+import type { ComponentType } from "react";
+import { lazyRetry } from "../ui/lazyRetry";
 import type { View } from "../state/workspaces";
 
 export type ViewProps = { wid: string; openSettings: () => void };
 export type ViewComponents = Record<View, ComponentType<ViewProps>>;
 
+const VIEW_FAILED = { message: "Couldn't load this view.", reload: true };
+
 /** Each view loads on first use. */
 export const DEFAULT_VIEWS: ViewComponents = {
-  briefing: lazy(() => import("../views/briefing/BriefingView")),
-  ask: lazy(() => import("../views/ask/AskView")),
-  board: lazy(() => import("../views/board/BoardView")),
+  briefing: lazyRetry(() => import("../views/briefing/BriefingView"), VIEW_FAILED),
+  ask: lazyRetry(() => import("../views/ask/AskView"), VIEW_FAILED),
+  board: lazyRetry(() => import("../views/board/BoardView"), VIEW_FAILED),
 };
 
 export const VIEW_ORDER: readonly View[] = ["briefing", "ask", "board"];

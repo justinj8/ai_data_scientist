@@ -1,6 +1,7 @@
 import type * as PlotlyTypes from "plotly.js-dist-min";
 import { useEffect, useRef, useState } from "react";
 import type { PlotlyFigure } from "../api/types";
+import { Button } from "../ui/Button";
 import { Shimmer } from "../ui/Shimmer";
 
 type PlotlyApi = (typeof import("plotly.js-dist-min"))["default"];
@@ -41,12 +42,18 @@ function cssVar(name: string): string {
 export function PlotlyChart({ figure, height = 320 }: { figure: PlotlyFigure; height?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     let cancelled = false;
     let api: PlotlyApi | undefined;
+    const fail = (error: unknown) => {
+      console.error("Couldn't draw the chart", error);
+      if (!cancelled) setFailed(true);
+    };
     const draw = () => {
       if (!api) return;
       const secondary = cssVar("--secondary");
@@ -68,11 +75,13 @@ export function PlotlyChart({ figure, height = 320 }: { figure: PlotlyFigure; he
           ? { ...(figure.layout.title as object), font: { size: 13, color: cssVar("--label") }, x: 0, xanchor: "left" }
           : undefined,
       };
-      void api.react(el, recolor(figure.data) as PlotlyTypes.Data[], layout as Partial<PlotlyTypes.Layout>, {
-        responsive: true,
-        displaylogo: false,
-        modeBarButtonsToRemove: ["lasso2d", "select2d"],
-      });
+      Promise.resolve(
+        api.react(el, recolor(figure.data) as PlotlyTypes.Data[], layout as Partial<PlotlyTypes.Layout>, {
+          responsive: true,
+          displaylogo: false,
+          modeBarButtonsToRemove: ["lasso2d", "select2d"],
+        }),
+      ).catch(fail);
     };
     void loadPlotly().then(
       (loaded) => {
@@ -81,8 +90,9 @@ export function PlotlyChart({ figure, height = 320 }: { figure: PlotlyFigure; he
         setReady(true);
         draw();
       },
-      () => {
-        if (!cancelled) setReady(true); // drop the placeholder; the chart area stays empty
+      (error) => {
+        fail(error);
+        if (!cancelled) setReady(true);
       },
     );
     const observer = new MutationObserver(draw); // re-theme on a light/dark switch
@@ -99,7 +109,25 @@ export function PlotlyChart({ figure, height = 320 }: { figure: PlotlyFigure; he
       scheme?.removeEventListener?.("change", onScheme);
       api?.purge(el);
     };
-  }, [figure, height]);
+  }, [figure, height, attempt]);
+
+  if (failed) {
+    return (
+      <div role="alert" className="flex items-center gap-3 py-6" style={{ minHeight: height }}>
+        <p className="t-callout text-secondary">Couldn't load the chart.</p>
+        <Button
+          size="sm"
+          onClick={() => {
+            setFailed(false);
+            setReady(false);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          Retry
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <>

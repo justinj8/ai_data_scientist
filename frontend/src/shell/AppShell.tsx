@@ -1,10 +1,11 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { motion } from "motion/react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { isMac, isPaletteShortcut, openPalette } from "../palette/openPalette";
 import { PaletteHost } from "../palette/PaletteHost";
 import { useWorkspaceStore, useWorkspaceStoreApi, type View } from "../state/workspaces";
+import { lazyRetry } from "../ui/lazyRetry";
 import { fadeSlide, useReducedMotionSafe } from "../ui/motion";
 import { Shimmer } from "../ui/Shimmer";
 import { Sidebar } from "./Sidebar";
@@ -13,8 +14,15 @@ import { DEFAULT_VIEWS, PANEL_ID, tabId, VIEW_ORDER, type ViewComponents } from 
 
 // Overlays load the first time they are needed, then stay mounted so their open/close animations and focus
 // hand-back behave as before. (The palette's lazy loading lives in PaletteHost.)
-const SettingsDialog = lazy(() => import("../features/settings/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
-const TableInspector = lazy(() => import("../inspector/TableInspector").then((m) => ({ default: m.TableInspector })));
+const OVERLAY_FAILED = "fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-card bg-raised px-4 py-3 shadow-float";
+const SettingsDialog = lazyRetry<{ open: boolean; onClose: () => void }>(() => import("../features/settings/SettingsDialog").then((m) => ({ default: m.SettingsDialog })), {
+  message: "Couldn't load settings.",
+  className: OVERLAY_FAILED,
+});
+const TableInspector = lazyRetry<{ wid: string }>(() => import("../inspector/TableInspector").then((m) => ({ default: m.TableInspector })), {
+  message: "Couldn't load the table inspector.",
+  className: OVERLAY_FAILED,
+});
 
 export type { ViewComponents, ViewProps } from "./views";
 

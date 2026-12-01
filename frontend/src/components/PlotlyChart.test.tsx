@@ -1,4 +1,5 @@
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const react = vi.fn();
@@ -97,4 +98,32 @@ test("downloadChartPng goes through the same cached loader", async () => {
   await downloadChartPng(el, "Sales");
   expect(downloadImage).toHaveBeenCalledWith(el.firstElementChild, expect.objectContaining({ format: "png", filename: "Sales" }));
   expect(spy).toHaveBeenCalledTimes(1);
+});
+
+test("a failed load shows a message and Retry loads the chart", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  let fail = true;
+  vi.doMock("plotly.js-dist-min", () => {
+    if (fail) throw new Error("chunk gone");
+    return { default: { react, purge, downloadImage } };
+  });
+  const { PlotlyChart } = await import("./PlotlyChart");
+  render(<PlotlyChart figure={figure} />);
+  expect(await screen.findByText("Couldn't load the chart.")).toBeInTheDocument();
+  expect(log).toHaveBeenCalled();
+  expect(react).not.toHaveBeenCalled();
+  fail = false;
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText("Couldn't load the chart.")).toBeNull();
+  log.mockRestore();
+});
+
+test("a rejected Plotly.react shows the same message", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  react.mockRejectedValueOnce(new Error("bad figure"));
+  const { PlotlyChart } = await import("./PlotlyChart");
+  render(<PlotlyChart figure={figure} />);
+  expect(await screen.findByText("Couldn't load the chart.")).toBeInTheDocument();
+  log.mockRestore();
 });

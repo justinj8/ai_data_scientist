@@ -1,7 +1,20 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { lazyRetry } from "../ui/lazyRetry";
 import { onOpenPalette } from "./openPalette";
 
-const CommandPalette = lazy(() => import("./CommandPalette").then((m) => ({ default: m.CommandPalette })));
+let failed = false; // the chunk rejected; the next open request tries again
+
+type PaletteProps = { wid: string; onOpenSettings: () => void; openOnMount?: boolean };
+const CommandPalette = lazyRetry<PaletteProps>(() => import("./CommandPalette").then((m) => ({ default: m.CommandPalette })), {
+  message: "Couldn't load the command palette.",
+  className: "fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-card bg-raised px-4 py-3 shadow-float",
+  onError: () => {
+    failed = true;
+  },
+  onRetry: () => {
+    failed = false;
+  },
+});
 
 /**
  * The always-mounted stand-in for the command palette. The palette itself (cmdk, fuzzy search, the workspace
@@ -12,10 +25,18 @@ const CommandPalette = lazy(() => import("./CommandPalette").then((m) => ({ defa
 export function PaletteHost({ wid, onOpenSettings }: { wid: string; onOpenSettings: () => void }) {
   const [loaded, setLoaded] = useState(false);
   const requested = useRef(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(
     () =>
       onOpenPalette(() => {
+        if (failed) {
+          // The chunk failed earlier: start over with a fresh import and open when it arrives.
+          failed = false;
+          CommandPalette.reset();
+          setAttempt((n) => n + 1);
+          return;
+        }
         if (requested.current) return; // the palette is mounted, or on its way and will open itself
         requested.current = true;
         setLoaded(true);
@@ -26,7 +47,7 @@ export function PaletteHost({ wid, onOpenSettings }: { wid: string; onOpenSettin
   if (!loaded) return null;
   return (
     <Suspense fallback={null}>
-      <CommandPalette wid={wid} onOpenSettings={onOpenSettings} openOnMount />
+      <CommandPalette key={attempt} wid={wid} onOpenSettings={onOpenSettings} openOnMount />
     </Suspense>
   );
 }

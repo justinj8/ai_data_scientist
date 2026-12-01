@@ -60,3 +60,23 @@ test("Escape hands focus back to where it was, and the next request reopens the 
   act(() => void openPalette());
   expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
 });
+
+test("a palette chunk that fails to load can be retried with the next request", SLOW, async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.resetModules();
+  let fail = true;
+  vi.doMock("./CommandPalette", () => {
+    if (fail) throw new Error("stale chunk");
+    return { CommandPalette: () => <div role="dialog" aria-label="Command palette" /> };
+  });
+  const { PaletteHost: Host } = await import("./PaletteHost");
+  const { openPalette: open } = await import("./openPalette");
+  render(<Host wid="W1" onOpenSettings={() => {}} />);
+  act(() => void open());
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the command palette.");
+  fail = false;
+  act(() => void open());
+  expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+  log.mockRestore();
+  vi.doUnmock("./CommandPalette");
+});
