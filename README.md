@@ -4,7 +4,7 @@ Ask questions about your data in plain English. An agent plans the analysis, run
 and machine-learning models, **checks every number in its answer against the results**, and shows each step's
 code so you can verify it.
 
-> Screenshot / demo GIF: `docs/screenshots/` (see [docs/demo-script.md](docs/demo-script.md) for recording one).
+See [Screenshots](#screenshots) below, and [docs/demo-script.md](docs/demo-script.md) for a walkthrough.
 
 ## What it does
 
@@ -24,8 +24,25 @@ code so you can verify it.
   | `forecast` | Time-series forecasting | Seasonality detection, ETS vs SARIMA chosen by rolling-origin backtest against a seasonal-naive baseline, 95% intervals |
   | `detect_anomalies` | Unusual days or rows | STL residual robust z-scores, or Isolation Forest with contributing features |
   | `segment` | Customer/record segments | k-means with k chosen by silhouette, profiles of what distinguishes each segment |
+  | `ab_test` | Experiment readout | Sample ratio mismatch check, power and minimum detectable effect, lift with a confidence interval |
+  | `cohort_retention` | Retention by signup cohort | Cohort matrix and retention curves |
+  | `what_if` | Scenario on a fitted model | Reports a model prediction, not a causal estimate |
   | `run_sql`, `run_python`, `create_chart` | Anything else | Read-only SQL guard; a stateful Jupyter kernel |
 
+- **A briefing when you load data:** the app profiles your tables and writes a short list of findings, each with
+  a chart. The numbers in a finding are computed in code, not by a model. If a model is configured, it can
+  reword the findings, and its wording is checked against the computed numbers. With no API key you still get
+  the full briefing in plain template wording.
+- **Streaming Ask:** answers stream in as they are written. Each answer leads with a headline, and a
+  **How I got this** section shows the plan, the SQL or Python, and the tool results behind it.
+- **A Board you keep:** pin charts, tables and findings, drag to reorder (or use the keyboard), and export the
+  board as a notebook or a Markdown report.
+- **Saved workspaces:** each workspace keeps its data sources, briefing, chat history and board in a local SQLite
+  store, so they come back after a restart. Database passwords are stored encrypted.
+- **More analyses:** an A/B test readout (sample ratio mismatch check, power, minimum detectable effect),
+  cohort retention, and what-if scenarios. A what-if result is a model prediction, not a causal estimate.
+- **Mac-style interface:** a ⌘K command palette, a table inspector with virtualized tables, toasts, and light
+  and dark themes that follow your system.
 - **Verified answers:** every number in an answer must appear in a tool result (at the precision shown), and a
   reviewer pass checks for causal over-reach, ignored assumptions and small samples. Problems trigger one revision;
   the answer is stamped *Verified* or *Needs review*.
@@ -40,8 +57,9 @@ Requires Docker.
 docker compose up --build
 ```
 
-Open http://127.0.0.1:8000, add a key (or sign in with ChatGPT) under **Settings**, then click **Load sample data**
-and try a suggested question. A demo Postgres database with the same data runs alongside: connect to it from the
+Open http://127.0.0.1:8000 and click **Load sample data**. The briefing appears with no key needed. To use Ask,
+add a key (or sign in with ChatGPT) under **Settings**, then try a suggested question. Workspaces are saved in
+the `adsci-data` volume, so they survive `docker compose restart app`. A demo Postgres database with the same data runs alongside: connect to it from the
 app with host `postgres`, port `5432`, database `retail`, user `analyst`, password `analyst` (read-only).
 
 Keys can also go in a `.env` file (copy `.env.example`).
@@ -50,19 +68,26 @@ Keys can also go in a `.env` file (copy `.env.example`).
 
 ```mermaid
 flowchart LR
-  UI["React dashboard<br/>data panel · analysis log · board"] -- "question (SSE stream back)" --> API[FastAPI]
+  UI["React app<br/>briefing · ask · board"] -- "question (SSE stream back)" --> API["FastAPI<br/>/api/workspaces"]
+  API <--> Store["SQLite workspace store"]
+  API --> Brief["Briefing<br/>facts in code · optional AI wording"]
   API --> Orch["Agent loop<br/>plan → tool calls → answer"]
   Orch <--> LLM["Provider adapters<br/>Anthropic · OpenAI · xAI"]
-  Orch --> Tools["Tool registry<br/>profile · stats · model · forecast · anomalies · segment · SQL · Python · chart"]
+  Orch --> Tools["Tool registry<br/>profile · stats · model · forecast · anomalies · segment · A/B · cohorts · what-if · SQL · Python · chart"]
   Tools --> Data["Data sources<br/>DuckDB (files) · SQLAlchemy (6 databases)"]
   Tools --> Kernel["Jupyter kernel per session"]
   Kernel -- "sql() over localhost, token-protected" --> API
   Orch --> Verify["Verifier<br/>numeric grounding + critic"]
 ```
 
+- **Briefing** (`backend/src/adsci/briefing/`): findings and their numbers are computed in code. If a model is
+  configured and "Write briefing with AI" is on in Settings, it rewrites the wording, and each rewrite is checked
+  against the computed numbers; a rewrite that fails the check falls back to the template text.
+- **Workspaces** (`backend/src/adsci/app/store.py`): a SQLite store holds each workspace's sources, briefing,
+  chat history and board. Database passwords are encrypted with the same key as other credentials.
 - **Agent loop** (`backend/src/adsci/agent/orchestrator.py`): a hand-written tool-use loop over a
   provider-neutral message format, so the same conversation can continue on a different model. It streams
-  `plan`, `step_start`, `step_output`, `answer`, `verification` and `usage` events to the UI. Steps are capped
+  `plan`, `step_start`, `step_output`, `answer_start`, `answer`, `verification` and `usage` events to the UI. Steps are capped
   (12 by default), and tool errors go back to the model so it can fix its own SQL or code.
 - **Provider adapters** (`backend/src/adsci/llm/`): Anthropic Messages API and the OpenAI-compatible Responses
   API (OpenAI and xAI). Claude's thinking blocks and OpenAI's encrypted reasoning items are replayed unchanged
@@ -81,6 +106,17 @@ flowchart LR
   have side effects (`OPENQUERY`, `EXTERNAL_QUERY`, `query_to_xml`, `SYSTEM$…`, `pg_terminate_backend`, …), but
   a parser can't know every vendor function. A read-only login is the real guarantee, especially on SQL Server,
   which has no read-only session mode.
+
+## Screenshots
+
+<!-- Screenshots are added by the maintainer; these files do not exist yet. -->
+
+| | |
+|---|---|
+| ![Briefing](docs/screenshots/v2-briefing.png) | ![Ask](docs/screenshots/v2-ask.png) |
+| Briefing: findings computed from the data | Ask: a streamed answer with "How I got this" |
+| ![Board](docs/screenshots/v2-board.png) | ![Dark theme](docs/screenshots/v2-dark.png) |
+| Board: pinned results, reorderable and exportable | Dark theme |
 
 ## Models and credentials
 
@@ -114,7 +150,7 @@ uv run --project backend adsci                            # API on :8000
 npm --prefix frontend install && npm --prefix frontend run dev   # UI on :5173
 ```
 
-Tests: `cd backend && uv run pytest` (about 250 tests; set `ADSCI_TEST_PG_URL` to include the live Postgres test) and
+Tests: `cd backend && uv run pytest` (463 tests, 1 skipped; set `ADSCI_TEST_PG_URL` to include the live Postgres test) and
 `cd frontend && npx vitest run`.
 
 ```
@@ -138,7 +174,16 @@ evals/        evaluation questions and results
   hardened sandbox: it has network access. When you run natively (`uv run adsci`) it runs as your user and can
   read anything you can, including the app's credential store, so prefer Docker for anything but development.
   For a public deployment, run each session's kernel in its own container or a service like E2B.
-- Built for a single local user: no accounts, and sessions live in memory.
+- Built for a single local user: no accounts or sign-in.
+- **Python kernel variables are not restored after a restart.** Workspaces, data, briefings, chats and the board
+  come back, but a variable you created in a Python step is gone until you re-run that step. The agent is told
+  when its kernel is new.
+- **Database connections reopen from saved settings.** If a password has changed since, the source shows as
+  "Unavailable" until you use **Reconnect**.
+- **AI wording is checked for numbers only.** The check confirms that every number in the reworded text matches a
+  computed value. It does not judge whether the sentence around the number is a fair reading.
+- **Very large tables are briefed from their first 200,000 rows.** Findings say so when this applies.
+- **What-if results are model predictions, not causal estimates.**
 
 ## License
 
