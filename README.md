@@ -4,8 +4,6 @@ Ask questions about your data in plain English. An agent plans the analysis, run
 and machine-learning models, **checks every number in its answer against the results**, and shows each step's
 code so you can verify it.
 
-> Screenshot / demo GIF: `docs/screenshots/` (see [docs/demo-script.md](docs/demo-script.md) for recording one).
-
 ## What it does
 
 - **Bring your data:** upload CSV or Excel files (each sheet becomes a table), or connect live databases:
