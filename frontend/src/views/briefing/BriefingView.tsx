@@ -15,11 +15,13 @@ import { FindingSheet } from "./FindingSheet";
 import {
   briefingPhase,
   dataSignature,
+  EMPTY_POLL_LIMIT_MS,
   FIRST_FINDINGS,
   hasData,
   moreLabel,
   POLL_MS,
   shouldPoll,
+  STALLED_MESSAGE,
   visibleFindings,
 } from "./briefingState";
 
@@ -34,13 +36,25 @@ export default function BriefingView({ wid }: ViewProps) {
   const sources = schema.data?.sources;
   const withData = sources ? hasData(sources) : false;
 
+  // "empty" with data means a build should be starting; if it stays empty past the limit, stop polling.
+  const [stalled, setStalled] = useState(false);
+  const [attempt, setAttempt] = useState(0); // restarts the limit after Try again
   const status = useQuery({
     queryKey: ["briefing", wid],
     queryFn: () => api.getBriefing(wid),
     enabled: withData,
     // GET schedules a build itself; poll while it runs (or is about to).
-    refetchInterval: (q) => (shouldPoll(q.state.data, true) ? POLL_MS : false),
+    refetchInterval: (q) => (shouldPoll(q.state.data, true, stalled) ? POLL_MS : false),
   });
+  const waitingToStart = withData && status.data?.state === "empty";
+  useEffect(() => {
+    if (!waitingToStart) return;
+    const timer = setTimeout(() => setStalled(true), EMPTY_POLL_LIMIT_MS);
+    return () => {
+      clearTimeout(timer);
+      setStalled(false); // the wait ended (a build started, the data changed) or Try again restarted it
+    };
+  }, [waitingToStart, attempt]);
 
   // Any data change (upload, sample, connect, remove, reconnect, row counts) makes the briefing stale.
   const signature = sources ? dataSignature(sources) : null;
@@ -55,7 +69,10 @@ export default function BriefingView({ wid }: ViewProps) {
 
   const regenerate = useMutation({
     mutationFn: () => api.regenerateBriefing(wid),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["briefing", wid] }),
+    onSuccess: () => {
+      setAttempt((n) => n + 1);
+      return qc.invalidateQueries({ queryKey: ["briefing", wid] });
+    },
   });
 
   const ask = () => void openPalette();
@@ -70,7 +87,7 @@ export default function BriefingView({ wid }: ViewProps) {
   };
 
   const fetchError = schema.error ?? status.error;
-  const phase = fetchError ? "error" : briefingPhase(status.data, withData);
+  const phase = fetchError ? "error" : briefingPhase(status.data, withData, stalled);
 
   switch (phase) {
     case "nodata":
@@ -82,7 +99,11 @@ export default function BriefingView({ wid }: ViewProps) {
         <Page>
           <Hero
             title="Couldn't write the briefing"
-            subtitle={fetchError?.message ?? status.data?.error ?? "The briefing stopped before it finished."}
+            subtitle={
+              fetchError?.message ??
+              status.data?.error ??
+              (stalled ? STALLED_MESSAGE : "The briefing stopped before it finished. Try again.")
+            }
           />
           <div className="mt-6 flex flex-col items-center gap-2">
             <Button variant="primary" onClick={retry} disabled={regenerate.isPending}>

@@ -45,7 +45,7 @@ export function FindingSheet({ wid, finding, onClose }: { wid: string; finding: 
     onClose();
   };
 
-  const rows = finding ? metricRows(finding.metrics) : [];
+  const rows = finding ? metricRows(finding) : [];
   const isPinned = finding ? pinned.has(finding.id) : false;
   const pinning = pin.isPending && pin.variables?.id === finding?.id;
 

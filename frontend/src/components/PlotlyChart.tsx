@@ -17,19 +17,25 @@ function loadPlotly(): Promise<PlotlyApi> {
   return plotly;
 }
 
-const COLORWAY = ["#0F7C86", "#4C51BF", "#C98A1B", "#C2416B", "#5B6B7F", "#2E7D4F", "#8B5CF6", "#D97706"];
+// Accent first, then calm system hues; each is a theme token (--chart-2 … --chart-8) so dark mode gets its own.
+const CHART_TOKENS = ["--accent", "--chart-2", "--chart-3", "--chart-4", "--chart-5", "--chart-6", "--chart-7", "--chart-8"];
+const LIGHT_FALLBACK = ["#0071e3", "#5856d6", "#30b0c7", "#ff9500", "#af52de", "#34c759", "#ff2d55", "#8e8e93"];
+
+function colorway(): string[] {
+  return CHART_TOKENS.map((name, i) => cssVar(name) || LIGHT_FALLBACK[i]);
+}
 
 // Plotly Express hard-codes its default palette into each trace; map it onto ours.
 const PLOTLY_DEFAULTS = ["#636efa", "#ef553b", "#00cc96", "#ab63fa", "#ffa15a", "#19d3f3", "#ff6692", "#b6e880"];
 
-function recolor<T>(value: T): T {
+function recolor<T>(value: T, colors: string[]): T {
   if (typeof value === "string") {
     const i = PLOTLY_DEFAULTS.indexOf(value.toLowerCase());
-    return (i === -1 ? value : COLORWAY[i % COLORWAY.length]) as T;
+    return (i === -1 ? value : colors[i % colors.length]) as T;
   }
-  if (Array.isArray(value)) return value.map(recolor) as T;
+  if (Array.isArray(value)) return value.map((v) => recolor(v, colors)) as T;
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, recolor(v)])) as T;
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, recolor(v, colors)])) as T;
   }
   return value;
 }
@@ -58,6 +64,7 @@ export function PlotlyChart({ figure, height = 320 }: { figure: PlotlyFigure; he
       if (!api) return;
       const secondary = cssVar("--secondary");
       const grid = cssVar("--separator");
+      const colors = colorway();
       const layout = {
         ...(figure.layout ?? {}),
         template: undefined,
@@ -66,20 +73,21 @@ export function PlotlyChart({ figure, height = 320 }: { figure: PlotlyFigure; he
         paper_bgcolor: "rgba(0,0,0,0)",
         plot_bgcolor: "rgba(0,0,0,0)",
         font: { family: "-apple-system, BlinkMacSystemFont, SF Pro Text, Inter, sans-serif", size: 12, color: secondary },
-        colorway: COLORWAY,
+        colorway: colors,
         margin: { l: 56, r: 16, t: 44, b: 48, ...((figure.layout?.margin as object) ?? {}) },
-        xaxis: { gridcolor: grid, zerolinecolor: grid, ...((figure.layout?.xaxis as object) ?? {}) },
-        yaxis: { gridcolor: grid, zerolinecolor: grid, ...((figure.layout?.yaxis as object) ?? {}) },
+        // automargin grows the margins to fit tick and axis labels, so category names are never clipped.
+        xaxis: { gridcolor: grid, zerolinecolor: grid, ...((figure.layout?.xaxis as object) ?? {}), automargin: true },
+        yaxis: { gridcolor: grid, zerolinecolor: grid, ...((figure.layout?.yaxis as object) ?? {}), automargin: true },
         legend: { orientation: "h", y: -0.2, ...((figure.layout?.legend as object) ?? {}) },
         title: figure.layout?.title
           ? { ...(figure.layout.title as object), font: { size: 13, color: cssVar("--label") }, x: 0, xanchor: "left" }
           : undefined,
       };
       Promise.resolve(
-        api.react(el, recolor(figure.data) as PlotlyTypes.Data[], layout as Partial<PlotlyTypes.Layout>, {
+        api.react(el, recolor(figure.data, colors) as PlotlyTypes.Data[], layout as Partial<PlotlyTypes.Layout>, {
           responsive: true,
           displaylogo: false,
-          modeBarButtonsToRemove: ["lasso2d", "select2d"],
+          displayModeBar: false,
         }),
       ).catch(fail);
     };

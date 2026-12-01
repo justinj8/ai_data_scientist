@@ -215,3 +215,18 @@ test("Escape gives focus back; running a command does not", SLOW, async () => {
   await new Promise((r) => setTimeout(r, 50));
   expect(field).not.toHaveFocus();
 });
+
+test("tables with the same name in two sources are told apart by their source", SLOW, async () => {
+  mocked.getSchema.mockResolvedValue({
+    sources: [
+      { name: "files", kind: "file", status: "ok", tables: [{ name: "orders", columns: [] }] },
+      { name: "retail_sqlite", kind: "database", status: "ok", tables: [{ name: "orders", columns: [] }] },
+    ],
+  });
+  renderPalette();
+  await open();
+  await user.type(search(), "orders");
+  expect(await screen.findByRole("option", { name: "Open orders files" })).toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: "Open orders retail_sqlite" }));
+  expect(store.getWorkspace("W1").inspector).toEqual({ source: "retail_sqlite", table: "orders" });
+});

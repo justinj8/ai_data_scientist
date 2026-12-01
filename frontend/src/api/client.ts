@@ -76,6 +76,10 @@ export const api = {
       method: "POST",
       ...json(password === undefined ? {} : { password }),
     }),
+  refreshSource: (wid: string, name: string) =>
+    request<{ name: string; tables: TableInfo[] }>(`${w(wid)}/sources/${encodeURIComponent(name)}/refresh`, {
+      method: "POST",
+    }),
   removeSource: (wid: string, name: string) =>
     request<void>(`${w(wid)}/sources/${encodeURIComponent(name)}`, { method: "DELETE" }),
   getOverview: (wid: string, source: string, table: string) =>

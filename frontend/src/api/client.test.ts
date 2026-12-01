@@ -50,6 +50,8 @@ describe("api client", () => {
     expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/files", method: "POST" });
     await api.addConnection("w1", "db", { engine: "sqlite" });
     expect(lastCall().url).toBe("/api/workspaces/w1/connections");
+    await api.refreshSource("w1", "my db");
+    expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/sources/my%20db/refresh", method: "POST" });
     fetchMock.mockResolvedValueOnce(ok(null, 204));
     await api.removeSource("w1", "db");
     expect(lastCall().method).toBe("DELETE");

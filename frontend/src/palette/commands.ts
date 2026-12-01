@@ -6,6 +6,8 @@ export type Command = {
   id: string;
   group: CommandGroup;
   title: string;
+  /** Quiet second line, e.g. the source of a table whose name occurs in more than one source. */
+  subtitle?: string;
   keywords?: string[];
   run: () => void;
 };
@@ -83,6 +85,8 @@ export type CommandContext = {
 
 export function buildCommands(ctx: CommandContext): Command[] {
   const a = ctx.actions;
+  const tableCount = new Map<string, number>();
+  for (const t of ctx.tables) tableCount.set(t.table, (tableCount.get(t.table) ?? 0) + 1);
   const action = (id: string, title: string, run: () => void, keywords?: string[]): Command => ({ id, group: "Actions", title, run, keywords });
   return [
     action("new-workspace", "New workspace", a.newWorkspace, ["create", "add"]),
@@ -101,6 +105,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
       id: `table:${t.source}.${t.table}`,
       group: "Tables",
       title: `Open ${t.table}`,
+      subtitle: (tableCount.get(t.table) ?? 0) > 1 ? t.source : undefined,
       keywords: [t.source],
       run: () => a.openTable(t),
     })),

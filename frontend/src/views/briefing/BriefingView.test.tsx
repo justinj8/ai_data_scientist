@@ -46,7 +46,7 @@ const finding = (i: number, extra: Partial<Finding> = {}): Finding => ({
   value: `+${i}.5%`,
   title: `Finding title ${i}`,
   text: `Sentence for finding ${i}.`,
-  metrics: { growth_pct: 8.5, periods: ["2024", "2025"] },
+  metrics: { growth_pct: 8.5, current: 4_660_000, previous: 4_295_000, period: "2025", previous_period: "2024" },
   evidence: {},
   chart: { data: [{ type: "bar", x: [1], y: [2] }] },
   importance: 1 / (i + 1),
@@ -110,8 +110,10 @@ test("clicking a card opens a dialog titled with the finding title", RADIX, asyn
   await user.click(await screen.findByRole("button", { name: /Sentence for finding 1\./ }));
   const dialog = await screen.findByRole("dialog", { name: "Finding title 1" });
   expect(await within(dialog).findByTestId("chart")).toBeInTheDocument();
-  expect(within(dialog).getByText("Growth pct")).toBeInTheDocument();
-  expect(within(dialog).getByText("2024, 2025")).toBeInTheDocument();
+  expect(within(dialog).getByText("Change")).toBeInTheDocument();
+  expect(within(dialog).getByText("+8.5%")).toBeInTheDocument();
+  expect(within(dialog).getByText("2024 total")).toBeInTheDocument();
+  expect(within(dialog).queryByText("Growth pct")).not.toBeInTheDocument();
   expect(within(dialog).getByText(/Last full year vs the year before/)).toBeInTheDocument();
 });
 
@@ -169,6 +171,27 @@ test("reading shows shimmer cards, then polls until the briefing is ready", asyn
     await screen.findByRole("heading", { level: 1, name: "Revenue grew 8.5% in 2025." }, { timeout: 4000 }),
   ).toBeInTheDocument();
   expect(mocked.getBriefing).toHaveBeenCalledTimes(2);
+});
+
+test("a briefing that never starts stops polling after a minute and offers Try again", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    mocked.getBriefing.mockResolvedValue({ state: "empty", briefing: null, error: null });
+    renderView();
+    expect(await screen.findByRole("heading", { level: 1, name: "Reading your data…" })).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(await screen.findByRole("heading", { level: 1, name: "Couldn't write the briefing" })).toBeInTheDocument();
+    expect(screen.getByText(/didn't start/)).toBeInTheDocument();
+    const calls = mocked.getBriefing.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocked.getBriefing.mock.calls.length).toBe(calls);
+    mocked.getBriefing.mockResolvedValue(ready());
+    screen.getByRole("button", { name: "Try again" }).click();
+    await waitFor(() => expect(mocked.regenerateBriefing).toHaveBeenCalledWith(WID));
+    expect(await screen.findByRole("heading", { level: 1, name: "Revenue grew 8.5% in 2025." })).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("with no data it offers upload, connect and the sample", async () => {

@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import type { Briefing, BriefingStatus, Finding, SourceOut } from "../../api/types";
 import {
   briefingPhase,
+  EMPTY_POLL_LIMIT_MS,
   dataSignature,
   hasData,
   insightBlock,
@@ -71,6 +72,16 @@ test("polls while running, and while empty with data (a build is starting)", () 
   expect(shouldPoll(undefined, true)).toBe(false);
 });
 
+test("an empty briefing that never starts stops polling after the limit and reads as an error", () => {
+  const empty: BriefingStatus = { state: "empty", briefing: null, error: null };
+  expect(EMPTY_POLL_LIMIT_MS).toBeLessThanOrEqual(60_000);
+  expect(shouldPoll(empty, true, true)).toBe(false);
+  expect(shouldPoll({ state: "running", briefing: null, error: null }, true, true)).toBe(true);
+  expect(briefingPhase(empty, true, true)).toBe("error");
+  expect(briefingPhase(empty, true, false)).toBe("reading");
+  expect(briefingPhase({ state: "ready", briefing: b, error: null }, true, true)).toBe("ready");
+});
+
 const src = (name: string, rows: number, status: "ok" | "unavailable" = "ok"): SourceOut => ({
   name,
   kind: "file",
@@ -88,21 +99,90 @@ test("data presence and signature", () => {
   expect(dataSignature([src("files", 10)])).not.toBe(dataSignature([src("files", 10, "unavailable")]));
 });
 
-test("metric rows are labelled in sentence case and formatted", () => {
-  const rows = metricRows({
-    lift_pts: 1.5234,
-    p_value: 0.00012,
-    n: 120000,
-    significant: true,
-    groups: ["A", "B"],
-    nested: [{ a: 1 }],
-  });
-  expect(rows).toEqual([
-    { label: "Lift pts", value: "1.523" },
-    { label: "P value", value: "0.00012" },
-    { label: "N", value: "120,000" },
-    { label: "Significant", value: "Yes" },
-    { label: "Groups", value: "A, B" },
+const rows = (kind: Finding["kind"], metrics: Finding["metrics"], extra: Partial<Finding> = {}) =>
+  metricRows(finding(0, { kind, metrics, ...extra }));
+
+test("A/B rows read as lift, rates, p-value and sample ratio", () => {
+  expect(
+    rows("ab_test", {
+      abs_lift: 0.0096, abs_lift_pts: 0.96, ci_low_pts: 0.1234, ci_high_pts: 1.81, confidence_pct: 95,
+      rate_control_pct: 10.04, rate_variant_pct: 11.0, p_value: 0.012, srm_detected: false, control: "A", variant: "B",
+    }),
+  ).toEqual([
+    { label: "Lift", value: "+0.96 pts (95% CI 0.1 – 1.8)" },
+    { label: "Control A", value: "10.0%" },
+    { label: "Variant B", value: "11.0%" },
+    { label: "p-value", value: "0.012" },
+    { label: "Sample ratio mismatch", value: "None" },
+  ]);
+});
+
+test("driver rows name the rate, drivers and AUC against the baseline", () => {
+  expect(
+    rows(
+      "drivers",
+      {
+        rate: 0.199, rate_pct: 19.9, top_drivers: ["last_login_days", "tenure_months"], auc: 0.8312, baseline_auc: 0.5,
+        target: "churned", weak_factor: "region", weak_p_value: 0.42,
+      },
+      { label: "Churn" },
+    ),
+  ).toEqual([
+    { label: "Churn rate", value: "19.9%" },
+    { label: "Top drivers", value: "last login days, tenure months" },
+    { label: "AUC", value: "0.83 vs 0.50 baseline" },
+    { label: "Little difference", value: "region (p = 0.42)" },
+  ]);
+});
+
+test("group, trend, seasonality, anomaly and data-quality rows hide internal keys", () => {
+  expect(
+    rows("group_difference", {
+      group_col: "region", top_level: "West", ratio: 1.11, ratio_pct: 11.2, top_mean: 193.2, rest_mean: 174.05,
+      p_value: 0.00001, effect_size: 0.05, variance_explained: 0.0028,
+    }),
+  ).toEqual([
+    { label: "Difference", value: "+11%" },
+    { label: "Average", value: "193 vs 174 for the rest" },
+    { label: "p-value", value: "< 0.001" },
+    { label: "Variance explained", value: "0.3%" },
+  ]);
+  expect(
+    rows("trend", {
+      growth: 0.085, growth_pct: 8.5, current: 4_660_000, previous: 4_295_000, period: "2025",
+      previous_period: "2024", period_type: "year",
+    }),
+  ).toEqual([
+    { label: "Change", value: "+8.5%" },
+    { label: "2025 total", value: "4.66M" },
+    { label: "2024 total", value: "4.3M" },
+  ]);
+  expect(
+    rows("seasonality", {
+      peak_quarter: "Q4", peak_share: 0.31, peak_share_pct: 31.2, year: "2024", weekend_ratio: 1.2, weekend_diff_pct: 20.4,
+    }),
+  ).toEqual([
+    { label: "Busiest quarter", value: "Q4 · 31% of 2024" },
+    { label: "Weekends vs weekdays", value: "+20%" },
+  ]);
+  expect(rows("anomalies", { count: 17, spike_date: "2025-11-28", spike_value: 45210, spike_expected: 12100 })).toEqual([
+    { label: "Unusual days", value: "17" },
+    { label: "Largest spike", value: "2025-11-28: 45.2K vs 12.1K expected" },
+  ]);
+  expect(rows("data_quality", { warning_count: 6, severe: false })).toEqual([
+    { label: "Warnings", value: "6" },
+    { label: "Heavy missing data", value: "No" },
+  ]);
+});
+
+test("rows from a sample say how much was read; missing metrics are skipped", () => {
+  expect(rows("trend", { growth_pct: -3.25, sample_rows: 50000, total_rows: 1200000 })).toEqual([
+    { label: "Change", value: "-3.3%" },
+    { label: "Rows read", value: "50,000 of 1,200,000" },
+  ]);
+  expect(rows("drivers", { rate_pct: 5, sample_rows: 50000 }, { label: "Fraud" })).toEqual([
+    { label: "Fraud rate", value: "5.0%" },
+    { label: "Rows read", value: "First 50,000" },
   ]);
 });
 

@@ -19,6 +19,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   document.documentElement.style.removeProperty("--secondary");
+  document.documentElement.style.removeProperty("--accent");
 });
 
 const figure = { data: [], layout: {} };
@@ -66,6 +67,40 @@ test("the layout is themed from CSS variables and re-themed when data-theme chan
   document.documentElement.setAttribute("data-theme", "dark");
   await waitFor(() => expect(react).toHaveBeenCalledTimes(2));
   expect(react.mock.calls[1][2].font.color).toBe("#eeeeee");
+});
+
+test("charts lead with the accent, follow the theme, hide the modebar and fit their axis labels", async () => {
+  document.documentElement.style.setProperty("--accent", "#0071e3");
+  const { PlotlyChart } = await import("./PlotlyChart");
+  const fig = {
+    data: [{ type: "bar", marker: { color: "#636efa" } }, { type: "bar", marker: { color: "#EF553B" } }],
+    layout: { margin: { r: 10, t: 30, b: 30 }, yaxis: { title: { text: "y" } } },
+  };
+  render(<PlotlyChart figure={fig} />);
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(1));
+  const [, data, layout, config] = react.mock.calls[0];
+  expect(layout.colorway[0]).toBe("#0071e3");
+  expect(layout.colorway).not.toContain("#0F7C86");
+  expect(data[0].marker.color).toBe("#0071e3");
+  expect(data[1].marker.color).toBe(layout.colorway[1]);
+  expect(layout.xaxis.automargin).toBe(true);
+  expect(layout.yaxis.automargin).toBe(true);
+  expect(layout.yaxis.title).toEqual({ text: "y" });
+  expect(layout.margin.l).toBeGreaterThanOrEqual(40);
+  expect(config.displayModeBar).toBe(false);
+
+  document.documentElement.style.setProperty("--accent", "#0a84ff");
+  document.documentElement.setAttribute("data-theme", "dark");
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(2));
+  expect(react.mock.calls[1][2].colorway[0]).toBe("#0a84ff");
+  expect(react.mock.calls[1][1][0].marker.color).toBe("#0a84ff");
+});
+
+test("without tokens the colorway falls back to the light accent", async () => {
+  const { PlotlyChart } = await import("./PlotlyChart");
+  render(<PlotlyChart figure={figure} />);
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(1));
+  expect(react.mock.calls[0][2].colorway[0]).toBe("#0071e3");
 });
 
 test("under the system theme, a color-scheme change re-themes the chart", async () => {

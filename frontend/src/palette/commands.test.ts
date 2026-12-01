@@ -76,3 +76,28 @@ test("buildCommands lists actions plus workspaces, tables and models", () => {
   cmds.find((c) => c.title === "Use Claude Sonnet")!.run();
   expect(ctx.actions.useModel).toHaveBeenCalledWith("sonnet");
 });
+
+test("a table name found in more than one source shows its source", () => {
+  const noop = vi.fn();
+  const cmds = buildCommands({
+    workspaces: [],
+    activeId: null,
+    tables: [
+      { source: "files", table: "orders" },
+      { source: "retail_sqlite", table: "orders" },
+      { source: "files", table: "customers" },
+    ],
+    models: [],
+    currentModel: "opus",
+    actions: {
+      newWorkspace: noop, upload: noop, connect: noop, sample: noop, regenerate: noop, exportNotebook: noop,
+      exportReport: noop, toggleTheme: noop, openSettings: noop, switchWorkspace: noop, openTable: noop, useModel: noop,
+    },
+  });
+  const tables = cmds.filter((c) => c.group === "Tables").map((c) => [c.title, c.subtitle]);
+  expect(tables).toEqual([
+    ["Open orders", "files"],
+    ["Open orders", "retail_sqlite"],
+    ["Open customers", undefined],
+  ]);
+});

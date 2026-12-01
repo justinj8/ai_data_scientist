@@ -196,7 +196,13 @@ export function CommandPalette({
                         className="group flex cursor-default items-center gap-3 rounded-[10px] px-3 py-2 text-[15px] leading-[22px] select-none data-[selected=true]:bg-accent data-[selected=true]:text-white"
                       >
                         <Icon {...STROKE} aria-hidden="true" className="shrink-0 text-tertiary group-data-[selected=true]:text-white/80" />
-                        <span className="min-w-0 flex-1 truncate">{cmd.title}</span>
+                        <span className="min-w-0 flex-1 truncate">
+                          {cmd.title}
+                          {cmd.subtitle && " "}
+                          {cmd.subtitle && (
+                            <span className="ml-1 text-[13px] text-tertiary group-data-[selected=true]:text-white/80">{cmd.subtitle}</span>
+                          )}
+                        </span>
                         <CornerDownLeft size={14} strokeWidth={1.75} aria-hidden="true" className="hidden shrink-0 text-white/80 group-data-[selected=true]:block" />
                       </Cmdk.Item>
                     </Fragment>

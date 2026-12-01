@@ -205,7 +205,7 @@ function ConnectForm({ wid, taken, onBusy, onDone }: FormProps & { taken: string
           onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"))}
         />
         <p id={`${uid}-name-hint`} className="t-caption mt-1 text-tertiary">
-          The assistant refers to this source by name. Credentials stay in memory on your machine.
+          The assistant refers to this source by name. Saved encrypted on this machine so the workspace can reconnect.
         </p>
       </div>
 

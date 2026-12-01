@@ -71,3 +71,10 @@ test("reconnect with an empty password retries the saved settings", RADIX, async
   await waitFor(() => expect(mocked.reconnectSource).toHaveBeenCalledWith("W1", "pg", undefined));
   expect(await within(sheet).findByRole("alert")).toHaveTextContent("Still can't reach pg.");
 });
+
+test("the connect sheet says truthfully where credentials are kept", () => {
+  renderDialog();
+  const sheet = screen.getByRole("dialog", { name: "Connect a database" });
+  expect(within(sheet).getByText(/Saved encrypted on this machine so the workspace can reconnect\./)).toBeInTheDocument();
+  expect(within(sheet).queryByText(/in memory/)).not.toBeInTheDocument();
+});

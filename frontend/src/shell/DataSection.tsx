@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Database, Ellipsis, FlaskConical, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api/client";
@@ -34,7 +34,17 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
     },
     onSettled: refresh,
   });
-  const error = data.error ?? schema.error;
+  const qc = useQueryClient();
+  // Re-read the source on the server (database schemas are cached there), then refetch; the server also
+  // schedules a briefing rebuild when the tables or row counts changed.
+  const refreshSource = useMutation({
+    mutationFn: (name: string) => api.refreshSource(wid, name),
+    onSettled: () => {
+      void refresh();
+      void qc.invalidateQueries({ queryKey: ["briefing", wid] });
+    },
+  });
+  const error = data.error ?? refreshSource.error ?? schema.error;
 
   const addItems = [
     { label: "Upload files", icon: <Upload {...ICON} />, onSelect: data.pickFiles },
@@ -90,7 +100,7 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
               onNavigate?.();
             }}
             onReconnect={() => setReconnecting(src)}
-            onRefresh={() => void refresh()}
+            onRefresh={() => (src.status === "unavailable" ? setReconnecting(src) : refreshSource.mutate(src.name))}
             onRemove={() => {
               remove.reset();
               setRemoving(src);

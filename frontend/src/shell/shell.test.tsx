@@ -20,6 +20,7 @@ vi.mock("../api/client", () => ({
     loadSample: vi.fn(),
     reconnectSource: vi.fn(),
     removeSource: vi.fn(),
+    refreshSource: vi.fn(),
     models: vi.fn(),
     allModels: vi.fn(),
     credentials: vi.fn(),
@@ -196,12 +197,30 @@ test("source options are reachable from the keyboard and Remove confirms", RADIX
   await waitFor(() => expect(mocked.removeSource).toHaveBeenCalledWith("W1", "files"));
 });
 
-test("Refresh schema from the options menu refetches", RADIX, async () => {
+test("Refresh schema re-reads the source on the server, then refetches", RADIX, async () => {
+  mocked.refreshSource.mockResolvedValue({ name: "files", tables: [] });
   renderShell();
   await user.click(await screen.findByRole("button", { name: "Options for files" }));
   await waitFor(() => expect(mocked.getSchema).toHaveBeenCalledTimes(1));
   await user.click(await screen.findByRole("menuitem", { name: "Refresh schema" }));
+  await waitFor(() => expect(mocked.refreshSource).toHaveBeenCalledWith("W1", "files"));
   await waitFor(() => expect(mocked.getSchema).toHaveBeenCalledTimes(2));
+});
+
+test("a failed refresh says what happened", RADIX, async () => {
+  mocked.refreshSource.mockRejectedValue(new Error("Could not refresh 'files'. Check the connection and try again."));
+  renderShell();
+  await user.click(await screen.findByRole("button", { name: "Options for files" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Refresh schema" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh 'files'.");
+});
+
+test("Refresh schema on an unavailable source opens Reconnect", RADIX, async () => {
+  renderShell({ schema: [{ name: "pg", kind: "database", status: "unavailable", error: "timeout", tables: [] }] });
+  await user.click(await screen.findByRole("button", { name: "Options for pg" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Refresh schema" }));
+  expect(await screen.findByRole("dialog", { name: "Reconnect pg" })).toBeInTheDocument();
+  expect(mocked.refreshSource).not.toHaveBeenCalled();
 });
 
 test("cancelling Remove keeps the source", RADIX, async () => {
