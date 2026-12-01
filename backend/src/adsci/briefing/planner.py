@@ -20,6 +20,7 @@ import plotly.graph_objects as go
 
 from adsci.analytics.anomalies import detect_anomalies
 from adsci.analytics.experiments import ab_test
+from adsci.analytics.measures import ID_NAME, is_additive, name_tokens
 from adsci.analytics.modeling import train_and_evaluate
 from adsci.analytics.profile import _as_numeric, profile_frame, semantic_type
 from adsci.analytics.stats import association_test, compare_groups
@@ -39,13 +40,9 @@ MIN_LEVELS, MAX_LEVELS = 2, 12
 # Measure names in priority order: an earlier pattern wins over a later one ("revenue" beats "unit_price").
 _MEASURE_PATTERNS = ["revenue", "amount", "sales", "total", "price", "value", "spend"]
 _MONEY = re.compile(r"revenue|amount|sales|price|spend|cost|income|profit|gmv|total|value", re.IGNORECASE)
-# Name tokens of a level or rate (not a flow): summing them over time is meaningless, so time detectors skip
-# them. "daily"/"weekly" describe grain, not a level, so daily_sales stays additive.
-_NON_ADDITIVE = {"monthly", "yearly", "annual", "annualized", "avg", "average", "mean", "median", "rate", "ratio",
-                 "pct", "percent", "percentage", "per", "score", "tenure", "balance", "age", "price"}
 # Name tokens of a date that describes an entity (when a customer signed up) rather than an event in time.
 _ENTITY_DATE = {"signup", "birth", "birthday", "dob", "created", "registered", "joined"}
-_ID_NAME = re.compile(r"(^id$|_id$|[a-z]Id$|ID$)")
+_ID_NAME = ID_NAME
 _TARGET = re.compile(r"churn|convert|cancel|default|fraud|attrition|subscribed", re.IGNORECASE)
 # Name tokens that mark an experiment's assignment column. Only the explicit ones are enough on their own; the
 # weak ones (age_bucket, price_bucket, customer_group, ...) also need levels that look like an experiment's
@@ -67,14 +64,8 @@ _CHART_LAYOUT = {"margin": {"r": 10, "t": 30, "b": 30}, "height": 260, "showlege
 # ---------------------------------------------------------------------------------------------- formatting
 
 
-def _tokens(name: str) -> list[str]:
-    """Lower-case name tokens, split on _ - . / spaces and camelCase: "customerGroup_id" -> customer, group, id."""
-    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(name))
-    return [w.lower() for w in re.split(r"[\s_\-./]+", spaced) if w]
-
-
-def _is_additive(measure: str) -> bool:
-    return not (set(_tokens(measure)) & _NON_ADDITIVE)
+_tokens = name_tokens
+_is_additive = is_additive
 
 
 def _human(col: str) -> str:

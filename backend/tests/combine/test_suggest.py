@@ -44,6 +44,9 @@ def test_month_alignment_and_summarize_hint(orders, targets):
     assert hint and hint.side == "left" and {g.column for g in hint.by} >= {"order_date", "region"}
     assert GroupKey(column="order_date", bucket="month") in hint.by
     assert Measure(column="revenue", agg="sum") in hint.measures
+    assert Measure(column="units", agg="sum") in hint.measures
+    assert Measure(column="unit_price", agg="mean") in hint.measures
+    assert Measure(column="discount", agg="mean") in hint.measures
     assert all(m.column not in {"order_id", "customer_id"} for m in hint.measures)
 
 
@@ -93,6 +96,41 @@ def test_hint_on_right_side(customers, orders):
     s, hint = suggest(customers, orders)
     assert (s[0].left, s[0].right) == ("customer_id", "customer_id")
     assert hint and hint.side == "right" and [g.column for g in hint.by] == ["customer_id"]
+
+
+def test_lookup_join_is_not_nudged_to_summarize(orders, customers):
+    """Orders enriched by a unique-on-id customers table: summarizing orders would collapse them."""
+    s, hint = suggest(orders, customers)
+    assert (s[0].left, s[0].right) == ("customer_id", "customer_id")
+    assert hint is None
+
+
+def test_text_grain_on_left_pairs_with_date_on_right(orders, targets):
+    s, _ = suggest(targets, orders)
+    top = [x for x in s[:2] if x.left == "month"]
+    assert (
+        top and top[0].right == "order_date" and top[0].right_bucket == "month" and top[0].left_bucket is None
+    )
+    _, hint = suggest(targets, orders)
+    assert hint and hint.side == "right" and GroupKey(column="order_date", bucket="month") in hint.by
+
+
+def test_integer_year_column_aligns_with_dates(orders):
+    years = pd.DataFrame({"year": [2023, 2024, 2025], "target": [1.5, 2.5, 3.5]})
+    s, _ = suggest(orders, years)
+    assert (s[0].left, s[0].right, s[0].left_bucket, s[0].right_bucket) == (
+        "order_date",
+        "year",
+        "year",
+        None,
+    )
+    s, _ = suggest(years, orders)
+    assert (s[0].left, s[0].right, s[0].left_bucket, s[0].right_bucket) == (
+        "year",
+        "order_date",
+        None,
+        "year",
+    )
 
 
 def test_empty_and_degenerate_inputs():
