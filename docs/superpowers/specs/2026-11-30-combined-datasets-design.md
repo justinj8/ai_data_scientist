@@ -72,12 +72,12 @@ This is a resume portfolio piece, so the experience should feel as polished and 
 
 - **Source table:** any table in any source. Files are uploaded CSVs or sheets in the workspace DuckDB. Database tables come through SQLAlchemy sources.
 - **Snapshot:** a copy of one database table, or of a summarized query over it, stored in the workspace DuckDB.
-  - It is stored as table `snap__<source>__<table>__<hash>`.
+  - It is stored as table `snap."<source>__<table>__<hash>"` (schema `snap`).
   - Its metadata is: source, table, the summary spec if any, `taken_at`, `rows`, `truncated` and `total_rows`.
   - Snapshots are internal. They don't appear as their own entries in the sidebar; they show on the map as a "Snapshot 2:14 pm" badge on the database card.
   - **Summarize-first pushes down:** when a database input is summarized, the GROUP BY runs in the database through a guarded query in that source's dialect. The cap then applies after aggregation. 71,630 orders become 48 rows.
   - Unsummarized database inputs are capped at 200,000 rows. A truncated snapshot marks the dataset **Partial**. The briefing treats partial datasets as sampled: it skips trend and anomaly findings and adds the "Based on the first N rows" note.
-- **Combined dataset:** a saved recipe, materialized as a DuckDB `VIEW ds__<slug>` over file tables, snapshots and other datasets' views.
+- **Combined dataset:** a saved recipe, materialized as a DuckDB view `combined."<slug>"` (schema `combined`) over file tables, snapshots and other datasets' views.
   - Datasets are exposed as their own source named **`combined`**. Agent tools, `sql(source="combined")`, the inspector and exports therefore treat them as ordinary tables.
   - Refreshing a snapshot updates every view that reads it.
 - **Recipe** (JSON, validated):
