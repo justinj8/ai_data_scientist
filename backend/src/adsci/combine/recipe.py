@@ -130,12 +130,15 @@ def parse_number(v: Any) -> float:
     """A finite number from an int/float or a plain decimal string. Rejects bools, separators ("1,000", "1_000"), nan, inf."""
     if isinstance(v, bool):
         raise ValueError("not a number")
-    if isinstance(v, int | float):
-        out = float(v)
-    elif isinstance(v, str) and _NUMBER.fullmatch(v.strip()):
-        out = float(v.strip())
-    else:
-        raise ValueError("not a number")
+    try:
+        if isinstance(v, int | float):
+            out = float(v)
+        elif isinstance(v, str) and _NUMBER.fullmatch(v.strip()):
+            out = float(v.strip())
+        else:
+            raise ValueError("not a number")
+    except OverflowError as e:  # float(10**400)
+        raise ValueError("not a finite number") from e
     if not math.isfinite(out):
         raise ValueError("not a finite number")
     return out

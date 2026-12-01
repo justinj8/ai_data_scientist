@@ -197,7 +197,7 @@ def test_condition_values_are_json_scalars_and_round_trip():
 
 def test_shared_parsers():
     assert parse_number("1.5") == 1.5 and parse_number(3) == 3.0 and parse_number(" -2e3 ") == -2000.0
-    for bad in ("1_000", "1,000", "nan", "inf", "", True, None, "0x10"):
+    for bad in ("1_000", "1,000", "nan", "inf", "", True, None, "0x10", 10**400, -(10**400), "1" + "0" * 400):
         with pytest.raises(ValueError):
             parse_number(bad)
     assert parse_iso_date("2024-01-31") == date(2024, 1, 31)

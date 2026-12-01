@@ -54,6 +54,11 @@ def dedupe(names: list[str]) -> list[str]:
 _PLAIN = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 
+def ident(name: str, quote_all: bool = False) -> exp.Identifier:
+    """An identifier for ``name``: quoted when ``quote_all`` or when it is not a plain lower-case, non-reserved name."""
+    return exp.to_identifier(name, quoted=quote_all or name in RESERVED or not _PLAIN.match(name))
+
+
 def table_expr(name: str, quote_all: bool = False) -> exp.Table:
     """A table reference for ``name`` ("table", "schema.table" or "catalog.schema.table").
 
@@ -65,7 +70,7 @@ def table_expr(name: str, quote_all: bool = False) -> exp.Table:
     raw = name.split(".")
     if len(raw) > 3:  # a dot inside a name: treat the whole name as one identifier
         raw = [name]
-    parts = [exp.to_identifier(p, quoted=quote_all or p in RESERVED or not _PLAIN.match(p)) for p in raw]
+    parts = [ident(p, quote_all) for p in raw]
     this, db, catalog = parts[-1], parts[-2] if len(parts) > 1 else None, parts[-3] if len(parts) > 2 else None
     return exp.Table(this=this, db=db, catalog=catalog)
 

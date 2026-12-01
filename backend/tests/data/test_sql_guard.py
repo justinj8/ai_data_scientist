@@ -110,6 +110,7 @@ def test_federated_and_side_effect_functions_rejected(dialect, q):
     "SELECT f('UPDATE t SET a = 1')",
     "SELECT f('drop table t')",
     "SELECT f('EXEC sp_who')",
+    "SELECT * FROM t WHERE a = 1 AND f('drop table t') = 1",
 ])
 def test_sql_statements_hidden_in_string_arguments_rejected(q):
     with pytest.raises(UnsafeSQLError, match="SQL statement"):
@@ -119,6 +120,9 @@ def test_sql_statements_hidden_in_string_arguments_rejected(q):
 @pytest.mark.parametrize("q", [
     "SELECT * FROM notes WHERE body LIKE '%update%'",
     "SELECT * FROM t WHERE status = 'deleted'",
+    # AND / OR are Func subclasses in sqlglot, but their operands are not function arguments
+    "SELECT * FROM t WHERE a = 1 AND status = 'update pending'",
+    "SELECT * FROM t WHERE a = 1 OR note = 'drop off at desk'",
     "SELECT pg_size_pretty(pg_total_relation_size('orders'))",
     "SELECT pg_typeof(1)",
 ])
