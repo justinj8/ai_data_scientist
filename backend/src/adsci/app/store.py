@@ -1,7 +1,7 @@
 """SQLite persistence for saved workspaces.
 
 Holds workspace metadata, database-source configs (Fernet-encrypted), conversation history, question records,
-insights, briefings and app preferences. One connection is shared across threads behind a lock.
+insights, briefings, combined-dataset recipes, snapshot metadata and app preferences. One connection is shared across threads behind a lock.
 """
 
 from __future__ import annotations
@@ -41,6 +41,13 @@ CREATE TABLE IF NOT EXISTS briefings(
     workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
     fingerprint TEXT NOT NULL, created_at TEXT NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS prefs(key TEXT PRIMARY KEY, json TEXT);
+CREATE TABLE IF NOT EXISTS datasets(
+    id TEXT NOT NULL, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, id));
+CREATE TABLE IF NOT EXISTS snapshots(
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    key TEXT NOT NULL, json TEXT NOT NULL, taken_at TEXT NOT NULL, PRIMARY KEY (workspace_id, key));
 """
 
 
@@ -122,7 +129,8 @@ class WorkspaceStore:
         self._run("DELETE FROM workspaces WHERE id = ?", (wid,))
 
     def copy_rows(self, src_wid: str, dst_wid: str) -> None:
-        """Copy sources, messages, questions, insights and the briefing; the destination must already exist."""
+        """Copy sources, messages, questions, insights, the briefing, datasets and snapshot metadata; the destination
+        must already exist."""
         with self._lock, self._conn:
             for table, cols in (
                 ("sources", "name, kind, config_enc, created_at"),
@@ -130,6 +138,8 @@ class WorkspaceStore:
                 ("questions", "id, created_at, json"),
                 ("insights", "id, ord, json"),
                 ("briefings", "fingerprint, created_at, json"),
+                ("datasets", "id, name, json, created_at, updated_at"),
+                ("snapshots", "key, json, taken_at"),
             ):
                 self._conn.execute(
                     f"INSERT INTO {table} (workspace_id, {cols}) SELECT ?, {cols} FROM {table} "
@@ -207,6 +217,43 @@ class WorkspaceStore:
     def briefing(self, wid: str) -> tuple[str, dict] | None:
         r = self._one("SELECT fingerprint, json FROM briefings WHERE workspace_id = ?", (wid,))
         return (r[0], json.loads(r[1])) if r else None
+
+    # -- combined datasets and snapshots ---------------------------------------------------------
+
+    def put_dataset(self, wid: str, id: str, name: str, recipe: dict) -> None:  # noqa: A002 - the column's name
+        now = _now()
+        self._run(
+            "INSERT INTO datasets VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(workspace_id, id) DO UPDATE SET "
+            "name = excluded.name, json = excluded.json, updated_at = excluded.updated_at",
+            (id, wid, name, json.dumps(recipe), now, now),
+        )
+
+    def datasets(self, wid: str) -> list[dict]:
+        rows = self._all(
+            "SELECT id, name, json, created_at, updated_at FROM datasets WHERE workspace_id = ? ORDER BY rowid", (wid,)
+        )
+        return [
+            {"id": i, "name": n, "recipe": json.loads(j), "created_at": c, "updated_at": u} for i, n, j, c, u in rows
+        ]
+
+    def delete_dataset(self, wid: str, id: str) -> None:  # noqa: A002
+        self._run("DELETE FROM datasets WHERE workspace_id = ? AND id = ?", (wid, id))
+
+    def put_snapshot(self, wid: str, key: str, meta: dict, taken_at: datetime | str) -> None:
+        stamp = taken_at.isoformat() if isinstance(taken_at, datetime) else taken_at
+        self._run(
+            "INSERT INTO snapshots VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id, key) DO UPDATE SET "
+            "json = excluded.json, taken_at = excluded.taken_at",
+            (wid, key, json.dumps(meta), stamp),
+        )
+
+    def snapshots(self, wid: str) -> dict[str, dict]:
+        """Snapshot key -> its metadata, with ``taken_at`` as stored."""
+        rows = self._all("SELECT key, json, taken_at FROM snapshots WHERE workspace_id = ? ORDER BY rowid", (wid,))
+        return {k: {**json.loads(j), "taken_at": t} for k, j, t in rows}
+
+    def delete_snapshot(self, wid: str, key: str) -> None:
+        self._run("DELETE FROM snapshots WHERE workspace_id = ? AND key = ?", (wid, key))
 
     # -- prefs -----------------------------------------------------------------------------------
 

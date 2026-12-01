@@ -164,3 +164,18 @@ def test_add_file_after_schema(tmp_path):
     assert [t.row_count for t in src.schema()] == [2]
     src.add_file(tmp_path / "b.csv")
     assert {t.name: t.row_count for t in src.schema()} == {"a": 2, "b": 1}
+
+
+def test_snap_combined_and_temp_objects_stay_out_of_the_files_listing(tmp_path):
+    src = FileDataSource("files", tmp_path / "s.duckdb")
+    src.add_file(SAMPLE / "customers.csv")
+    schemas = {r[0] for r in src.execute("SELECT schema_name FROM information_schema.schemata")}
+    assert {"snap", "combined"} <= schemas  # created on open
+    src.execute('CREATE TABLE snap."db__orders__abc" AS SELECT 1 AS a')
+    src.execute('CREATE VIEW combined."x" AS SELECT 1 AS a')
+    src.execute('CREATE TEMP TABLE "preview_k" AS SELECT 1 AS a')
+    assert [t.name for t in src.schema()] == ["customers"]
+    src.close()
+    reopened = FileDataSource("files", tmp_path / "s.duckdb")  # ensure_schemas is idempotent
+    assert [t.name for t in reopened.schema()] == ["customers"]
+    reopened.close()

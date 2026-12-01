@@ -102,3 +102,38 @@ def test_wal_mode_and_prefs(tmp_path):
     assert st.get_pref("ai_briefing", True) is True
     st.set_pref("ai_briefing", False)
     assert st.get_pref("ai_briefing", True) is False
+
+
+def test_store_datasets_snapshots_roundtrip_and_copy(tmp_path):
+    st = WorkspaceStore(tmp_path / "adsci.db", Fernet.generate_key())
+    a, b = st.create("A"), st.create("B")
+    recipe = {"name": "Orders + targets", "kind": "join", "inputs": [], "keys": [{"left": "m", "right": "m"}]}
+    st.put_dataset(a.id, "d1", "Orders + targets", recipe)
+    st.put_dataset(a.id, "d2", "Second", {"name": "Second"})
+    [d1, d2] = st.datasets(a.id)
+    assert (d1["id"], d1["name"], d1["recipe"]) == ("d1", "Orders + targets", recipe) and d2["id"] == "d2"
+    assert d1["created_at"] and d1["updated_at"]
+    st.put_dataset(a.id, "d1", "Renamed", {"name": "Renamed"})  # upsert keeps created_at and the order
+    again = st.datasets(a.id)
+    assert [d["id"] for d in again] == ["d1", "d2"] and again[0]["name"] == "Renamed"
+    assert again[0]["created_at"] == d1["created_at"]
+
+    st.put_snapshot(a.id, "db__orders__abc", {"rows": 48, "truncated": False}, "2026-11-30T14:14:00+00:00")
+    st.put_snapshot(a.id, "db__orders__def", {"rows": 1}, "2026-11-30T15:00:00+00:00")
+    snaps = st.snapshots(a.id)
+    assert snaps["db__orders__abc"]["rows"] == 48
+    assert snaps["db__orders__abc"]["taken_at"] == "2026-11-30T14:14:00+00:00"
+    st.put_snapshot(a.id, "db__orders__def", {"rows": 2}, "2026-11-30T16:00:00+00:00")
+    assert st.snapshots(a.id)["db__orders__def"]["rows"] == 2
+
+    st.copy_rows(a.id, b.id)
+    assert [d["id"] for d in st.datasets(b.id)] == ["d1", "d2"] and set(st.snapshots(b.id)) == set(snaps)
+    st.delete_dataset(a.id, "d2")
+    st.delete_snapshot(a.id, "db__orders__def")
+    assert [d["id"] for d in st.datasets(a.id)] == ["d1"] and set(st.snapshots(a.id)) == {"db__orders__abc"}
+    assert len(st.datasets(b.id)) == 2 and len(st.snapshots(b.id)) == 2  # the copy is independent
+
+    st.delete(b.id)
+    for table in ("datasets", "snapshots"):
+        n = st._conn.execute(f"SELECT COUNT(*) FROM {table} WHERE workspace_id = ?", (b.id,)).fetchone()[0]
+        assert n == 0
