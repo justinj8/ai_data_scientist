@@ -29,7 +29,8 @@ export type RecipeAction =
   | { type: "setFilter"; i: number; conditions: Condition[] }
   | { type: "setSummarize"; i: number; summarize: Summarize | null }
   | { type: "setName"; name: string }
-  | { type: "applySuggestion"; suggestion: Suggestion; hint?: SummarizeHint | null }
+  /** `suggestions` is the server's ranked list: with a hint, each group it summarizes by gets its pair too. */
+  | { type: "applySuggestion"; suggestion: Suggestion; hint?: SummarizeHint | null; suggestions?: Suggestion[] }
   | { type: "load"; dataset: DatasetOut };
 
 export const MAX_INPUTS = 8;
@@ -61,24 +62,51 @@ const editInput = (d: RecipeDraft, i: number, fn: (inp: RecipeInput) => RecipeIn
     ? d
     : edit(d, { inputs: d.recipe.inputs.map((inp, n) => (n === i ? fn(inp) : inp)) });
 
-/** Group the side by its bucketed key, keeping any groups and measures already there. */
-function withBucketGroup(s: Summarize | null, key: GroupKey): Summarize {
+/** Group the side by a key as well, keeping any groups and measures already there. */
+function withGroup(s: Summarize | null, key: GroupKey): Summarize {
   const cur = s ?? { by: [], measures: [] };
   return cur.by.some((k) => sameKey(k, key)) ? cur : { ...cur, by: [...cur.by, key] };
 }
 
-function applySuggestion(d: RecipeDraft, sg: Suggestion, hint?: SummarizeHint | null): RecipeDraft {
+/** One side of a suggested pair as a group key: the column, and its date bucket when it has one. */
+const sideOf = (sg: Suggestion, side: 0 | 1): GroupKey =>
+  side === 0 ? { column: sg.left, bucket: sg.left_bucket ?? null } : { column: sg.right, bucket: sg.right_bucket ?? null };
+/** A group key's column after summarizing: a bucketed date reads "order_date_month". */
+const keyColumn = (k: GroupKey) => (k.bucket ? `${k.column}_${k.bucket}` : k.column);
+
+/**
+ * The pairs to match on: the chosen one first, then, when a side is summarized first, a pair for each other group
+ * of that summary (the best-ranked suggestion whose columns are still free). Matching on fewer columns than the
+ * summary groups by would pair each row with every group that shares the key: the fan-out the summary is there
+ * to prevent.
+ */
+function pairsFor(chosen: Suggestion, ranked: Suggestion[], hint?: SummarizeHint | null): Suggestion[] {
+  const pairs = [chosen];
+  if (!hint) return pairs;
+  const side = hint.side === "left" ? 0 : 1;
+  for (const group of hint.by) {
+    if (pairs.some((p) => sameKey(sideOf(p, side), group))) continue;
+    const next = ranked.find((s) => sameKey(sideOf(s, side), group) && !pairs.some((p) => p.left === s.left || p.right === s.right));
+    if (next) pairs.push(next);
+  }
+  return pairs;
+}
+
+function applySuggestion(d: RecipeDraft, sg: Suggestion, hint?: SummarizeHint | null, ranked: Suggestion[] = []): RecipeDraft {
   if (d.recipe.kind === "stack") return d; // a stack has no key pairs
-  const lb = sg.left_bucket ?? null;
-  const rb = sg.right_bucket ?? null;
-  const keys: KeyPair[] = [{ left: lb ? `${sg.left}_${lb}` : sg.left, right: rb ? `${sg.right}_${rb}` : sg.right }];
+  const pairs = pairsFor(sg, ranked, hint);
+  const keys: KeyPair[] = pairs.map((p) => ({ left: keyColumn(sideOf(p, 0)), right: keyColumn(sideOf(p, 1)) }));
   const sums: (Summarize | null)[] = d.recipe.inputs.map((inp) => inp.summarize);
   if (hint) {
     const i = hint.side === "left" ? 0 : 1;
     sums[i] = { by: hint.by.map((k) => ({ ...k })), measures: hint.measures.map((m) => ({ ...m })) };
   }
-  if (lb) sums[0] = withBucketGroup(sums[0], { column: sg.left, bucket: lb });
-  if (rb) sums[1] = withBucketGroup(sums[1], { column: sg.right, bucket: rb });
+  // A bucketed date key needs its side grouped by the bucket; a summarized side keeps every key it matches on.
+  for (const side of [0, 1] as const) {
+    if (sums[side] || pairs.some((p) => sideOf(p, side).bucket)) {
+      for (const p of pairs) sums[side] = withGroup(sums[side], sideOf(p, side));
+    }
+  }
   return edit(d, { keys, inputs: d.recipe.inputs.map((inp, n) => ({ ...inp, summarize: sums[n] })) });
 }
 
@@ -122,17 +150,37 @@ export function recipeReducer(state: RecipeDraft, action: RecipeAction): RecipeD
     case "setName":
       return edit(state, { name: action.name });
     case "applySuggestion":
-      return applySuggestion(state, action.suggestion, action.hint);
+      return applySuggestion(state, action.suggestion, action.hint, action.suggestions);
     case "load":
       return { id: action.dataset.id, recipe: action.dataset.recipe, dirty: false };
   }
 }
 
-/** "orders + targets" for a join (or two tables); "orders, targets and 2 more" for a longer stack. */
-export function defaultName(recipe: Recipe, tableNames: string[]): string {
+/** A name the way the server keys it (its slug): "Orders + Targets" and "orders_targets" are the same name. */
+const nameKey = (name: string) =>
+  name
+    .normalize("NFKD")
+    .replace(/[\u0080-\uffff]/g, "")
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/[^0-9a-zA-Z]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .toLowerCase();
+
+/**
+ * "orders + targets" for a join (or two tables); "orders, targets and 2 more" for a longer stack. When a dataset
+ * already has that name (`taken`), a number follows: "orders + targets 2".
+ */
+export function defaultName(recipe: Recipe, tableNames: string[], taken: readonly string[] = []): string {
   const names = tableNames.filter(Boolean).slice(0, recipe.inputs.length);
-  const name = names.length <= 2 ? names.join(" + ") : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
-  return name.slice(0, MAX_NAME);
+  const name = (names.length <= 2 ? names.join(" + ") : `${names[0]}, ${names[1]} and ${names.length - 2} more`).slice(0, MAX_NAME);
+  const used = new Set(taken.map(nameKey));
+  if (!name || !used.has(nameKey(name))) return name;
+  for (let n = 2; ; n++) {
+    const suffix = ` ${n}`;
+    const next = `${name.slice(0, MAX_NAME - suffix.length).trimEnd()}${suffix}`;
+    if (!used.has(nameKey(next))) return next;
+  }
 }
 
 const refChosen = (ref: Ref) => ("dataset" in ref ? !!ref.dataset : !!ref.source && !!ref.table);

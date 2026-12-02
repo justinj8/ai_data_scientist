@@ -18,6 +18,7 @@ vi.mock("../../api/client", async (orig) => ({ ...(await orig<typeof import("../
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("sonner", () => ({ toast }));
 
+import { ApiError } from "../../api/client";
 import { CombineSheet } from "./CombineSheet";
 
 // Radix sheets and menus chain several async steps; give them headroom on a loaded machine.
@@ -176,6 +177,44 @@ test("picking two tables pre-fills the suggested match and shows stats", { timeo
   expect(screen.getByRole("button", { name: 'Save as "orders + targets"' })).toBeEnabled();
 });
 
+// What the server answers for orders x targets: two pairs, and summarize orders per region + month first.
+const SERVER_SUGGEST: SuggestOut = {
+  suggestions: [
+    { left: "region", right: "region", score: 0.86, overlap: 1, left_bucket: null, right_bucket: null, reason: "same name" },
+    { left: "order_date", right: "month", score: 0.78, overlap: 1, left_bucket: "month", right_bucket: null, reason: "dates by month" },
+  ],
+  summarize: {
+    side: "left",
+    by: [
+      { column: "region", bucket: null },
+      { column: "order_date", bucket: "month" },
+    ],
+    measures: [{ column: "revenue", agg: "sum" }],
+    reason: "many rows per key",
+  },
+};
+
+test("the suggested match keys on every group of the suggested summary", { timeout: 20_000 }, async () => {
+  api.suggestKeys.mockResolvedValue(SERVER_SUGGEST);
+  const { user } = setup();
+  await pickTables(user);
+  const match = await screen.findByRole("group", { name: "Match on" }, RADIX);
+  expect(await within(match).findByText("region = region")).toBeInTheDocument();
+  expect(within(match).getByText("order_date_month = month")).toBeInTheDocument();
+  const keys = [
+    { left: "region", right: "region" },
+    { left: "order_date_month", right: "month" },
+  ];
+  await screen.findByText("46 of 48 targets match", {}, RADIX);
+  const sent = api.previewDataset.mock.calls.at(-1)![1] as Recipe;
+  expect(sent.keys).toEqual(keys);
+  expect(sent.inputs[0].summarize).toEqual({ by: SERVER_SUGGEST.summarize!.by, measures: SERVER_SUGGEST.summarize!.measures });
+
+  await user.click(screen.getByRole("button", { name: 'Save as "orders + targets"' }));
+  await waitFor(() => expect(api.createDataset).toHaveBeenCalled(), RADIX);
+  expect((api.createDataset.mock.calls[0][1] as Recipe).keys).toEqual(keys);
+});
+
 test("filters edit the recipe and re-preview", { timeout: 20_000 }, async () => {
   const { user } = setup();
   await pickTables(user);
@@ -331,4 +370,34 @@ test("Stack mode retitles the sheet and drops the match", { timeout: 20_000 }, a
   await user.click(await screen.findByRole("radio", { name: "Stack" }, RADIX));
   expect(screen.getByRole("dialog", { name: "Stack tables" })).toBeInTheDocument();
   expect(screen.queryByRole("group", { name: "Match on" })).not.toBeInTheDocument();
+});
+
+test("the proposed name steps past a dataset that already has it", { timeout: 20_000 }, async () => {
+  // the server compares names by slug, so a differently cased "Orders + Targets" takes the name too
+  api.listDatasets.mockResolvedValue({ datasets: [{ ...DATASET, name: "Orders + Targets" }] });
+  const { user } = setup();
+  await pickTables(user);
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("orders + targets 2"), RADIX);
+});
+
+test("a save error about the name clears once the name is edited", { timeout: 20_000 }, async () => {
+  const taken = "A combined dataset named orders + targets already exists. Pick another name.";
+  api.createDataset.mockRejectedValue(new ApiError(422, taken, { errors: [taken] }));
+  const { user } = setup();
+  await pickTables(user);
+  await screen.findByText("46 of 48 targets match", {}, RADIX);
+  await user.click(screen.getByRole("button", { name: 'Save as "orders + targets"' }));
+  expect(await screen.findByText(taken, {}, RADIX)).toBeInTheDocument();
+  await user.type(screen.getByRole("textbox", { name: "Name" }), " by month");
+  expect(screen.queryByText(taken)).not.toBeInTheDocument();
+});
+
+test("the preview formats numbers the way the map's strip does", { timeout: 20_000 }, async () => {
+  api.previewDataset.mockResolvedValue({ ...PREVIEW, rows: [["2025-01", "West", 64.026, 0.0294981]] });
+  const { user } = setup();
+  await pickTables(user);
+  const table = await screen.findByRole("table", { name: "Combined rows" }, RADIX);
+  expect(within(table).getByText("64.03")).toBeInTheDocument();
+  expect(within(table).getByText("0.03")).toBeInTheDocument();
+  expect(within(table).queryByText("0.0294981")).not.toBeInTheDocument();
 });

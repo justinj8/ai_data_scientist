@@ -13,6 +13,8 @@ export interface LinksProps {
   onEdit: (datasetId: string, at: Point) => void;
   /** The dataset whose popover is open: its lines are drawn a touch stronger. */
   active?: string | null;
+  /** Whether a dataset joins or stacks, when known (a broken join can have no key lines left to show it). */
+  kindOf?: (id: string) => "join" | "stack" | undefined;
 }
 
 type Drawn = { link: MapLink; d: string; mid: Point; label: string | null };
@@ -32,14 +34,16 @@ const tableLabel = (cards: Map<string, MapCard>, e: MapEndpoint) => cards.get(en
  * combined dataset. The lines are drawn in SVG; each line that edits a dataset also gets a small focusable
  * button at its middle, listed in reading order (top to bottom, then left to right).
  */
-export function Links({ cards, links, positions, expanded, datasetName, onEdit, active }: LinksProps) {
-  const joined = new Set(links.filter((l) => l.kind === "key").map((l) => l.dataset_id));
+export function Links({ cards, links, positions, expanded, datasetName, onEdit, active, kindOf }: LinksProps) {
+  const keyed = new Set(links.filter((l) => l.kind === "key").map((l) => l.dataset_id));
+  const joins = (id: string) => (kindOf?.(id) ?? (keyed.has(id) ? "join" : "stack")) === "join";
   const drawn: Drawn[] = [];
   for (const link of links) {
     const from = cards.get(endpointKey(link.from));
     const to = cards.get(endpointKey(link.to));
     const a = positions[endpointKey(link.from)];
     const b = positions[endpointKey(link.to)];
+    // Only between two cards on the map: a line to a card that is gone (a removed source) would dangle.
     if (!from || !to || !a || !b) continue;
     const name = datasetName(link.dataset_id);
     let bz: Bezier;
@@ -56,8 +60,8 @@ export function Links({ cards, links, positions, expanded, datasetName, onEdit, 
       label = `${name}: ${l} to ${r}`;
     } else {
       bz = between(a, HEADER_H / 2, b, HEADER_H / 2);
-      // A stack's lines go card to card and edit it; a join is edited from its key lines.
-      if (!joined.has(link.dataset_id)) label = `${name}: ${tableLabel(cards, link.from)} stacked into ${name}`;
+      // A stack's lines go card to card and edit it; a join is edited from its key lines (or its card's menu).
+      if (!joins(link.dataset_id)) label = `${name}: ${tableLabel(cards, link.from)} stacked into ${name}`;
     }
     drawn.push({ link, d: pathOf(bz), mid: midpoint(bz), label });
   }

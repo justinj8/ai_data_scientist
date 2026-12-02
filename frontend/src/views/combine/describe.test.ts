@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { DatasetOut } from "../../api/types";
-import { refreshFailure } from "./describe";
+import { quotedList, refreshFailure } from "./describe";
 
 const at = (h: number, m: number) => {
   const d = new Date();
@@ -25,4 +25,11 @@ test("refreshFailure says the refresh failed and which snapshot is still shown",
   );
   expect(refreshFailure([ds([snap()])])).toBeNull();
   expect(refreshFailure([])).toBeNull();
+});
+
+test("quotedList quotes each name, so names holding \" + \" or \"and\" can't run together", () => {
+  expect(quotedList([])).toBe("");
+  expect(quotedList(["orders + targets"])).toBe('"orders + targets"');
+  expect(quotedList(["orders + targets", "revenue vs target"])).toBe('"orders + targets" and "revenue vs target"');
+  expect(quotedList(["a", "b and c", "d"])).toBe('"a", "b and c" and "d"');
 });

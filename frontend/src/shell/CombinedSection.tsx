@@ -9,7 +9,7 @@ import { ContextMenuArea, Menu, type MenuItem } from "../ui/Menu";
 import { Sheet } from "../ui/Sheet";
 import { Spinner } from "../ui/Spinner";
 import { COMBINED_SOURCE } from "../views/combine/catalog";
-import { refreshFailure } from "../views/combine/describe";
+import { quotedList, refreshFailure } from "../views/combine/describe";
 import { recipeSummary, refLabel } from "../views/combine/recipe";
 import { useRenameDataset, useRenameFocus } from "../views/combine/rename";
 import { RenameField } from "../views/combine/RenameField";
@@ -97,12 +97,13 @@ export function CombinedSection({
         const items = itemsFor(ds);
         return (
           <ContextMenuArea key={ds.id} items={items} onCloseAutoFocus={focusRename}>
-            <div className="group flex min-w-0 items-center">
+            {/* The "…" button floats over the count (shown on hover or focus), so counts line up with the tables above. */}
+            <div className="group relative flex min-w-0 items-center">
               {renaming === ds.id ? (
                 <RenameField
                   ref={renameField}
                   name={ds.name}
-                  className="my-px py-0.5"
+                  className="my-px mr-6 py-0.5"
                   onDone={(name) => {
                     setRenaming(null);
                     if (name && name !== ds.name) rename.mutate({ ds, name });
@@ -113,9 +114,9 @@ export function CombinedSection({
                   title={recipeSummary(ds, label)}
                   active={isInspected(ds)}
                   onClick={() => onInspect({ source: COMBINED_SOURCE, table: ds.slug })}
-                  className="flex-1"
+                  className="flex-1 [@media(hover:none)]:pr-8"
                   trailing={
-                    <span className="flex items-center gap-1.5">
+                    <span className="flex items-center gap-1.5 transition-opacity duration-100 group-hover:opacity-0 group-has-[[data-row-menu]:focus-visible]:opacity-0 group-has-[[data-row-menu][data-state=open]]:opacity-0 [@media(hover:none)]:opacity-100">
                       {badge && (
                         <span title={ds.problem ?? undefined} className={`rounded-[5px] px-1.5 text-[11px] leading-[17px] font-semibold ${badge.className}`}>
                           {badge.label}
@@ -135,8 +136,9 @@ export function CombinedSection({
               <Menu items={items} onCloseAutoFocus={focusRename}>
                 <button
                   type="button"
+                  data-row-menu
                   aria-label={`Options for ${ds.name}`}
-                  className="inline-flex size-[22px] shrink-0 items-center justify-center rounded-[6px] text-tertiary opacity-0 transition-opacity duration-100 group-hover:opacity-100 hover:bg-black/6 hover:text-label focus-visible:opacity-100 data-[state=open]:opacity-100 dark:hover:bg-white/10 [@media(hover:none)]:opacity-100"
+                  className="absolute top-1/2 right-0.5 inline-flex size-[22px] shrink-0 -translate-y-1/2 items-center justify-center rounded-[6px] text-tertiary opacity-0 transition-opacity duration-100 group-hover:opacity-100 hover:bg-black/6 hover:text-label focus-visible:opacity-100 data-[state=open]:opacity-100 dark:hover:bg-white/10 [@media(hover:none)]:opacity-100"
                 >
                   <Ellipsis {...ICON} />
                 </button>
@@ -179,5 +181,5 @@ export function CombinedSection({
 function deleteDescription(ds: DatasetOut, all: readonly DatasetOut[]): string {
   const readers = all.filter((d) => d.recipe.inputs.some((i) => "dataset" in i.ref && i.ref.dataset === ds.id)).map((d) => d.name);
   const base = "Its recipe and snapshots are removed. The tables it reads stay as they are.";
-  return readers.length ? `${base} ${readers.join(" + ")} ${readers.length === 1 ? "reads" : "read"} it and will show as Broken.` : base;
+  return readers.length ? `${base} ${quotedList(readers)} ${readers.length === 1 ? "reads" : "read"} it and will show as Broken.` : base;
 }

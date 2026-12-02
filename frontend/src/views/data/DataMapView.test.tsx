@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import type { Announcements } from "@dnd-kit/core";
 import type { DataMap, DatasetOut, MapCard, PreviewOut, Recipe, SourceOut, SuggestOut } from "../../api/types";
 import { createWorkspaceStore, WorkspaceStoreProvider, type WorkspaceStore } from "../../state/workspaces";
 
@@ -23,13 +24,14 @@ vi.mock("sonner", () => ({ toast: vi.fn() }));
 
 // jsdom has no layout, so drags are driven through the DndContext's own onDragEnd (what dnd-kit calls on a drop).
 type DropEnd = (e: unknown) => void;
-const dnd = vi.hoisted(() => ({ onDragEnd: null as DropEnd | null }));
+const dnd = vi.hoisted(() => ({ onDragEnd: null as DropEnd | null, accessibility: null as unknown }));
 vi.mock("@dnd-kit/core", async (orig) => {
   const real = await orig<typeof import("@dnd-kit/core")>();
   return {
     ...real,
     DndContext: (props: Parameters<typeof real.DndContext>[0]) => {
       dnd.onDragEnd = (props.onDragEnd as DropEnd | undefined) ?? null;
+      dnd.accessibility = props.accessibility ?? null;
       return <real.DndContext {...props} />;
     },
   };
@@ -287,6 +289,60 @@ test("dropping a column on another opens the popover pre-filled and saves", SLOW
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Combine orders and targets" })).not.toBeInTheDocument());
 });
 
+// What the server answers for orders x targets: two pairs, and summarize orders per region + month first.
+const SERVER_SUGGEST: SuggestOut = {
+  suggestions: [
+    { left: "region", right: "region", score: 0.86, overlap: 1, left_bucket: null, right_bucket: null, reason: "same name" },
+    { left: "order_date", right: "month", score: 0.78, overlap: 1, left_bucket: "month", right_bucket: null, reason: "dates by month" },
+  ],
+  summarize: {
+    side: "left",
+    by: [
+      { column: "region", bucket: null },
+      { column: "order_date", bucket: "month" },
+    ],
+    measures: [{ column: "revenue", agg: "sum" }],
+    reason: "many rows per key",
+  },
+};
+
+test("a dropped pair keeps every key the suggested summary groups by", SLOW, async () => {
+  api.suggestKeys.mockResolvedValue(SERVER_SUGGEST);
+  renderMap();
+  await screen.findByRole("group", { name: "orders" });
+  await drop(columnDrag("shop.orders", "order_date"), columnDrop("files.targets", "month"));
+  const pop = await screen.findByRole("dialog", { name: "Combine orders and targets" });
+  expect(await within(pop).findByText("order_date_month = month")).toBeInTheDocument();
+  expect(within(pop).getByText("region = region")).toBeInTheDocument();
+  const keys = [
+    { left: "order_date_month", right: "month" },
+    { left: "region", right: "region" },
+  ];
+  await waitFor(() => expect(api.previewDataset).toHaveBeenCalled());
+  expect((api.previewDataset.mock.calls.at(-1)![1] as Recipe).keys).toEqual(keys);
+
+  const save = within(pop).getByRole("button", { name: "Save combined" });
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  await waitFor(() => expect(api.createDataset).toHaveBeenCalled());
+  const recipe = api.createDataset.mock.calls[0][1] as Recipe;
+  expect(recipe.keys).toEqual(keys);
+  expect(recipe.inputs[0].summarize).toEqual({ by: SERVER_SUGGEST.summarize!.by, measures: SERVER_SUGGEST.summarize!.measures });
+});
+
+test("the popover's warnings sit by Save, outside the scrolling body", SLOW, async () => {
+  const fanout = "Keys repeat on both sides: each targets row matches up to 6 orders rows.";
+  api.previewDataset.mockResolvedValue({ ...PREVIEW, warnings: [fanout] });
+  renderMap();
+  await screen.findByRole("group", { name: "orders" });
+  await drop(columnDrag("shop.orders", "region"), columnDrop("files.targets", "region"));
+  const pop = await screen.findByRole("dialog", { name: "Combine orders and targets" });
+  const warning = await within(pop).findByText(fanout);
+  const footer = within(pop).getByRole("button", { name: "Save combined" }).closest("[data-footer]");
+  expect(footer).not.toBeNull();
+  expect(footer).toContainElement(warning);
+});
+
 test("dropping a column on a same-named column skips the suggestion", SLOW, async () => {
   renderMap();
   await screen.findByRole("group", { name: "orders" });
@@ -375,6 +431,42 @@ test("links are focusable buttons that open the dataset popover", SLOW, async ()
   expect(api.suggestKeys).not.toHaveBeenCalled();
 });
 
+test("a broken join whose input card is gone draws no dangling key lines or buttons", SLOW, async () => {
+  // orders' source was removed: the map has no orders card and (as the server sends it) only targets' input line
+  const broken: MapCard = { ...COMBINED, columns: [], rows: null, status: "broken", problem: "Missing input: orders" };
+  api.getDataMap.mockResolvedValue({
+    cards: [TARGETS, broken],
+    links: [LINKED_MAP.links[1]],
+    layout: { positions: {} },
+  } satisfies DataMap);
+  api.listDatasets.mockResolvedValue({ datasets: [{ ...DATASET, status: "broken", rows: null, problem: "Missing input: orders" }] });
+  const { container } = renderMap();
+  await screen.findByRole("group", { name: "orders + targets" });
+  await waitFor(() => expect(api.listDatasets).toHaveBeenCalled());
+  // the badge gets its own line, so the name keeps the card's width; the name's tooltip gives it in full
+  const card = screen.getByRole("group", { name: "orders + targets" });
+  expect(within(card).getByText("Broken")).toBeInTheDocument();
+  expect(within(card).getByRole("button", { name: "Open orders + targets" }).parentElement).not.toContainElement(within(card).getByText("Broken"));
+  // a join is edited from its key lines; with one side gone there is nothing to anchor a line button to
+  await waitFor(() => expect(screen.queryByRole("button", { name: /^orders \+ targets: / })).not.toBeInTheDocument());
+  expect(container.querySelectorAll("[data-link]")).toHaveLength(0);
+  // the input line between the two cards that still exist stays, dashed; no key curve is drawn
+  const paths = [...container.querySelectorAll("svg path[stroke]")].filter((p) => p.getAttribute("stroke") !== "transparent");
+  expect(paths).toHaveLength(1);
+  expect(paths[0]).toHaveAttribute("stroke-dasharray", "4 4");
+});
+
+test("key lines to a card that is no longer on the map are not drawn", SLOW, async () => {
+  api.getDataMap.mockResolvedValue({ cards: [TARGETS, COMBINED], links: LINKED_MAP.links, layout: { positions: {} } } satisfies DataMap);
+  api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  const { container } = renderMap();
+  await screen.findByRole("group", { name: "orders + targets" });
+  await waitFor(() => expect(api.listDatasets).toHaveBeenCalled());
+  expect(container.querySelectorAll("[data-link]")).toHaveLength(0);
+  const paths = [...container.querySelectorAll("svg path[stroke]")].filter((p) => p.getAttribute("stroke") !== "transparent");
+  expect(paths).toHaveLength(1);
+});
+
 test("database cards show their snapshot, combined cards their menu", SLOW, async () => {
   api.getDataMap.mockResolvedValue(LINKED_MAP);
   api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
@@ -388,10 +480,10 @@ test("database cards show their snapshot, combined cards their menu", SLOW, asyn
 
   const combined = screen.getByRole("group", { name: "orders + targets" });
   expect(within(combined).getByText("Combined")).toBeInTheDocument();
-  // its name's tooltip says what it does
+  // its name's tooltip gives the whole name, then what it does
   expect(within(combined).getByRole("button", { name: "Open orders + targets" })).toHaveAttribute(
     "title",
-    "orders summed per month and region, joined to targets on month and region",
+    "orders + targets\norders summed per month and region, joined to targets on month and region",
   );
   await user.click(within(combined).getByRole("button", { name: "Options for orders + targets" }));
   for (const item of ["Edit in sheet", "Refresh", "Rename", "Delete"]) {
@@ -459,4 +551,25 @@ test("a refresh that kept the old snapshot says it couldn't refresh", SLOW, asyn
   const orders = await screen.findByRole("group", { name: "orders" });
   await user.click(within(orders).getByRole("button", { name: "Refresh" }));
   await waitFor(() => expect(toast).toHaveBeenCalledWith("Couldn't refresh: Database unavailable. Showing the snapshot from 2:14 pm."));
+});
+
+test("drags are announced with table and column names, not internal ids", SLOW, async () => {
+  renderMap();
+  await screen.findByRole("group", { name: "orders" });
+  await waitFor(() => expect(dnd.accessibility).not.toBeNull());
+  const { announcements, screenReaderInstructions } = dnd.accessibility as {
+    announcements: Announcements;
+    screenReaderInstructions: { draggable: string };
+  };
+  const active = columnDrag("shop.orders", "order_date") as unknown as Parameters<Announcements["onDragStart"]>[0]["active"];
+  const over = columnDrop("files.targets", "month") as unknown as Parameters<Announcements["onDragOver"]>[0]["over"];
+  expect(announcements.onDragStart({ active })).toBe("Picked up order_date in orders.");
+  expect(announcements.onDragOver({ active, over })).toBe("order_date in orders is over month in targets.");
+  expect(announcements.onDragEnd({ active, over })).toBe("Dropped order_date in orders on month in targets.");
+  expect(announcements.onDragCancel({ active, over: null })).toBe("Stopped dragging order_date in orders.");
+  const card = { id: "card:shop.orders", data: { current: { type: "card", key: "shop.orders" } } } as unknown as typeof active;
+  expect(announcements.onDragEnd({ active: card, over: null })).toBe("Dropped orders.");
+  for (const text of [screenReaderInstructions.draggable, announcements.onDragStart({ active })!]) {
+    expect(text).not.toMatch(/col:|drop:|files\.|shop\./);
+  }
 });

@@ -61,6 +61,22 @@ export function describeSummary(table: string, s: Pick<Summarize, "by" | "measur
   return groups.length ? `${table} ${verb} per ${list(groups)}` : `${table} ${verb}`;
 }
 
+/**
+ * Dataset names as a list that reads one way only: '"orders + targets" and "revenue vs target"'. Names often hold
+ * " + " (the default "orders + targets") or "and", so each is quoted.
+ */
+export function quotedList(names: string[]): string {
+  return list(names.map((n) => `"${n}"`));
+}
+
+/** A combined row's cell, the same in the sheet's preview and the map's strip: numbers to two decimals. */
+export function previewCell(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "number") return Number.isInteger(v) ? v.toLocaleString("en-US") : v.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
 export const EXPLOSION_ROWS = 2_000_000;
 const GUARD_PREFIX = "This would create about";
 

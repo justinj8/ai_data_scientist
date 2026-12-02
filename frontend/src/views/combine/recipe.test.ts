@@ -71,6 +71,70 @@ describe("recipeReducer", () => {
     expect(withHint.recipe.keys).toEqual([{ left: "customer_id", right: "customer_id" }]);
   });
 
+  // The server's answer for orders (Postgres) x retail_workbook__targets: two pairs and a summary per region + month.
+  const REGION: Suggestion = { left: "region", right: "region", score: 0.86, overlap: 1, reason: "" };
+  const MONTH: Suggestion = { left: "order_date", right: "month", left_bucket: "month", right_bucket: null, score: 0.78, overlap: 1, reason: "" };
+  const SERVER_HINT: SummarizeHint = {
+    side: "left",
+    by: [
+      { column: "region", bucket: null },
+      { column: "order_date", bucket: "month" },
+    ],
+    measures: [
+      { column: "revenue", agg: "sum" },
+      { column: "units", agg: "sum" },
+    ],
+    reason: "",
+  };
+
+  test("a suggestion with a hint keys on every summarized group (the top pair first)", () => {
+    const s = recipeReducer(base(), { type: "applySuggestion", suggestion: REGION, hint: SERVER_HINT, suggestions: [REGION, MONTH] });
+    expect(s.recipe.keys).toEqual([
+      { left: "region", right: "region" },
+      { left: "order_date_month", right: "month" },
+    ]);
+    expect(s.recipe.inputs[0].summarize).toEqual({ by: SERVER_HINT.by, measures: SERVER_HINT.measures });
+    expect(s.recipe.inputs[1].summarize).toBeNull();
+  });
+
+  test("the dragged pair goes first, the hint's other group follows", () => {
+    const s = recipeReducer(base(), { type: "applySuggestion", suggestion: MONTH, hint: SERVER_HINT, suggestions: [REGION, MONTH] });
+    expect(s.recipe.keys).toEqual([
+      { left: "order_date_month", right: "month" },
+      { left: "region", right: "region" },
+    ]);
+    expect(s.recipe.inputs[0].summarize?.by).toEqual(SERVER_HINT.by);
+  });
+
+  test("other suggestions outside the hint's groups, or reusing a column, are not added", () => {
+    const other: Suggestion = { left: "order_id", right: "month", score: 0.3, overlap: 0.1, reason: "" };
+    const again: Suggestion = { left: "region", right: "target", score: 0.2, overlap: 0.1, reason: "" };
+    // ranked best first, as the server sends them: one pair per group, never a column twice
+    const s = recipeReducer(base(), {
+      type: "applySuggestion",
+      suggestion: MONTH,
+      hint: SERVER_HINT,
+      suggestions: [REGION, MONTH, again, other],
+    });
+    expect(s.recipe.keys).toEqual([
+      { left: "order_date_month", right: "month" },
+      { left: "region", right: "region" },
+    ]);
+    const noHint = recipeReducer(base(), { type: "applySuggestion", suggestion: MONTH, suggestions: [REGION, MONTH] });
+    expect(noHint.recipe.keys).toEqual([{ left: "order_date_month", right: "month" }]);
+  });
+
+  test("a hint that doesn't group by the chosen pair keeps that pair's column in the summary", () => {
+    const id: Suggestion = { left: "customer_id", right: "customer_id", score: 0.9, overlap: 1, reason: "" };
+    const s = recipeReducer(base(), { type: "applySuggestion", suggestion: id, hint: SERVER_HINT, suggestions: [REGION, MONTH, id] });
+    expect(s.recipe.keys[0]).toEqual({ left: "customer_id", right: "customer_id" });
+    // every key must survive the summary, or the join can't find it
+    for (const k of s.recipe.keys) {
+      const by = s.recipe.inputs[0].summarize!.by.map((g) => (g.bucket ? `${g.column}_${g.bucket}` : g.column));
+      expect(by).toContain(k.left);
+    }
+  });
+
   test("setKind stack clears keys; join keeps two inputs", () => {
     const withKeys = draft({ ...join(orders, targets), keys: [{ left: "a", right: "b" }] });
     const stack = recipeReducer(withKeys, { type: "setKind", kind: "stack" });
@@ -169,6 +233,16 @@ describe("defaultName", () => {
     const stack = { ...join(orders, targets), kind: "stack" as const, inputs: [orders, targets, orders, targets].map(input) };
     expect(defaultName(stack, ["orders", "targets", "a", "b"])).toBe("orders, targets and 2 more");
     expect(defaultName(stack, ["orders", "targets"])).toBe("orders + targets");
+  });
+  test("steps past names already taken", () => {
+    const r = join(orders, targets);
+    expect(defaultName(r, ["orders", "targets"], ["orders + targets"])).toBe("orders + targets 2");
+    // the server compares names by their slug: "Orders + Targets" is taken too
+    expect(defaultName(r, ["orders", "targets"], ["Orders  +  Targets", "orders + targets 2"])).toBe("orders + targets 3");
+    expect(defaultName(r, ["orders", "targets"], ["revenue vs target"])).toBe("orders + targets");
+    const long = defaultName(r, ["a".repeat(60), "b".repeat(60)], [defaultName(r, ["a".repeat(60), "b".repeat(60)])]);
+    expect(long.length).toBeLessThanOrEqual(80);
+    expect(long.endsWith(" 2")).toBe(true);
   });
   test("is capped at 80 characters", () => {
     expect(defaultName(join(orders, targets), ["a".repeat(60), "b".repeat(60)]).length).toBeLessThanOrEqual(80);

@@ -84,6 +84,47 @@ export function SourceCard(props: SourceCardProps) {
       ]
     : [];
 
+  const name =
+    renaming && props.dataset?.onRename ? (
+      <RenameField
+        ref={renameField}
+        name={card.name}
+        className="h-6 text-[13px] font-semibold"
+        onDone={(next) => {
+          setRenaming(false);
+          if (next && next !== card.name) props.dataset?.onRename?.(next);
+        }}
+      />
+    ) : (
+      <button
+        type="button"
+        aria-label={`Open ${card.name}`}
+        // The whole name (long workbook table names truncate), then what a combined dataset does.
+        title={props.summary ? `${card.name}\n${props.summary}` : card.name}
+        onClick={props.onOpen}
+        className={`min-w-0 flex-1 truncate rounded-[5px] text-left font-semibold hover:underline ${focusRing}`}
+      >
+        {card.name}
+      </button>
+    );
+  const rows = card.rows != null && (
+    <span className="shrink-0 text-[11.5px] text-tertiary tabular-nums">
+      <span>{card.rows.toLocaleString("en-US")}</span>
+      <span className="sr-only"> rows</span>
+    </span>
+  );
+  const menuButton = props.dataset && (
+    <Menu items={menu} onCloseAutoFocus={focusRename}>
+      <button
+        type="button"
+        aria-label={`Options for ${card.name}`}
+        className={`-mr-1.5 inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-tertiary hover:bg-fill hover:text-label ${focusRing}`}
+      >
+        <Ellipsis size={15} strokeWidth={1.75} />
+      </button>
+    </Menu>
+  );
+
   return (
     <div
       ref={setTarget}
@@ -98,54 +139,30 @@ export function SourceCard(props: SourceCardProps) {
       <div
         ref={setHandle}
         {...listeners}
-        className={`flex items-center gap-2 px-3 ${usable ? "cursor-grab active:cursor-grabbing" : ""}`}
+        // With a status badge the name gets a line of its own, so "Broken" never squeezes it to "ord…".
+        className={`flex px-3 ${badge ? "flex-col justify-center gap-0.5" : "items-center gap-2"} ${usable ? "cursor-grab active:cursor-grabbing" : ""}`}
         style={{ height: HEADER_H, touchAction: "none" }}
         title={card.problem ?? undefined}
       >
-        <SourceChip label={chip.label} tone={chip.tone} />
-        {renaming && props.dataset?.onRename ? (
-          <RenameField
-            ref={renameField}
-            name={card.name}
-            className="h-6 text-[13px] font-semibold"
-            onDone={(name) => {
-              setRenaming(false);
-              if (name && name !== card.name) props.dataset?.onRename?.(name);
-            }}
-          />
+        {badge ? (
+          <>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <SourceChip label={chip.label} tone={chip.tone} />
+              <span className={`shrink-0 rounded-[5px] px-1.5 text-[11px] leading-[17px] font-semibold ${badge.className}`}>{badge.label}</span>
+              <span className="flex-1" />
+              {rows}
+              {/* Taller than the line: let it overlap the padding so the name's line keeps its height. */}
+              <span className="-my-1 flex">{menuButton}</span>
+            </div>
+            <div className="flex min-w-0">{name}</div>
+          </>
         ) : (
-          <button
-            type="button"
-            aria-label={`Open ${card.name}`}
-            title={props.summary}
-            onClick={props.onOpen}
-            className={`min-w-0 flex-1 truncate rounded-[5px] text-left font-semibold hover:underline ${focusRing}`}
-          >
-            {card.name}
-          </button>
-        )}
-        {badge && (
-          <span className={`shrink-0 rounded-[5px] px-1.5 text-[11px] leading-[17px] font-semibold ${badge.className}`}>{badge.label}</span>
-        )}
-        {card.rows != null && (
-          <span className="shrink-0 text-[11.5px] text-tertiary tabular-nums">
-            <span>{card.rows.toLocaleString("en-US")}</span>
-            <span className="sr-only"> rows</span>
-          </span>
-        )}
-        {props.dataset && (
-          <Menu
-            items={menu}
-            onCloseAutoFocus={focusRename}
-          >
-            <button
-              type="button"
-              aria-label={`Options for ${card.name}`}
-              className={`-mr-1.5 inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-tertiary hover:bg-fill hover:text-label ${focusRing}`}
-            >
-              <Ellipsis size={15} strokeWidth={1.75} />
-            </button>
-          </Menu>
+          <>
+            <SourceChip label={chip.label} tone={chip.tone} />
+            {name}
+            {rows}
+            {menuButton}
+          </>
         )}
       </div>
 

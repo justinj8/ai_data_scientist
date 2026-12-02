@@ -545,14 +545,17 @@ test("Edit opens the Combine sheet on the saved dataset", RADIX, async () => {
 });
 
 test("removing a used source asks first and forces on confirm", RADIX, async () => {
-  mocked.removeSource.mockRejectedValueOnce(apiError(409, "Used by orders and targets.", ["orders", "targets"])).mockResolvedValueOnce(undefined);
+  // names can hold " + " themselves: each is quoted so the list reads one way only
+  mocked.removeSource
+    .mockRejectedValueOnce(apiError(409, "Used by orders + targets and revenue vs target.", ["orders + targets", "revenue vs target"]))
+    .mockResolvedValueOnce(undefined);
   renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [PARTIAL] });
   await user.click(await screen.findByRole("button", { name: "Options for db" }));
   await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
   const sheet = await screen.findByRole("dialog", { name: "Remove db?" });
   await user.click(within(sheet).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(mocked.removeSource).toHaveBeenCalledWith("W1", "db"));
-  expect(await within(sheet).findByText("Used by orders + targets.")).toBeInTheDocument();
+  expect(await within(sheet).findByText('Used by "orders + targets" and "revenue vs target".')).toBeInTheDocument();
   expect(mocked.removeSource).toHaveBeenCalledTimes(1);
   await user.click(within(sheet).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(mocked.removeSource).toHaveBeenLastCalledWith("W1", "db", { force: true }));
@@ -562,8 +565,8 @@ test("removing a used source asks first and forces on confirm", RADIX, async () 
 });
 
 test("removing the uploads while combined datasets exist shows why, with no way to force it", RADIX, async () => {
-  const detail = "Used by orders + targets. Delete those combined datasets first.";
-  mocked.removeSource.mockRejectedValue(apiError(409, detail, ["orders + targets"]));
+  mocked.removeSource.mockRejectedValue(apiError(409, "Used by orders + targets. Delete those combined datasets first.", ["orders + targets"]));
+  const detail = 'Used by "orders + targets". Delete those combined datasets first.';
   renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [PARTIAL] });
   await user.click(await screen.findByRole("button", { name: "Options for files" }));
   await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
@@ -597,5 +600,5 @@ test("deleting a dataset that others read says they will show as Broken", RADIX,
   await user.click(await screen.findByRole("button", { name: "Options for orders + targets" }));
   await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
   const sheet = await screen.findByRole("dialog", { name: "Delete orders + targets?" });
-  expect(within(sheet).getByText(/q1 sales reads it and will show as Broken\./)).toBeInTheDocument();
+  expect(within(sheet).getByText(/"q1 sales" reads it and will show as Broken\./)).toBeInTheDocument();
 });

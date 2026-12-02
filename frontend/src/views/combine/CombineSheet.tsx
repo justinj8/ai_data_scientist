@@ -82,7 +82,8 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
 
   // The name follows the tables until the person types one.
   const [nameTouched, setNameTouched] = useState(!!editingId || !!(prefill && "name" in prefill && prefill.name));
-  const autoName = defaultName(recipe, labels);
+  const taken = (catalog.datasets ?? []).filter((d) => d.id !== editingId).map((d) => d.name);
+  const autoName = defaultName(recipe, labels, taken);
   useEffect(() => {
     if (loaded && !nameTouched && autoName !== recipe.name) dispatch({ type: "setName", name: autoName });
   }, [loaded, nameTouched, autoName, recipe.name]);
@@ -101,7 +102,7 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
       const out = await api.suggestKeys(wid, left, right);
       if (n !== seq.current) return;
       const top = out.suggestions[0];
-      if (top) dispatch({ type: "applySuggestion", suggestion: top, hint: out.summarize });
+      if (top) dispatch({ type: "applySuggestion", suggestion: top, hint: out.summarize, suggestions: out.suggestions });
       else setMatchNote("No shared columns found. Pick the columns that hold the same values.");
       setHint(out.summarize);
     } catch (e) {
@@ -364,6 +365,7 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
               placeholder="orders + targets"
               onChange={(e) => {
                 setNameTouched(true);
+                if (save.error) save.reset(); // a "name taken" error is about the old name
                 dispatch({ type: "setName", name: e.target.value });
               }}
             />

@@ -13,7 +13,7 @@ import { explosionWarning } from "../combine/describe";
 import { FilterChips } from "../combine/FilterChips";
 import { KeepControl } from "../combine/KeepControl";
 import { MatchRow } from "../combine/MatchRow";
-import { MatchStats } from "../combine/MatchStats";
+import { MatchStats, MatchWarnings } from "../combine/MatchStats";
 import { defaultName, emptyDraft, isPreviewable, recipeReducer, type RecipeDraft } from "../combine/recipe";
 import { SummarizeRow } from "../combine/SummarizeRow";
 import { usePreview } from "../combine/usePreview";
@@ -39,7 +39,8 @@ export interface LinkPopoverProps {
   snapshotFor: (refs: Ref[]) => string | null;
 }
 
-export const POPOVER_W = 300;
+// Wide enough for the Keep segments ("Only matches", "All orders", "Everything") to read in full.
+export const POPOVER_W = 360;
 const STRIP_SPACE = 200; // the preview strip and its margins
 const MARGIN = 12;
 const complete = (k: KeyPair) => !!k.left && !!k.right;
@@ -84,7 +85,8 @@ export function LinkPopover({ wid, draft: start, anchor, viewport, onClose, onOp
 
   // The name follows the tables until the person types one.
   const [nameTouched, setNameTouched] = useState(!!editingId);
-  const autoName = defaultName(recipe, labels);
+  const taken = (catalog.datasets ?? []).filter((d) => d.id !== editingId).map((d) => d.name);
+  const autoName = defaultName(recipe, labels, taken);
   useEffect(() => {
     if (loaded && !nameTouched && autoName && autoName !== recipe.name) dispatch({ type: "setName", name: autoName });
   }, [loaded, nameTouched, autoName, recipe.name]);
@@ -104,7 +106,7 @@ export function LinkPopover({ wid, draft: start, anchor, viewport, onClose, onOp
       .then((out) => {
         if (!current()) return;
         const fit = out.suggestions.find((s) => s.left === start.pair.left && s.right === start.pair.right);
-        if (fit) dispatch({ type: "applySuggestion", suggestion: fit, hint: out.summarize });
+        if (fit) dispatch({ type: "applySuggestion", suggestion: fit, hint: out.summarize, suggestions: out.suggestions });
         setHint(out.summarize);
       })
       .catch((e: Error) => {
@@ -319,6 +321,7 @@ export function LinkPopover({ wid, draft: start, anchor, viewport, onClose, onOp
                 estimatedRows={showStats ? (data?.estimated_rows ?? 0) : 0}
                 left={labels[0]}
                 right={labels[1]}
+                showWarnings={false}
               />
               <div>
                 <label htmlFor={nameId} className="mb-1 block text-[11.5px] leading-4 text-secondary">
@@ -332,6 +335,7 @@ export function LinkPopover({ wid, draft: start, anchor, viewport, onClose, onOp
                   placeholder="orders + targets"
                   onChange={(e) => {
                     setNameTouched(true);
+                    if (save.error) save.reset(); // a "name taken" error is about the old name
                     dispatch({ type: "setName", name: e.target.value });
                   }}
                 />
@@ -347,25 +351,33 @@ export function LinkPopover({ wid, draft: start, anchor, viewport, onClose, onOp
           )}
         </div>
 
-        <div className="flex items-center gap-2 px-3.5 pt-2 pb-3 shadow-[inset_0_.5px_0_var(--separator)]">
-          <button
-            type="button"
-            className={`mr-auto ${linkButton}`}
-            onClick={() => {
-              onOpenSheet(editingId ? { datasetId: editingId } : recipe);
-              onClose();
-            }}
-          >
-            Open in sheet
-          </button>
-          <button
-            type="button"
-            disabled={!canSave}
-            onClick={() => save.mutate()}
-            className={`inline-flex h-7 items-center rounded-full bg-accent px-3.5 text-[12.5px] font-medium text-white transition-[filter] duration-150 hover:brightness-110 disabled:pointer-events-none disabled:opacity-40 ${focusRing}`}
-          >
-            {save.isPending ? "Saving…" : "Save combined"}
-          </button>
+        {/* The footer never scrolls away: a fan-out or explosion warning stays in view next to Save. */}
+        <div data-footer className="space-y-2 px-3.5 pt-2 pb-3 shadow-[inset_0_.5px_0_var(--separator)]">
+          {showStats && (data?.warnings.length || guard) ? (
+            <div className="max-h-[104px] overflow-y-auto">
+              <MatchWarnings warnings={data?.warnings ?? []} estimatedRows={data?.estimated_rows ?? 0} />
+            </div>
+          ) : null}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className={`mr-auto ${linkButton}`}
+              onClick={() => {
+                onOpenSheet(editingId ? { datasetId: editingId } : recipe);
+                onClose();
+              }}
+            >
+              Open in sheet
+            </button>
+            <button
+              type="button"
+              disabled={!canSave}
+              onClick={() => save.mutate()}
+              className={`inline-flex h-7 items-center rounded-full bg-accent px-3.5 text-[12.5px] font-medium text-white transition-[filter] duration-150 hover:brightness-110 disabled:pointer-events-none disabled:opacity-40 ${focusRing}`}
+            >
+              {save.isPending ? "Saving…" : "Save combined"}
+            </button>
+          </div>
         </div>
       </div>
 

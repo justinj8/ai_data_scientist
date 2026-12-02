@@ -22,10 +22,14 @@ function fmt(v: unknown): string {
   return String(v);
 }
 
-export type DataTableProps =
+export type DataTableProps = (
   | { columns: string[]; rows: unknown[][]; height?: number; label?: string; block?: never; maxHeight?: never }
   /** Block form, used by answer and Board cards: `maxHeight` caps the height and a note shows truncated totals. */
-  | { block: TableBlock; maxHeight?: number; label?: string; columns?: never; rows?: never; height?: never };
+  | { block: TableBlock; maxHeight?: number; label?: string; columns?: never; rows?: never; height?: never }
+) & {
+  /** How a cell reads; the default keeps six significant digits. */
+  format?: (v: unknown) => string;
+};
 
 /**
  * A table of query results whose rows are virtualized (32 px each) under a sticky header, so a few
@@ -36,6 +40,7 @@ export function DataTable(props: DataTableProps) {
   const rows = props.block ? props.block.rows : props.rows;
   const height = (props.block ? props.maxHeight : props.height) ?? 320;
   const totalRows = props.block?.total_rows;
+  const format = props.format ?? fmt;
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
@@ -53,11 +58,11 @@ export function DataTable(props: DataTableProps) {
     return {
       numeric: columns.map((_, i) => sample.some((r) => typeof r[i] === "number")),
       widths: columns.map((c, i) => {
-        const chars = sample.reduce((m, r) => Math.max(m, fmt(r[i]).length), c.length);
+        const chars = sample.reduce((m, r) => Math.max(m, format(r[i]).length), c.length);
         return Math.min(MAX_COL_PX, Math.max(MIN_COL_PX, Math.ceil(chars * CHAR_PX + CELL_PAD_PX)));
       }),
     };
-  }, [columns, rows]);
+  }, [columns, rows, format]);
   const tableWidth = widths.reduce((a, b) => a + b, 0);
 
   const items = virtualizer.getVirtualItems();
@@ -110,7 +115,7 @@ export function DataTable(props: DataTableProps) {
               return (
                 <tr key={item.key} aria-rowindex={item.index + 2} style={{ height: ROW_HEIGHT }} className={item.index % 2 ? "bg-fill/50" : undefined}>
                   {columns.map((_, i) => {
-                    const text = fmt(row[i]);
+                    const text = format(row[i]);
                     return (
                       <td key={i} title={text.length > 24 ? text : undefined} className={`truncate px-3 text-label ${align(i)}`}>
                         {text}

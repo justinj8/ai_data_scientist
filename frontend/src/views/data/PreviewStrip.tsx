@@ -1,5 +1,5 @@
 import type { PreviewOut } from "../../api/types";
-import { snapshotLabel } from "../combine/describe";
+import { previewCell, snapshotLabel } from "../combine/describe";
 import { PREVIEW_ROWS } from "../combine/PreviewTable";
 import { Spinner } from "../../ui/Spinner";
 
@@ -12,13 +12,6 @@ export interface PreviewStripProps {
   errors?: string[];
   /** When the database rows were taken (the oldest snapshot an input reads). */
   snapshot?: string | null;
-}
-
-function cell(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  if (typeof v === "number") return Number.isInteger(v) ? v.toLocaleString("en-US") : v.toLocaleString("en-US", { maximumFractionDigits: 2 });
-  if (typeof v === "object") return JSON.stringify(v);
-  return String(v);
 }
 
 /** The combined rows, live, along the bottom of the map while a link is being made or edited. */
@@ -68,7 +61,7 @@ export function PreviewStrip({ name, preview, loading, paused, errors, snapshot 
                 <tr key={i}>
                   {r.map((v, j) => (
                     <td key={j} className={`px-3.5 py-1 whitespace-nowrap text-label ${typeof v === "number" ? "text-right" : ""}`}>
-                      {cell(v)}
+                      {previewCell(v)}
                     </td>
                   ))}
                 </tr>

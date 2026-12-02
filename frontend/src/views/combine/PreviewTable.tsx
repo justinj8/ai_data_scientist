@@ -2,8 +2,10 @@ import type { PreviewOut } from "../../api/types";
 import { DataTable } from "../../components/DataTable";
 import { Shimmer } from "../../ui/Shimmer";
 import { Spinner } from "../../ui/Spinner";
+import { previewCell } from "./describe";
 
 export const PREVIEW_ROWS = 50;
+
 const HEIGHT = 220;
 
 export interface PreviewTableProps {
@@ -48,7 +50,7 @@ export function PreviewTable({ preview, loading, paused, errors }: PreviewTableP
             className={`transition-opacity duration-150 ${paused || (errors && errors.length) ? "pointer-events-none opacity-35" : loading ? "opacity-70" : ""}`}
             inert={!!paused}
           >
-            <DataTable columns={preview.columns} rows={preview.rows.slice(0, PREVIEW_ROWS)} height={HEIGHT} label="Combined rows" />
+            <DataTable columns={preview.columns} rows={preview.rows.slice(0, PREVIEW_ROWS)} height={HEIGHT} label="Combined rows" format={previewCell} />
           </div>
           {paused && (
             <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-[13px] leading-[18px] font-medium text-label">

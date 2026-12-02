@@ -9,6 +9,7 @@ import { Button } from "../ui/Button";
 import { ContextMenuArea, Menu, type MenuItem } from "../ui/Menu";
 import { Sheet } from "../ui/Sheet";
 import { Spinner } from "../ui/Spinner";
+import { quotedList } from "../views/combine/describe";
 import { CombinedSection } from "./CombinedSection";
 import { useInvalidateCombined } from "./combinedQueries";
 import { SectionHeader, SidebarItem } from "./SidebarItem";
@@ -168,13 +169,13 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
       >
         {usedBy ? (
           <div role="alert" className="t-callout mb-3">
-            <p className="font-medium text-label">Used by {usedBy.join(" + ")}.</p>
+            <p className="font-medium text-label">Used by {quotedList(usedBy)}.</p>
             <p className="text-secondary">Remove it anyway and they show as Broken until you edit them.</p>
           </div>
         ) : (
           remove.error && (
             <p role="alert" className="t-callout mb-3 text-red">
-              {remove.error.message}
+              {blocked ? `Used by ${quotedList(conflict?.usedBy ?? [])}. Delete those combined datasets first.` : remove.error.message}
             </p>
           )
         )}

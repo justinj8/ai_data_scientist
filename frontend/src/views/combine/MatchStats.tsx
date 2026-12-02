@@ -10,12 +10,12 @@ export interface MatchStatsProps {
   estimatedRows: number;
   left: string;
   right: string;
+  /** Off where the warnings show elsewhere (the map popover keeps them by Save, never scrolled away). */
+  showWarnings?: boolean;
 }
 
 /** Honest match numbers ("✓ 46 of 48 targets match") with a thin meter, then the warnings in orange. */
-export function MatchStats({ match, warnings, estimatedRows, left, right }: MatchStatsProps) {
-  const guard = explosionWarning(estimatedRows, warnings);
-  const rest = warnings.filter((w) => w !== guard);
+export function MatchStats({ match, warnings, estimatedRows, left, right, showWarnings = true }: MatchStatsProps) {
   const ratio = match && match.right_total > 0 ? match.right_matched / match.right_total : 0;
   const good = ratio >= 0.5;
 
@@ -30,16 +30,19 @@ export function MatchStats({ match, warnings, estimatedRows, left, right }: Matc
     <div className="min-w-0 space-y-1.5">
       <div role="status" aria-live="polite" aria-atomic="true">
         {match && (
-          <div className="flex items-center gap-2 text-[13px] leading-[18px]">
+          <div className="flex items-start gap-2 text-[13px] leading-[18px]">
             {good ? (
-              <Check aria-hidden="true" size={14} strokeWidth={2.25} className="shrink-0 text-green" />
+              <Check aria-hidden="true" size={14} strokeWidth={2.25} className="mt-0.5 shrink-0 text-green" />
             ) : (
-              <AlertTriangle aria-hidden="true" size={14} strokeWidth={2} className="shrink-0 text-orange" />
+              <AlertTriangle aria-hidden="true" size={14} strokeWidth={2} className="mt-0.5 shrink-0 text-orange" />
             )}
-            <span className="font-medium text-label">{matchText}</span>
-            <span className="truncate text-secondary">
-              {`${match.left_matched.toLocaleString()} of ${match.left_total.toLocaleString()} ${left} rows have a match`}
-            </span>
+            {/* One sentence that wraps as text in a narrow popover, rather than squeezing each phrase into a column. */}
+            <p className="min-w-0">
+              <span className="font-medium text-label">{matchText}</span>{" "}
+              <span className="text-secondary">
+                {`${match.left_matched.toLocaleString()} of ${match.left_total.toLocaleString()} ${left} rows have a match`}
+              </span>
+            </p>
           </div>
         )}
       </div>
@@ -58,6 +61,18 @@ export function MatchStats({ match, warnings, estimatedRows, left, right }: Matc
           />
         </div>
       )}
+      {showWarnings && <MatchWarnings warnings={warnings} estimatedRows={estimatedRows} />}
+    </div>
+  );
+}
+
+/** The preview's warnings in orange: the explosion guard first (an alert), then the rest. */
+export function MatchWarnings({ warnings, estimatedRows }: { warnings: string[]; estimatedRows: number }) {
+  const guard = explosionWarning(estimatedRows, warnings);
+  const rest = warnings.filter((w) => w !== guard);
+  if (!guard && rest.length === 0) return null;
+  return (
+    <div className="min-w-0 space-y-1">
       {guard && (
         <p role="alert" className="flex gap-1.5 text-[12px] leading-4 font-medium text-orange">
           <AlertTriangle aria-hidden="true" size={12} strokeWidth={2} className="mt-0.5 shrink-0" />

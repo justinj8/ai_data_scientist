@@ -5,6 +5,7 @@ import {
   pointerWithin,
   useSensor,
   useSensors,
+  type Announcements,
   type CollisionDetection,
   type DragEndEvent,
   type DragMoveEvent,
@@ -120,6 +121,23 @@ export default function DataMapView({ wid }: ViewProps) {
     }));
   };
   const close = useCallback(() => setEditor(null), []);
+
+  // What screen readers hear during a drag: table and column names, never the internal drag ids.
+  const dragName = (d: DragData | undefined) => {
+    if (!d) return "the item";
+    const table = byKey.get(d.key)?.name ?? d.key;
+    return d.type === "column" ? `${d.column} in ${table}` : table;
+  };
+  const named = (x: { data: { current?: unknown } } | null) => dragName(x?.data.current as DragData | undefined);
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Picked up ${named(active)}.`,
+    onDragOver: ({ active, over }) => (over ? `${named(active)} is over ${named(over)}.` : `${named(active)} is no longer over a table.`),
+    onDragEnd: ({ active, over }) => (over ? `Dropped ${named(active)} on ${named(over)}.` : `Dropped ${named(active)}.`),
+    onDragCancel: ({ active }) => `Stopped dragging ${named(active)}.`,
+  };
+  const screenReaderInstructions = {
+    draggable: "Drag a column onto a column of another table to combine them, or use Combine with… on the table.",
+  };
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const onDragStart = (e: DragStartEvent) => setDragging((e.active.data.current as DragData | undefined) ?? null);
@@ -239,7 +257,15 @@ export default function DataMapView({ wid }: ViewProps) {
     <div ref={viewportRef} className="relative h-full min-h-[320px]">
       {actions.host}
       <div ref={scrollRef} className="absolute inset-0 overflow-auto">
-        <DndContext sensors={sensors} collisionDetection={collide} onDragStart={onDragStart} onDragMove={onDragMove} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={collide}
+          accessibility={{ announcements, screenReaderInstructions }}
+          onDragStart={onDragStart}
+          onDragMove={onDragMove}
+          onDragEnd={onDragEnd}
+          onDragCancel={onDragCancel}
+        >
           <div
             className="relative"
             style={{ width: size.width, height: size.height, minWidth: "100%", minHeight: "100%" }}
@@ -298,6 +324,7 @@ export default function DataMapView({ wid }: ViewProps) {
               expanded={expanded}
               datasetName={nameOf}
               active={editor?.draft.mode === "edit" ? editor.draft.datasetId : null}
+              kindOf={(id) => datasetOf(id)?.recipe.kind}
               onEdit={(datasetId, at) => open({ mode: "edit", datasetId }, at)}
             />
           </div>

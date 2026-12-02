@@ -5,7 +5,8 @@ export interface SegmentedProps<T extends string> {
   /** Names the radio group for assistive technology. */
   label: string;
   value: T;
-  options: { value: T; label: string }[];
+  /** `shrink` lets a segment with a long label (a table's name) truncate so the others read in full. */
+  options: { value: T; label: string; shrink?: boolean }[];
   onChange: (value: T) => void;
 }
 
@@ -15,7 +16,7 @@ export function Segmented<T extends string>({ label, value, options, onChange }:
   return (
     <div role="radiogroup" aria-label={label} className="inline-flex max-w-full rounded-[9px] bg-fill p-0.5">
       {options.map((o) => (
-        <label key={o.value} className="relative min-w-0">
+        <label key={o.value} title={o.shrink ? o.label : undefined} className={`relative ${o.shrink ? "min-w-0" : "shrink-0"}`}>
           <input
             type="radio"
             name={name}
@@ -42,7 +43,7 @@ export function KeepControl({ value, onChange, left }: { value: Recipe["keep"]; 
       onChange={onChange}
       options={[
         { value: "matches", label: "Only matches" },
-        { value: "left", label: `All ${left || "rows of the first table"}` },
+        { value: "left", label: `All ${left || "rows of the first table"}`, shrink: true },
         { value: "all", label: "Everything" },
       ]}
     />
