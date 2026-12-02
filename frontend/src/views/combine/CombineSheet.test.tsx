@@ -95,6 +95,7 @@ const RECIPE: Recipe = {
 const DATASET: DatasetOut = {
   id: "d1",
   name: "orders + targets",
+  slug: "orders_targets",
   recipe: RECIPE,
   status: "ok",
   rows: 48,
@@ -160,6 +161,9 @@ test("picking two tables pre-fills the suggested match and shows stats", { timeo
   expect(screen.getByText("orders summed per month and region")).toBeInTheDocument();
   expect(await screen.findByText("46 of 48 targets match", {}, RADIX)).toBeInTheDocument();
   expect(screen.getByRole("meter", { name: "Targets matched" })).toHaveAttribute("aria-valuenow", "46");
+  // the numbers are announced politely when they change
+  const live = screen.getAllByRole("status").find((el) => el.textContent?.includes("46 of 48 targets match"));
+  expect(live).toHaveAttribute("aria-live", "polite");
 
   const sent = api.previewDataset.mock.calls.at(-1)!;
   expect(sent[1]).toMatchObject({ name: "orders + targets", keys: [{ left: "order_date_month", right: "month" }] });
@@ -184,6 +188,7 @@ test("filters edit the recipe and re-preview", { timeout: 20_000 }, async () => 
   await user.selectOptions(within(editor).getByLabelText("Condition"), "=");
   await user.type(within(editor).getByLabelText("Value"), "West");
   await user.click(within(editor).getByRole("button", { name: "Add" }));
+  expect(api.getOverview).not.toHaveBeenCalled(); // R15: no value suggestions from a database table
 
   expect(screen.getByText("region is West")).toBeInTheDocument();
   await waitFor(() => expect(api.previewDataset.mock.calls.length).toBeGreaterThan(before), RADIX);
@@ -193,9 +198,15 @@ test("filters edit the recipe and re-preview", { timeout: 20_000 }, async () => 
   await user.click(screen.getByRole("button", { name: "Remove region is West" }));
   expect(screen.queryByText("region is West")).not.toBeInTheDocument();
 
-  // Escape in an inline editor closes the editor, not the sheet
+  // a file table's text values are suggested, sorted, from its first rows
   await user.click(screen.getByRole("button", { name: "Add condition on targets" }));
-  await user.click(within(screen.getByRole("group", { name: "New condition on targets" })).getByLabelText("Value"));
+  const fileEditor = screen.getByRole("group", { name: "New condition on targets" });
+  await user.selectOptions(within(fileEditor).getByLabelText("Column"), "region");
+  await waitFor(() => expect(api.getOverview).toHaveBeenCalledWith("w1", "files", "targets"), RADIX);
+  await waitFor(() => expect([...fileEditor.querySelectorAll("datalist option")].map((o) => o.getAttribute("value"))).toEqual(["East", "West"]), RADIX);
+
+  // Escape in an inline editor closes the editor, not the sheet
+  await user.click(within(fileEditor).getByLabelText("Value"));
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("group", { name: "New condition on targets" })).not.toBeInTheDocument();
   expect(screen.getByRole("dialog", { name: "Combine two tables" })).toBeInTheDocument();
@@ -207,6 +218,7 @@ test("Save is disabled by the explosion warning", { timeout: 20_000 }, async () 
   const { user } = setup();
   await pickTables(user);
   expect(await screen.findByText(guard, {}, RADIX)).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent(guard);
   expect(screen.getByRole("button", { name: 'Save as "orders + targets"' })).toBeDisabled();
 });
 
@@ -268,6 +280,49 @@ test("editing an existing dataset keeps its id", { timeout: 20_000 }, async () =
   expect(api.updateDataset.mock.calls[0][1]).toBe("d1");
   expect((api.updateDataset.mock.calls[0][2] as Recipe).name).toBe("Revenue vs target");
   expect(api.createDataset).not.toHaveBeenCalled();
+});
+
+test("value suggestions that can't be read leave a plain field and no error", { timeout: 20_000 }, async () => {
+  api.getOverview.mockRejectedValue(new Error("boom"));
+  const { user } = setup();
+  await pickTables(user);
+  await user.click(await screen.findByRole("button", { name: "Add condition on targets" }, RADIX));
+  await waitFor(() => expect(api.getOverview).toHaveBeenCalled(), RADIX);
+  const editor = screen.getByRole("group", { name: "New condition on targets" });
+  await user.type(within(editor).getByLabelText("Value"), "2025-01");
+  expect(screen.queryByText(/boom/)).not.toBeInTheDocument();
+  expect(within(editor).getByRole("button", { name: "Add" })).toBeEnabled();
+});
+
+test("a late suggestion doesn't overwrite pairs the person picked", { timeout: 20_000 }, async () => {
+  let resolve!: (v: SuggestOut) => void;
+  api.suggestKeys.mockReturnValue(new Promise<SuggestOut>((r) => (resolve = r)));
+  const { user } = setup();
+  await pickTables(user);
+  const match = await screen.findByRole("group", { name: "Match on" }, RADIX);
+  expect(within(match).getByText("Finding a match…")).toBeInTheDocument();
+  await user.click(within(match).getByRole("button", { name: "Add pair" }));
+  await user.selectOptions(within(match).getByLabelText("orders column, pair 1"), "region");
+  await user.selectOptions(within(match).getByLabelText("targets column, pair 1"), "region");
+  resolve(SUGGEST);
+  await waitFor(() => expect(api.previewDataset).toHaveBeenCalled(), RADIX);
+  await new Promise((r) => setTimeout(r, 50));
+  expect(within(match).getByText("region = region")).toBeInTheDocument();
+  expect((api.previewDataset.mock.calls.at(-1)![1] as Recipe).keys).toEqual([{ left: "region", right: "region" }]);
+});
+
+test("Save waits for the preview of what is on screen", { timeout: 20_000 }, async () => {
+  const { user } = setup();
+  await pickTables(user);
+  await screen.findByText("46 of 48 targets match", {}, RADIX);
+  const save = screen.getByRole("button", { name: 'Save as "orders + targets"' });
+  expect(save).toBeEnabled();
+  let resolve!: (v: PreviewOut) => void;
+  api.previewDataset.mockReturnValue(new Promise<PreviewOut>((r) => (resolve = r)));
+  await user.click(screen.getByRole("radio", { name: "Everything" }));
+  await waitFor(() => expect(save).toBeDisabled(), RADIX);
+  resolve(PREVIEW);
+  await waitFor(() => expect(save).toBeEnabled(), RADIX);
 });
 
 test("Stack mode retitles the sheet and drops the match", { timeout: 20_000 }, async () => {

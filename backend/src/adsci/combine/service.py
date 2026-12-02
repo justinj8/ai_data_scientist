@@ -95,6 +95,7 @@ class PreviewOut(BaseModel):
 class DatasetOut(BaseModel):
     id: str
     name: str
+    slug: str  # its view: ``combined."<slug>"`` (the table name in the ``combined`` source)
     recipe: Recipe
     status: DatasetStatus
     problem: str | None = None
@@ -686,8 +687,8 @@ class CombineService:
                     error = self._refresh_errors.get(info.key)
                     snaps.append(info.model_copy(update={"error": error}) if error else info)
         rows = d.meta.get("rows") if status != "broken" else None
-        return DatasetOut(id=d.id, name=d.name, recipe=d.recipe, status=status, problem=problem, rows=rows,
-                          snapshots=snaps, updated_at=d.updated_at)
+        return DatasetOut(id=d.id, name=d.name, slug=d.slug, recipe=d.recipe, status=status, problem=problem,
+                          rows=rows, snapshots=snaps, updated_at=d.updated_at)
 
     def used_by(self, source: str) -> list[str]:
         """Names of the datasets that read ``source``, directly or through another dataset."""

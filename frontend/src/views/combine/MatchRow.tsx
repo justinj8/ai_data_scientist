@@ -44,10 +44,9 @@ export function MatchRow({ pairs, left, right, onChange, suggesting = false, not
             Change
           </button>
         </div>
-      ) : suggesting && pairs.length === 0 ? (
-        <p className="text-[13px] leading-[18px] text-secondary">Finding a match…</p>
       ) : (
         <div className="space-y-1.5">
+          {suggesting && pairs.length === 0 && <p className="text-[13px] leading-[18px] text-secondary">Finding a match…</p>}
           {pairs.map((p, i) => (
             <div key={i} className="flex min-w-0 flex-wrap items-center gap-1.5">
               <ColumnSelect label={`${left.label} column, pair ${i + 1}`} columns={left.columns} value={p.left} onChange={(c) => set(i, "left", c)} />

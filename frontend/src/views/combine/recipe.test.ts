@@ -135,7 +135,7 @@ describe("recipeReducer", () => {
   });
 
   test("load sets id and a clean draft", () => {
-    const dataset = { id: "d1", name: "x", recipe: join(orders, targets), status: "ok", rows: 3, snapshots: [], updated_at: "" } as DatasetOut;
+    const dataset = { id: "d1", name: "x", slug: "x", recipe: join(orders, targets), status: "ok", rows: 3, snapshots: [], updated_at: "" } as DatasetOut;
     const s = recipeReducer({ ...base(), dirty: true }, { type: "load", dataset });
     expect(s).toEqual({ id: "d1", recipe: dataset.recipe, dirty: false });
   });

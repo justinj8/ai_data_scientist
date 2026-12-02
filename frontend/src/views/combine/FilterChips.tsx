@@ -67,7 +67,10 @@ export interface FilterChipsProps {
   columns: ColumnMeta[];
   conditions: Condition[];
   onChange: (conditions: Condition[]) => void;
-  /** Where to read sample values for text suggestions (the overview's first rows). */
+  /**
+   * Where to read sample values for text suggestions (the overview's first rows). Only for file and combined
+   * tables (R15): a database table's overview would pull up to 200,000 rows just to fill a list.
+   */
   sample?: { wid: string; source: string; table: string };
 }
 
@@ -156,19 +159,22 @@ function ConditionEditor({
   const cond = build(d, type);
   const valueless = d.op === "is_empty" || d.op === "not_empty";
 
-  // Text values: suggest the distinct values among the table's first rows.
+  // Text values: suggest the distinct values among the table's first rows. Quietly: while they load, or if they
+  // can't be read, the field is a plain text field. Its own key, so it never stands in for the inspector's overview.
   const wantsValues = !!sample && type === "text" && !valueless;
   const overview = useQuery({
-    queryKey: ["overview", sample?.wid, sample?.source, sample?.table],
+    queryKey: ["combine-values", sample?.wid, sample?.source, sample?.table],
     queryFn: () => api.getOverview(sample!.wid, sample!.source, sample!.table),
     enabled: wantsValues,
     staleTime: 60_000,
+    retry: false,
   });
   const values = (() => {
     const p = overview.data?.preview;
     const i = p ? p.columns.indexOf(d.column) : -1;
     if (!p || i < 0) return [];
-    return [...new Set(p.rows.map((r) => r[i]).filter((v) => v !== null && v !== "").map(String))].slice(0, 50);
+    const seen = new Set(p.rows.map((r) => r[i]).filter((v) => v !== null && v !== undefined && v !== "").map(String));
+    return [...seen].sort((a, b) => a.localeCompare(b)).slice(0, 50);
   })();
 
   const inputType = type === "number" ? "number" : type === "date" ? "date" : "text";

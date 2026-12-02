@@ -19,44 +19,57 @@ export function MatchStats({ match, warnings, estimatedRows, left, right }: Matc
   const ratio = match && match.right_total > 0 ? match.right_matched / match.right_total : 0;
   const good = ratio >= 0.5;
 
+  const matchText = !match
+    ? ""
+    : match.right_matched === 0
+      ? `None of the ${match.right_total.toLocaleString()} ${right} match`
+      : `${match.right_matched.toLocaleString()} of ${match.right_total.toLocaleString()} ${right} match`;
+
+  // The status region stays mounted (empty while there are no numbers) so screen readers hear each new result.
   return (
     <div className="min-w-0 space-y-1.5">
-      {match && (
-        <div>
+      <div role="status" aria-live="polite" aria-atomic="true">
+        {match && (
           <div className="flex items-center gap-2 text-[13px] leading-[18px]">
             {good ? (
               <Check aria-hidden="true" size={14} strokeWidth={2.25} className="shrink-0 text-green" />
             ) : (
               <AlertTriangle aria-hidden="true" size={14} strokeWidth={2} className="shrink-0 text-orange" />
             )}
-            <span className="font-medium text-label">
-              {match.right_matched === 0 ? `None of the ${match.right_total.toLocaleString()} ${right} match` : `${match.right_matched.toLocaleString()} of ${match.right_total.toLocaleString()} ${right} match`}
-            </span>
+            <span className="font-medium text-label">{matchText}</span>
             <span className="truncate text-secondary">
               {`${match.left_matched.toLocaleString()} of ${match.left_total.toLocaleString()} ${left} rows have a match`}
             </span>
           </div>
+        )}
+      </div>
+      {match && (
+        <div
+          role="meter"
+          aria-label={`${capital(right)} matched`}
+          aria-valuemin={0}
+          aria-valuemax={match.right_total}
+          aria-valuenow={match.right_matched}
+          className="h-1 overflow-hidden rounded-full bg-fill"
+        >
           <div
-            role="meter"
-            aria-label={`${capital(right)} matched`}
-            aria-valuemin={0}
-            aria-valuemax={match.right_total}
-            aria-valuenow={match.right_matched}
-            className="mt-1.5 h-1 overflow-hidden rounded-full bg-fill"
-          >
-            <div
-              className={`h-full rounded-full transition-[width] duration-200 ease-out ${good ? "bg-green-fill" : "bg-orange"}`}
-              style={{ width: `${Math.round(ratio * 100)}%` }}
-            />
-          </div>
+            className={`h-full rounded-full transition-[width] duration-200 ease-out ${good ? "bg-green-fill" : "bg-orange"}`}
+            style={{ width: `${Math.round(ratio * 100)}%` }}
+          />
         </div>
       )}
-      {(guard || rest.length > 0) && (
+      {guard && (
+        <p role="alert" className="flex gap-1.5 text-[12px] leading-4 font-medium text-orange">
+          <AlertTriangle aria-hidden="true" size={12} strokeWidth={2} className="mt-0.5 shrink-0" />
+          <span>{guard}</span>
+        </p>
+      )}
+      {rest.length > 0 && (
         <ul className="space-y-1">
-          {[guard, ...rest].filter(Boolean).map((w) => (
+          {rest.map((w) => (
             <li key={w} className="flex gap-1.5 text-[12px] leading-4 text-orange">
               <AlertTriangle aria-hidden="true" size={12} strokeWidth={2} className="mt-0.5 shrink-0" />
-              <span className={w === guard ? "font-medium" : ""}>{w}</span>
+              <span>{w}</span>
             </li>
           ))}
         </ul>

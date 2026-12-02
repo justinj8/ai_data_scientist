@@ -237,6 +237,8 @@ export type DatasetStatus = "ok" | "partial" | "broken";
 export type DatasetOut = {
   id: string;
   name: string;
+  /** Its view's name: the table in the `combined` source. */
+  slug: string;
   recipe: Recipe;
   status: DatasetStatus;
   problem?: string | null;

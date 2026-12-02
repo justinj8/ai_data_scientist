@@ -26,7 +26,9 @@ export function PreviewTable({ preview, loading, paused, errors }: PreviewTableP
   return (
     <div className="min-w-0">
       <div className="mb-1.5 flex h-4 items-center gap-2 text-[12px] leading-4 text-secondary">
-        <span>{paused && preview ? "Preview paused" : caption}</span>
+        <span role="status" aria-live="polite">
+          {paused && preview ? "Preview paused" : caption}
+        </span>
         {loading && !paused && (
           <span className="flex items-center gap-1.5 text-tertiary">
             <Spinner size={11} label="Updating the preview" /> Updating…

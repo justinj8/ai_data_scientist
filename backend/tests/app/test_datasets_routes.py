@@ -87,7 +87,7 @@ def test_dataset_routes_end_to_end(client, wid_with_sample_and_workbook, changed
     assert changed == []  # a preview changes nothing
 
     d = _create(client, wid)
-    assert (d["name"], d["status"], d["rows"]) == ("orders + targets", "ok", 48)
+    assert (d["name"], d["slug"], d["status"], d["rows"]) == ("orders + targets", SLUG, "ok", 48)
     assert [s["table"] for s in d["snapshots"]] == ["orders"]
     assert changed == [wid]
     combined = _sources(client, wid)["combined"]
@@ -98,7 +98,7 @@ def test_dataset_routes_end_to_end(client, wid_with_sample_and_workbook, changed
     r = client.put(f"/api/workspaces/{wid}/datasets/{d['id']}",
                    json={**RECIPE_ORDERS_SUMMED_JOIN_TARGETS, "name": "sales vs targets"})
     assert r.status_code == 200, r.text
-    assert (r.json()["id"], r.json()["name"]) == (d["id"], "sales vs targets")
+    assert (r.json()["id"], r.json()["name"], r.json()["slug"]) == (d["id"], "sales vs targets", "sales_vs_targets")
     assert {t["name"] for t in _sources(client, wid)["combined"]["tables"]} == {"sales_vs_targets"}
 
     assert client.delete(f"/api/workspaces/{wid}/datasets/{d['id']}").status_code == 204

@@ -29,29 +29,6 @@ export const COMBINED_SOURCE = "combined";
 export const refKey = (ref: Ref): string => ("dataset" in ref ? `dataset:${ref.dataset}` : `table:${ref.source}/${ref.table}`);
 export const refChosen = (ref: Ref): boolean => ("dataset" in ref ? !!ref.dataset : !!ref.source && !!ref.table);
 
-const RESERVED = new Set(
-  (
-    "all analyse analyze and any array as asc between both by case cast check collate column constraint create " +
-    "current_date current_time current_user default delete desc distinct do drop else end except false fetch for " +
-    "foreign from grant group having in insert intersect into is join lateral leading like limit not null offset on " +
-    "only or order primary references returning select some table then to trailing true union unique update user " +
-    "using values when where window with"
-  ).split(" "),
-);
-
-/** The backend's ``normalize_identifier``: how a dataset's name becomes its view (``combined.<slug>``). */
-export function datasetSlug(name: string): string {
-  let text = name
-    .normalize("NFKD")
-    .replace(/[\u0080-\uffff]/g, "")
-    .trim()
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2");
-  text = text.replace(/[^0-9a-zA-Z]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().replace(/_+/g, "_");
-  if (!text) return "col";
-  if (/^\d/.test(text)) text = `_${text}`;
-  return RESERVED.has(text) ? `${text}_` : text;
-}
-
 /** A database or DuckDB type name as one of the recipe's four column types. */
 export function colType(dtype: string): ColType {
   const t = dtype.toLowerCase();
@@ -103,7 +80,7 @@ export function buildOptions(sources: SourceOut[], datasets: DatasetOut[], exclu
   const views = sources.find((s) => s.kind === "combined")?.tables ?? [];
   for (const d of datasets) {
     if (d.id === exclude) continue;
-    const slug = datasetSlug(d.name);
+    const slug = d.slug;
     const ref = { dataset: d.id };
     out.push({
       key: refKey(ref),

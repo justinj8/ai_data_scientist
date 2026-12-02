@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 export interface SheetProps {
   open: boolean;
@@ -18,21 +18,28 @@ export interface SheetProps {
 }
 
 /**
- * Where focus goes back to on close. Radix returns it to a Dialog.Trigger, but our sheets open from menus and
- * buttons without one: remember what was focused when the sheet opened, and for a menu item (which is gone by
- * then) the menu's trigger.
+ * The element to hand focus back to on close. Radix only returns focus to a Dialog.Trigger, and our sheets open
+ * from buttons and menu items without one. Read while the sheet renders open for the first time: the opener is
+ * still focused then (a menu item is still in its menu). For a menu item, the opener is that menu's own trigger,
+ * which Radix names in the menu's `aria-labelledby`.
  */
 function focusOrigin(): HTMLElement | null {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement) || active === document.body) return null;
-  if (active.closest('[role="menu"]')) {
-    return document.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]');
-  }
-  return active;
+  const menu = active.closest('[role="menu"]');
+  if (!menu) return active;
+  const trigger = menu.getAttribute("aria-labelledby");
+  return trigger ? document.getElementById(trigger) : null;
 }
 
 export function Sheet({ open, onOpenChange, title, description, children, footer, width, onEscapeKeyDown }: SheetProps) {
-  const returnTo = useRef<HTMLElement | null>(null);
+  // Derived during render, when the opener still has focus (an effect would run after Radix and the menu moved it).
+  const [wasOpen, setWasOpen] = useState(false);
+  const [returnTo, setReturnTo] = useState<HTMLElement | null>(null);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setReturnTo(focusOrigin());
+  }
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -42,15 +49,11 @@ export function Sheet({ open, onOpenChange, title, description, children, footer
         />
         <Dialog.Content
           onEscapeKeyDown={onEscapeKeyDown}
-          onOpenAutoFocus={() => {
-            returnTo.current = focusOrigin();
-          }}
           onCloseAutoFocus={(e) => {
-            const el = returnTo.current;
-            returnTo.current = null;
-            if (el?.isConnected) {
+            // An opener that has gone since leaves focus to Radix (the document body).
+            if (returnTo?.isConnected) {
               e.preventDefault();
-              el.focus();
+              returnTo.focus();
             }
           }}
           className="material hairline shadow-float fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[88vh] w-full max-w-[720px] flex-col rounded-t-sheet bg-raised text-label outline-none sm:bottom-auto sm:top-[8vh] sm:rounded-sheet"

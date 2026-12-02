@@ -265,6 +265,17 @@ test("Combine… in the Data + menu opens the Combine sheet, and Escape hands fo
   await waitFor(() => expect(screen.getByRole("button", { name: "Add data" })).toHaveFocus(), RADIX);
 });
 
+test("Connect a database hands focus back to the + button on close", RADIX, async () => {
+  renderShell();
+  await screen.findByText("orders");
+  await user.click(screen.getByRole("button", { name: "Add data" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Connect a database" }));
+  await screen.findByRole("dialog", { name: "Connect a database" }, RADIX);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(), RADIX);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add data" })).toHaveFocus(), RADIX);
+});
+
 test("Combine… is off until there are two tables", RADIX, async () => {
   renderShell();
   await screen.findByText("orders");
@@ -356,6 +367,17 @@ test("delete confirms in a sheet, then switches to another workspace", RADIX, as
   await waitFor(() => expect(store.getState().activeId).toBe("W2"));
   expect(mocked.deleteWorkspace).toHaveBeenCalledWith("W1");
   expect(c.signal.aborted).toBe(true);
+});
+
+test("cancelling the delete confirm hands focus back to the workspace menu", RADIX, async () => {
+  renderShell();
+  const trigger = await screen.findByRole("button", { name: /workspace menu/i });
+  await user.click(trigger);
+  await user.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Delete “Retail”?" }, RADIX);
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(), RADIX);
+  await waitFor(() => expect(screen.getByRole("button", { name: /workspace menu/i })).toHaveFocus(), RADIX);
 });
 
 test("deleting the last workspace creates a new one", RADIX, async () => {

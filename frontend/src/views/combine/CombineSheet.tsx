@@ -11,7 +11,7 @@ import { fieldClass, fieldLabelClass } from "../../ui/field";
 import { Menu } from "../../ui/Menu";
 import { Sheet } from "../../ui/Sheet";
 import { Shimmer } from "../../ui/Shimmer";
-import { COMBINED_SOURCE, datasetSlug, outputColumns, refChosen, refKey, useCatalog, type TableOption } from "./catalog";
+import { COMBINED_SOURCE, outputColumns, refChosen, refKey, useCatalog, type TableOption } from "./catalog";
 import { focusRing, keepEscapeLocal, linkButton } from "./controls";
 import { FilterChips } from "./FilterChips";
 import { KeepControl, Segmented } from "./KeepControl";
@@ -124,10 +124,15 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for the prefill
   }, []);
 
+  // A suggestion still on its way is dropped: it is for other tables, or the person is choosing the pairs.
+  const cancelSuggest = () => {
+    seq.current++;
+    setSuggesting(false);
+  };
+
   const pick = (i: number, ref: Ref) => {
     if (refKey(ref) === refKey(recipe.inputs[i].ref)) return;
-    seq.current++; // a suggestion still on its way is for the old tables
-    setSuggesting(false);
+    cancelSuggest();
     setHint(null);
     setMatchNote(null);
     dispatch({ type: "setInput", i, ref });
@@ -138,6 +143,8 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
   };
 
   const setKind = (kind: Recipe["kind"]) => {
+    if (kind === recipe.kind) return;
+    cancelSuggest();
     dispatch({ type: "setKind", kind });
     if (kind === "join") suggestIfReady({ ...recipe, kind, inputs: recipe.inputs.slice(0, 2), keys: recipe.keys });
   };
@@ -192,13 +199,15 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
         ? "Name it to update the preview"
         : null;
 
+  const showStats = !!data && !paused && !preview.errors?.length;
+
   const save = useMutation({
     mutationFn: () => (editingId ? api.updateDataset(wid, editingId, recipe) : api.createDataset(wid, recipe)),
     onSuccess: (ds) => {
       for (const key of [["schema", wid], ["datasets", wid], ["datamap", wid], ["briefing", wid]]) {
         void qc.invalidateQueries({ queryKey: key });
       }
-      const slug = datasetSlug(ds.name);
+      const slug = ds.slug;
       toast(`Combined ${ds.name}`, {
         action: { label: "Open", onClick: () => store.dispatch(wid, { type: "inspect", target: { source: COMBINED_SOURCE, table: slug } }) },
       });
@@ -206,7 +215,8 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
     },
   });
   const saveErrors = save.error ? (save.error instanceof ApiError && save.error.errors?.length ? save.error.errors : [save.error.message]) : [];
-  const canSave = loaded && ready && !preview.errors?.length && !guard && !save.isPending;
+  // Wait for the preview of what is on screen: its warnings (the explosion guard) decide whether Save is allowed.
+  const canSave = loaded && ready && !preview.loading && !preview.errors?.length && !guard && !save.isPending;
 
   const nameId = useId();
   const trimmed = recipe.name.trim();
@@ -285,7 +295,8 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
                       columns={options[i]?.columns ?? []}
                       conditions={inp.filter}
                       onChange={(conditions) => dispatch({ type: "setFilter", i, conditions })}
-                      sample={options[i] ? { wid, ...options[i].inspect } : undefined}
+                      // R15: value suggestions for file and combined tables only, never a database pull
+                      sample={options[i] && options[i].tone !== "database" ? { wid, ...options[i].inspect } : undefined}
                     />
                   </div>
                 ))}
@@ -300,7 +311,10 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
                   pairs={recipe.keys}
                   left={{ label: labels[0], columns: outputColumns(recipe.inputs[0], options[0]?.columns ?? []) }}
                   right={{ label: labels[1], columns: outputColumns(recipe.inputs[1], options[1]?.columns ?? []) }}
-                  onChange={(pairs) => dispatch({ type: "setKeys", pairs })}
+                  onChange={(pairs) => {
+                    cancelSuggest();
+                    dispatch({ type: "setKeys", pairs });
+                  }}
                   suggesting={suggesting}
                   note={matchNote}
                 />
@@ -325,11 +339,18 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
             </>
           )}
 
-          {data && !paused && !preview.errors?.length && (join ? data.match || data.warnings.length || guard : data.warnings.length) ? (
-            <MatchStats match={join ? data.match : null} warnings={data.warnings} estimatedRows={data.estimated_rows} left={labels[0]} right={labels[1]} />
-          ) : null}
-
-          <PreviewTable preview={data} loading={preview.loading} paused={paused} errors={paused ? undefined : preview.errors} />
+          <div className="space-y-3">
+            {tablesChosen && (
+              <MatchStats
+                match={showStats && join ? (data?.match ?? null) : null}
+                warnings={showStats ? (data?.warnings ?? []) : []}
+                estimatedRows={showStats ? (data?.estimated_rows ?? 0) : 0}
+                left={labels[0]}
+                right={labels[1]}
+              />
+            )}
+            <PreviewTable preview={data} loading={preview.loading} paused={paused} errors={paused ? undefined : preview.errors} />
+          </div>
 
           <div>
             <label htmlFor={nameId} className={fieldLabelClass}>
@@ -346,9 +367,6 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
                 dispatch({ type: "setName", name: e.target.value });
               }}
             />
-            <p className="t-caption mt-1 text-tertiary">
-              Ask and the inspector find it as combined.{trimmed ? datasetSlug(trimmed) : "…"}
-            </p>
           </div>
           {saveErrors.length > 0 && (
             <ul role="alert" className="space-y-1 text-[13px] leading-[18px] text-red">
