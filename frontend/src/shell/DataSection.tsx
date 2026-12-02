@@ -130,7 +130,6 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
             store.dispatch(wid, { type: "inspect", target });
             onNavigate?.();
           }}
-          onInspectedChange={(target) => store.dispatch(wid, { type: "inspect", target })}
           onEdit={(datasetId) => data.combine({ datasetId })}
         />
         {!schema.isLoading && sources.length === 0 && !busy && (

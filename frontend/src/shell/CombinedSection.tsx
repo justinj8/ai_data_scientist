@@ -1,9 +1,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Ellipsis, Pencil, RefreshCw, SquarePen, Trash2 } from "lucide-react";
-import { useRef, useState, type RefObject } from "react";
+import { useState } from "react";
 import { api } from "../api/client";
 import type { DatasetOut, DatasetStatus } from "../api/types";
-import type { InspectTarget } from "../state/workspaces";
+import { useWorkspaceStoreApi, type InspectTarget } from "../state/workspaces";
 import { Button } from "../ui/Button";
 import { ContextMenuArea, Menu, type MenuItem } from "../ui/Menu";
 import { Sheet } from "../ui/Sheet";
@@ -11,6 +11,8 @@ import { Spinner } from "../ui/Spinner";
 import { COMBINED_SOURCE } from "../views/combine/catalog";
 import { refreshFailure } from "../views/combine/describe";
 import { recipeSummary, refLabel } from "../views/combine/recipe";
+import { useRenameDataset, useRenameFocus } from "../views/combine/rename";
+import { RenameField } from "../views/combine/RenameField";
 import { useInvalidateCombined } from "./combinedQueries";
 import { SidebarItem } from "./SidebarItem";
 
@@ -30,34 +32,25 @@ export function CombinedSection({
   inspected,
   onInspect,
   onEdit,
-  onInspectedChange,
 }: {
   wid: string;
   inspected: InspectTarget | null;
   onInspect: (target: InspectTarget) => void;
   onEdit: (datasetId: string) => void;
-  /** The inspected dataset was deleted (close the inspector) or renamed (follow it to its new view). */
-  onInspectedChange: (next: InspectTarget | null) => void;
 }) {
+  const store = useWorkspaceStoreApi();
   const datasets = useQuery({ queryKey: ["datasets", wid], queryFn: () => api.listDatasets(wid) });
   const invalidate = useInvalidateCombined(wid);
   const list = datasets.data?.datasets ?? [];
   const isInspected = (ds: DatasetOut) => inspected?.source === COMBINED_SOURCE && inspected.table === ds.slug;
 
   const refresh = useMutation({ mutationFn: (id: string) => api.refreshDataset(wid, id), onSettled: invalidate });
-  const rename = useMutation({
-    mutationFn: ({ ds, name }: { ds: DatasetOut; name: string }) => api.updateDataset(wid, ds.id, { ...ds.recipe, name }),
-    // The view is named after the dataset, so an open inspector follows it to the new name.
-    onSuccess: (out, { ds }) => {
-      if (isInspected(ds)) onInspectedChange({ source: COMBINED_SOURCE, table: out.slug });
-    },
-    onSettled: invalidate,
-  });
+  const rename = useRenameDataset(wid);
   const [deleting, setDeleting] = useState<DatasetOut | null>(null);
   const remove = useMutation({
     mutationFn: (ds: DatasetOut) => api.deleteDataset(wid, ds.id),
     onSuccess: (_r, ds) => {
-      if (isInspected(ds)) onInspectedChange(null);
+      if (isInspected(ds)) store.dispatch(wid, { type: "inspect", target: null });
       setDeleting(null);
     },
     onSettled: invalidate,
@@ -65,15 +58,7 @@ export function CombinedSection({
 
   const [renaming, setRenaming] = useState<string | null>(null);
   // Rename swaps the row for a field; it takes focus once the menu has closed (the menu would take it back).
-  const renameField = useRef<HTMLInputElement>(null);
-  const renameChosen = useRef(false);
-  const focusRename = (e: Event) => {
-    if (!renameChosen.current) return;
-    renameChosen.current = false;
-    e.preventDefault();
-    renameField.current?.focus();
-    renameField.current?.select();
-  };
+  const { field: renameField, choose: chooseRename, onCloseAutoFocus: focusRename } = useRenameFocus();
 
   const error = refresh.error
     ? `Couldn't refresh: ${refresh.error.message}`
@@ -88,7 +73,7 @@ export function CombinedSection({
       label: "Rename",
       icon: <Pencil {...ICON} />,
       onSelect: () => {
-        renameChosen.current = true;
+        chooseRename();
         rename.reset();
         setRenaming(ds.id);
       },
@@ -117,6 +102,7 @@ export function CombinedSection({
                 <RenameField
                   ref={renameField}
                   name={ds.name}
+                  className="my-px py-0.5"
                   onDone={(name) => {
                     setRenaming(null);
                     if (name && name !== ds.name) rename.mutate({ ds, name });
@@ -169,7 +155,7 @@ export function CombinedSection({
         open={deleting !== null}
         onOpenChange={(o) => !o && !remove.isPending && setDeleting(null)}
         title={deleting ? `Delete ${deleting.name}?` : "Delete"}
-        description="Its recipe and snapshots are removed. The tables it reads stay as they are."
+        description={deleting ? deleteDescription(deleting, list) : undefined}
       >
         {remove.error && (
           <p role="alert" className="t-callout mb-3 text-red">
@@ -189,30 +175,9 @@ export function CombinedSection({
   );
 }
 
-function RenameField({ ref, name, onDone }: { ref: RefObject<HTMLInputElement | null>; name: string; onDone: (name: string | null) => void }) {
-  const [value, setValue] = useState(name);
-  const done = useRef(false);
-  const finish = (v: string | null) => {
-    if (done.current) return; // Enter or Escape, then the blur as the field goes
-    done.current = true;
-    onDone(v);
-  };
-  return (
-    <input
-      ref={ref}
-      aria-label="Dataset name"
-      value={value}
-      maxLength={80}
-      onChange={(e) => setValue(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") finish(value.trim() || null);
-        if (e.key === "Escape") {
-          e.preventDefault();
-          finish(null);
-        }
-      }}
-      onBlur={() => finish(value.trim() || null)}
-      className="my-px min-w-0 flex-1 rounded-[6px] bg-surface px-1.5 py-0.5 text-label shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_30%,transparent)] outline-none"
-    />
-  );
+/** What Delete removes, and which datasets built on this one it leaves Broken. */
+function deleteDescription(ds: DatasetOut, all: readonly DatasetOut[]): string {
+  const readers = all.filter((d) => d.recipe.inputs.some((i) => "dataset" in i.ref && i.ref.dataset === ds.id)).map((d) => d.name);
+  const base = "Its recipe and snapshots are removed. The tables it reads stay as they are.";
+  return readers.length ? `${base} ${readers.join(" + ")} ${readers.length === 1 ? "reads" : "read"} it and will show as Broken.` : base;
 }

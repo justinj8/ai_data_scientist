@@ -1,4 +1,6 @@
+import type { DatasetOut } from "../api/types";
 import type { InspectTarget } from "../state/workspaces";
+import { COMBINED_SOURCE } from "../views/combine/catalog";
 
 export type CommandGroup = "Ask" | "Actions" | "Workspaces" | "Tables" | "Combined" | "Models";
 
@@ -67,7 +69,7 @@ export type CommandContext = {
   /** Tables of the workspace's sources (not the `combined` source: datasets are listed by name instead). */
   tables: InspectTarget[];
   /** Saved combined datasets; each opens as its view, `combined.<slug>`. */
-  datasets: { name: string; slug: string }[];
+  datasets: Pick<DatasetOut, "name" | "slug" | "snapshots">[];
   models: { key: string; label: string; available: boolean }[];
   currentModel: string;
   actions: {
@@ -102,7 +104,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     // Combining needs two tables (combined datasets count); refreshing needs a dataset with snapshots to refresh.
     ...(ctx.tables.length + ctx.datasets.length >= 2 ? [action("combine", "Combine…", a.combine, ["join", "merge", "stack", "match"])] : []),
     action("data-map", "Open Data map", a.openDataMap, ["data tab", "sources", "relationships"]),
-    ...(ctx.datasets.length ? [action("refresh-snapshots", "Refresh all snapshots", a.refreshSnapshots, ["combined", "reload", "update"])] : []),
+    ...(ctx.datasets.some((d) => d.snapshots.length) ? [action("refresh-snapshots", "Refresh all snapshots", a.refreshSnapshots, ["combined", "reload", "update"])] : []),
     action("regenerate", "Regenerate briefing", a.regenerate, ["refresh", "rebuild", "findings"]),
     action("export-notebook", "Export notebook", a.exportNotebook, ["download", "ipynb", "jupyter"]),
     action("export-report", "Export report", a.exportReport, ["download", "markdown", "md"]),
@@ -124,7 +126,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
       group: "Combined",
       title: `Open ${d.name}`,
       keywords: ["combined"],
-      run: () => a.openTable({ source: "combined", table: d.slug }),
+      run: () => a.openTable({ source: COMBINED_SOURCE, table: d.slug }),
     })),
     ...ctx.models
       .filter((m) => m.available && m.key !== ctx.currentModel)

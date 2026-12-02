@@ -240,7 +240,7 @@ const DATASET = {
   slug: "orders_targets",
   status: "ok" as const,
   rows: 48,
-  snapshots: [],
+  snapshots: [{ key: "k", source: "db", table: "targets", taken_at: "2026-11-30T14:14:00Z", rows: 48, truncated: false, total_rows: 48 }],
   updated_at: "",
   recipe: { name: "orders + targets", kind: "join" as const, inputs: [], keys: [], keep: "left" as const, normalize: false },
 };

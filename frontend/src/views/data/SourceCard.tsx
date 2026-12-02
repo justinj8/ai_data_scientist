@@ -1,11 +1,13 @@
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { Ellipsis, Pencil, RefreshCw, Trash2, SquarePen } from "lucide-react";
-import { useRef, useState, type RefObject } from "react";
+import { useState } from "react";
 import type { MapCard, MapColumn } from "../../api/types";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import type { ChipTone } from "../combine/catalog";
 import { focusRing } from "../combine/controls";
 import { snapshotLabel } from "../combine/describe";
+import { useRenameFocus } from "../combine/rename";
+import { RenameField } from "../combine/RenameField";
 import { SourceChip } from "../combine/SourceChip";
 import { BOTTOM_PAD, CARD_W, cardFooter, cardKey, FOOTER_H, HEADER_H, MAX_COLUMNS, MORE_H, ROW_H, type Point } from "./layout";
 
@@ -58,8 +60,7 @@ export function SourceCard(props: SourceCardProps) {
   const { setNodeRef: setTarget, isOver } = useDroppable({ id: `cardDrop:${key}`, data: { type: "card", key } satisfies DragData, disabled: !usable });
   const [renaming, setRenaming] = useState(false);
   // Rename swaps the name for a field; it takes focus once the menu has closed (the menu would take it back).
-  const renameField = useRef<HTMLInputElement>(null);
-  const renameChosen = useRef(false);
+  const { field: renameField, choose: chooseRename, onCloseAutoFocus: focusRename } = useRenameFocus();
 
   const shown = expanded ? card.columns : card.columns.slice(0, MAX_COLUMNS);
   const hidden = card.columns.length - MAX_COLUMNS;
@@ -74,7 +75,7 @@ export function SourceCard(props: SourceCardProps) {
           label: "Rename",
           icon: <Pencil {...ICON} />,
           onSelect: () => {
-            renameChosen.current = true;
+            chooseRename();
             setRenaming(true);
           },
           disabled: !props.dataset.onRename,
@@ -106,6 +107,7 @@ export function SourceCard(props: SourceCardProps) {
           <RenameField
             ref={renameField}
             name={card.name}
+            className="h-6 text-[13px] font-semibold"
             onDone={(name) => {
               setRenaming(false);
               if (name && name !== card.name) props.dataset?.onRename?.(name);
@@ -134,13 +136,7 @@ export function SourceCard(props: SourceCardProps) {
         {props.dataset && (
           <Menu
             items={menu}
-            onCloseAutoFocus={(e) => {
-              if (!renameChosen.current) return;
-              renameChosen.current = false;
-              e.preventDefault();
-              renameField.current?.focus();
-              renameField.current?.select();
-            }}
+            onCloseAutoFocus={focusRename}
           >
             <button
               type="button"
@@ -244,33 +240,5 @@ function ColumnRow({ cardKey: key, column, draggable, droppable }: { cardKey: st
         />
       )}
     </li>
-  );
-}
-
-function RenameField({ ref, name, onDone }: { ref: RefObject<HTMLInputElement | null>; name: string; onDone: (name: string | null) => void }) {
-  const [value, setValue] = useState(name);
-  const done = useRef(false);
-  const finish = (v: string | null) => {
-    if (done.current) return; // Enter or Escape, then the blur as the field goes
-    done.current = true;
-    onDone(v);
-  };
-  return (
-    <input
-      ref={ref}
-      aria-label="Name"
-      data-escape-local
-      value={value}
-      maxLength={80}
-      onChange={(e) => setValue(e.target.value)}
-      onPointerDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Enter") finish(value.trim() || null);
-        if (e.key === "Escape") finish(null);
-      }}
-      onBlur={() => finish(value.trim() || null)}
-      className={`h-6 min-w-0 flex-1 rounded-[6px] bg-surface px-1.5 text-[13px] font-semibold text-label shadow-[0_0_0_0.5px_var(--separator)] ${focusRing}`}
-    />
   );
 }

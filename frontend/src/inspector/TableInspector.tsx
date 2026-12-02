@@ -102,8 +102,11 @@ export function TableInspector({ wid }: { wid: string }) {
                 <h2 className="t-headline truncate" title={dataset?.name ?? target.table}>
                   {dataset?.name ?? target.table}
                 </h2>
+                {/* The `combined` source is internal: a dataset is described by its recipe, never "From combined". */}
                 {dataset ? (
                   <DatasetHeader key={dataset.id} wid={wid} dataset={dataset} label={refLabel(all)} />
+                ) : combined ? (
+                  datasets.isPending && <Shimmer className="mt-1 h-3 w-48" />
                 ) : (
                   <p className="t-caption truncate text-secondary">From {target.source}</p>
                 )}
@@ -146,8 +149,10 @@ function DatasetHeader({ wid, dataset, label }: { wid: string; dataset: DatasetO
     },
   });
   const oldest = dataset.snapshots.map((s) => s.taken_at).sort()[0];
-  // A failed pull keeps the old snapshot and notes the error on it, until a refresh succeeds.
-  const failed = refresh.error ? `Couldn't refresh: ${refresh.error.message}` : refreshFailure([dataset]);
+  // A failed pull keeps the old snapshot and notes the error on it, until a refresh succeeds. A refresh run here
+  // that fails is announced; an error left from an earlier refresh is only shown.
+  const fresh = refresh.error ? `Couldn't refresh: ${refresh.error.message}` : refresh.data ? refreshFailure(refresh.data.datasets) : null;
+  const earlier = fresh ? null : refreshFailure([dataset]);
   return (
     <div className="t-caption space-y-0.5">
       <p className="text-secondary">{recipeSummary(dataset, label)}</p>
@@ -168,9 +173,14 @@ function DatasetHeader({ wid, dataset, label }: { wid: string; dataset: DatasetO
       {dataset.status !== "ok" && dataset.problem && (
         <p className={dataset.status === "broken" ? "text-red" : "text-orange"}>{dataset.problem}</p>
       )}
-      {failed && (
+      {fresh && (
         <p role="alert" className="text-red">
-          {failed}
+          {fresh}
+        </p>
+      )}
+      {earlier && (
+        <p role="status" className="text-red">
+          {earlier}
         </p>
       )}
     </div>

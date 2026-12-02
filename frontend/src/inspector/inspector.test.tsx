@@ -225,5 +225,18 @@ test("a snapshot that couldn't be refreshed says so", async () => {
   mocked.listDatasets.mockResolvedValue({ datasets: [{ ...DS, snapshots: [failed] }] });
   renderInspector();
   inspectCombined();
-  expect(await screen.findByText("Couldn't refresh: Database unavailable. Showing the snapshot from 2:14 pm.")).toBeInTheDocument();
+  // left from an earlier refresh: shown, not announced
+  expect(await screen.findByRole("status")).toHaveTextContent("Couldn't refresh: Database unavailable. Showing the snapshot from 2:14 pm.");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("a combined table never says it comes from the internal combined source", async () => {
+  let resolve: (v: { datasets: DatasetOut[] }) => void = () => {};
+  mocked.listDatasets.mockReturnValue(new Promise((r) => (resolve = r)));
+  renderInspector();
+  inspectCombined();
+  expect(screen.queryByText(/From combined/)).not.toBeInTheDocument();
+  await act(async () => resolve({ datasets: [DS] }));
+  expect(await screen.findByRole("heading", { name: "orders + targets" })).toBeInTheDocument();
+  expect(screen.queryByText(/From combined/)).not.toBeInTheDocument();
 });

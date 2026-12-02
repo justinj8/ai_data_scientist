@@ -35,6 +35,7 @@ vi.mock("@dnd-kit/core", async (orig) => {
   };
 });
 
+import { toast } from "sonner";
 import DataMapView from "./DataMapView";
 
 // dnd-kit, Radix and the lazy Combine sheet chain several async steps; give them headroom on a loaded machine.
@@ -383,6 +384,7 @@ test("database cards show their snapshot, combined cards their menu", SLOW, asyn
   expect(within(orders).getByText(/^Snapshot ([A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:\d{2} (am|pm)$/)).toBeInTheDocument();
   await user.click(within(orders).getByRole("button", { name: "Refresh" }));
   await waitFor(() => expect(api.refreshDataset).toHaveBeenCalledWith("W1", "D1"));
+  expect(toast).not.toHaveBeenCalled();
 
   const combined = screen.getByRole("group", { name: "orders + targets" });
   expect(within(combined).getByText("Combined")).toBeInTheDocument();
@@ -412,20 +414,24 @@ test("deleting a combined dataset asks first", SLOW, async () => {
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete orders + targets?" })).not.toBeInTheDocument());
 });
 
-test("renaming a combined dataset keeps its recipe", SLOW, async () => {
+test("renaming a combined dataset keeps its recipe, and an open inspector follows it", SLOW, async () => {
   api.getDataMap.mockResolvedValue(LINKED_MAP);
   api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  api.updateDataset.mockResolvedValue({ ...DATASET, name: "monthly targets", slug: "monthly_targets" });
   renderMap();
+  act(() => store.dispatch("W1", { type: "inspect", target: { source: "combined", table: "orders_targets" } }));
   const combined = await screen.findByRole("group", { name: "orders + targets" });
   await waitFor(() => expect(api.listDatasets).toHaveBeenCalled());
   await user.click(within(combined).getByRole("button", { name: "Options for orders + targets" }));
   const rename = await screen.findByRole("menuitem", { name: "Rename" });
   await waitFor(() => expect(rename).not.toHaveAttribute("data-disabled"));
   await user.click(rename);
-  const field = await within(combined).findByRole("textbox", { name: "Name" });
+  const field = await within(combined).findByRole("textbox", { name: "Dataset name" });
+  await waitFor(() => expect(field).toHaveFocus());
   await user.clear(field);
   await user.type(field, "monthly targets{Enter}");
   await waitFor(() => expect(api.updateDataset).toHaveBeenCalledWith("W1", "D1", { ...RECIPE, name: "monthly targets" }));
+  await waitFor(() => expect(store.getWorkspace("W1").inspector).toEqual({ source: "combined", table: "monthly_targets" }));
 });
 
 test("clicking a card opens the table inspector", SLOW, async () => {
@@ -441,4 +447,16 @@ test("with fewer than two tables the map invites adding a source", SLOW, async (
   expect(await screen.findByText("Add another source to combine data")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Upload files" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Connect a database" })).toBeInTheDocument();
+});
+
+test("a refresh that kept the old snapshot says it couldn't refresh", SLOW, async () => {
+  const taken = new Date();
+  taken.setHours(14, 14, 0, 0);
+  api.getDataMap.mockResolvedValue(LINKED_MAP);
+  api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  api.refreshDataset.mockResolvedValue({ datasets: [{ ...DATASET, snapshots: [{ ...SNAP, taken_at: taken.toISOString(), error: "Database unavailable." }] }] });
+  renderMap();
+  const orders = await screen.findByRole("group", { name: "orders" });
+  await user.click(within(orders).getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(toast).toHaveBeenCalledWith("Couldn't refresh: Database unavailable. Showing the snapshot from 2:14 pm."));
 });

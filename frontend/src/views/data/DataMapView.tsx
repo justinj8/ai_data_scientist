@@ -15,7 +15,7 @@ import { Database, Upload } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "../../api/client";
-import type { DataMap, MapCard, Ref } from "../../api/types";
+import type { DataMap, DatasetOut, MapCard, Ref } from "../../api/types";
 import type { ViewProps } from "../../shell/views";
 import { useDataActions } from "../../shell/useDataActions";
 import { useWorkspaceStoreApi } from "../../state/workspaces";
@@ -23,7 +23,9 @@ import { Button } from "../../ui/Button";
 import { Sheet } from "../../ui/Sheet";
 import { Shimmer } from "../../ui/Shimmer";
 import { dialectLabel, refKey, useCatalog, type ChipTone } from "../combine/catalog";
+import { refreshFailure } from "../combine/describe";
 import { recipeSummary, refLabel } from "../combine/recipe";
+import { useRenameDataset } from "../combine/rename";
 import { autoLayout, canvasSize, CARD_W, cardKey, columnAnchorY, endpointKey, type Point, type Positions } from "./layout";
 import { LinkPopover, type LinkDraft } from "./LinkPopover";
 import { Links } from "./Links";
@@ -163,24 +165,23 @@ export default function DataMapView({ wid }: ViewProps) {
     for (const key of [["datamap", wid], ["datasets", wid], ["schema", wid], ["briefing", wid]]) void qc.invalidateQueries({ queryKey: key });
   };
   // Refresh pulls a dataset's database inputs again (a database card refreshes the datasets that read it).
+  // A pull that fails keeps the old snapshot and notes the error on it: say so rather than nothing.
   const refresh = useMutation({
     mutationFn: async ({ ids }: { key: string; ids: string[] }) => {
-      for (const id of ids) await api.refreshDataset(wid, id);
+      const out: DatasetOut[] = [];
+      for (const id of ids) out.push(...(await api.refreshDataset(wid, id)).datasets);
+      return out;
+    },
+    onSuccess: (out) => {
+      const failed = refreshFailure(out);
+      if (failed) toast(failed);
     },
     onError: (e: Error) => toast(`Couldn't refresh: ${e.message}`),
     onSettled: invalidate,
   });
   const datasetsReading = (key: string) => [...new Set(links.filter((l) => l.kind === "input" && endpointKey(l.from) === key).map((l) => l.dataset_id))];
   const datasetOf = (id: string) => catalog.datasets?.find((d) => d.id === id);
-  const rename = useMutation({
-    mutationFn: ({ id, name }: { id: string; name: string }) => {
-      const ds = datasetOf(id);
-      if (!ds) throw new Error("This combined dataset no longer exists.");
-      return api.updateDataset(wid, id, { ...ds.recipe, name });
-    },
-    onError: (e: Error) => toast(`Couldn't rename: ${e.message}`),
-    onSettled: invalidate,
-  });
+  const rename = useRenameDataset(wid);
   const [deleting, setDeleting] = useState<MapCard | null>(null);
   const remove = useMutation({
     mutationFn: (c: MapCard) => api.deleteDataset(wid, c.dataset_id!),
@@ -277,7 +278,9 @@ export default function DataMapView({ wid }: ViewProps) {
                       ? {
                           onEditInSheet: () => actions.combine({ datasetId: c.dataset_id! }),
                           onRefresh: () => refresh.mutate({ key, ids: [c.dataset_id!] }),
-                          onRename: datasetOf(c.dataset_id) ? (name) => rename.mutate({ id: c.dataset_id!, name }) : undefined,
+                          onRename: ds
+                            ? (name) => rename.mutate({ ds, name }, { onError: (e: Error) => toast(`Couldn't rename: ${e.message}`) })
+                            : undefined,
                           onDelete: () => {
                             remove.reset();
                             setDeleting(c);

@@ -585,3 +585,17 @@ test("a dataset refresh that couldn't pull says which snapshot is still shown", 
   await user.click(await screen.findByRole("menuitem", { name: "Refresh" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't refresh: Database unavailable. Showing the snapshot from 2:14 pm.");
 });
+
+test("deleting a dataset that others read says they will show as Broken", RADIX, async () => {
+  const reader = dataset({
+    id: "D3",
+    name: "q1 sales",
+    slug: "q1_sales",
+    recipe: { ...PARTIAL.recipe, inputs: [{ ref: { dataset: "D1" }, filter: [], summarize: null }, PARTIAL.recipe.inputs[1]] },
+  });
+  renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [PARTIAL, reader] });
+  await user.click(await screen.findByRole("button", { name: "Options for orders + targets" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  const sheet = await screen.findByRole("dialog", { name: "Delete orders + targets?" });
+  expect(within(sheet).getByText(/q1 sales reads it and will show as Broken\./)).toBeInTheDocument();
+});

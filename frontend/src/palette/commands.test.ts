@@ -117,7 +117,7 @@ test("palette has Combine…, Open Data map, Refresh all snapshots, Open <datase
     workspaces: [],
     activeId: null,
     tables: [{ source: "files", table: "orders" }, { source: "db", table: "targets" }],
-    datasets: [{ name: "orders + targets", slug: "orders_targets" }],
+    datasets: [{ name: "orders + targets", slug: "orders_targets", snapshots: [{ key: "k", source: "db", table: "targets", taken_at: "2026-11-30T14:14:00Z", rows: 48, truncated: false, total_rows: 48 }] }],
     models: [],
     currentModel: "opus",
     actions,
@@ -137,7 +137,29 @@ test("palette has Combine…, Open Data map, Refresh all snapshots, Open <datase
   expect(cmds.filter((c) => c.group === "Tables").map((c) => c.title)).toEqual(["Open orders", "Open targets"]);
 });
 
-test("Combine… needs two tables and Refresh all snapshots needs a dataset", () => {
+test("Combine… needs two tables and Refresh all snapshots needs a snapshot", () => {
+  const noop = vi.fn();
+  const cmds = buildCommands({
+    workspaces: [],
+    activeId: null,
+    tables: [{ source: "files", table: "orders" }],
+    // a dataset of uploads only has no snapshots to refresh
+    datasets: [{ name: "orders + returns", slug: "orders_returns", snapshots: [] }],
+    models: [],
+    currentModel: "opus",
+    actions: {
+      newWorkspace: noop, upload: noop, connect: noop, sample: noop, regenerate: noop, exportNotebook: noop,
+      exportReport: noop, toggleTheme: noop, openSettings: noop, switchWorkspace: noop, openTable: noop, useModel: noop,
+      combine: noop, openDataMap: noop, refreshSnapshots: noop,
+    },
+  });
+  const titles = cmds.map((c) => c.title);
+  expect(titles).toContain("Open Data map");
+  expect(titles).toContain("Combine…");
+  expect(titles).not.toContain("Refresh all snapshots");
+});
+
+test("Combine… is left out with a single table", () => {
   const noop = vi.fn();
   const cmds = buildCommands({
     workspaces: [],
@@ -152,8 +174,5 @@ test("Combine… needs two tables and Refresh all snapshots needs a dataset", ()
       combine: noop, openDataMap: noop, refreshSnapshots: noop,
     },
   });
-  const titles = cmds.map((c) => c.title);
-  expect(titles).toContain("Open Data map");
-  expect(titles).not.toContain("Combine…");
-  expect(titles).not.toContain("Refresh all snapshots");
+  expect(cmds.map((c) => c.title)).not.toContain("Combine…");
 });
