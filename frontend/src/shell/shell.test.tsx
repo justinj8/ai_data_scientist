@@ -69,6 +69,7 @@ const stubViews: ViewComponents = {
   ),
   ask: () => <p>Ask content</p>,
   board: () => <p>Board content</p>,
+  data: () => <p>Data content</p>,
 };
 
 let user: ReturnType<typeof userEvent.setup>;
@@ -131,7 +132,7 @@ test("tabs switch the view and support arrow keys", RADIX, async () => {
   expect(screen.getByRole("tab", { name: "Ask" })).toHaveFocus();
   expect(view()).toBe("ask");
   await user.keyboard("{End}");
-  expect(screen.getByRole("tab", { name: "Board" })).toHaveFocus();
+  expect(screen.getByRole("tab", { name: "Data" })).toHaveFocus();
   await user.keyboard("{ArrowRight}");
   expect(screen.getByRole("tab", { name: "Briefing" })).toHaveFocus();
 });
@@ -139,7 +140,7 @@ test("tabs switch the view and support arrow keys", RADIX, async () => {
 test("only the selected tab is in the tab order", () => {
   renderShell();
   const tabs = screen.getAllByRole("tab");
-  expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1"]);
+  expect(tabs.map((t) => t.getAttribute("tabindex"))).toEqual(["0", "-1", "-1", "-1"]);
   expect(screen.getByRole("tablist")).toBeInTheDocument();
   expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", tabs[0].id);
 });
@@ -152,6 +153,21 @@ test("Ctrl+number switches tabs", async () => {
   expect(view()).toBe("board");
   await user.keyboard("{Control>}1{/Control}");
   expect(view()).toBe("briefing");
+});
+
+test("⌘4 switches to the Data tab", async () => {
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+  try {
+    renderShell();
+    const tab = screen.getByRole("tab", { name: "Data" });
+    expect(tab).toHaveAttribute("aria-keyshortcuts", "Meta+4");
+    await user.keyboard("{Meta>}4{/Meta}");
+    expect(view()).toBe("data");
+    expect(await screen.findByText("Data content")).toBeInTheDocument();
+    expect(tab).toHaveAttribute("aria-selected", "true");
+  } finally {
+    delete (navigator as { platform?: string }).platform;
+  }
 });
 
 test("view shortcuts are ignored while typing", async () => {

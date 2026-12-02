@@ -38,8 +38,11 @@ export function colType(dtype: string): ColType {
   return "text";
 }
 
+// Sources report sqlglot dialects ("postgres", "tsql"); connection engines ("postgresql", "mssql") read the same.
 const DIALECT: Record<string, string> = {
+  postgres: "Postgres",
   postgresql: "Postgres",
+  tsql: "SQL Server",
   mysql: "MySQL",
   sqlite: "SQLite",
   mssql: "SQL Server",
@@ -47,6 +50,12 @@ const DIALECT: Record<string, string> = {
   bigquery: "BigQuery",
   duckdb: "DuckDB",
 };
+
+/** A database dialect as people know it ("postgresql" is "Postgres"); a known display name stays as it is. */
+export function dialectLabel(dialect: string | null | undefined): string {
+  const d = dialect ?? "";
+  return DIALECT[d.toLowerCase()] ?? (Object.values(DIALECT).includes(d) ? d : "Database");
+}
 
 function fileChip(t: TableInfo): string {
   const original = (t.original_name ?? "").toLowerCase();
@@ -68,7 +77,7 @@ export function buildOptions(sources: SourceOut[], datasets: DatasetOut[], exclu
         key: refKey(ref),
         ref,
         label: t.name,
-        chip: s.kind === "file" ? fileChip(t) : (DIALECT[s.dialect ?? ""] ?? "Database"),
+        chip: s.kind === "file" ? fileChip(t) : dialectLabel(s.dialect),
         tone: s.kind === "file" ? "file" : "database",
         group: s.name,
         rows: t.row_count ?? null,

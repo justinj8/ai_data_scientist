@@ -74,3 +74,12 @@ export function explosionWarning(estimatedRows: number, warnings: string[]): str
   return null;
 }
 
+
+/** When a snapshot was taken, the way the map and inspector badge it: "2:14 pm" today, "Nov 30, 2:14 pm" before. */
+export function snapshotLabel(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?([AP])M$/, (_, x: string) => ` ${x.toLowerCase()}m`);
+  if (d.toDateString() === now.toDateString()) return time;
+  return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+}

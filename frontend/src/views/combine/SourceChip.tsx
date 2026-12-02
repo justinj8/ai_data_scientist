@@ -2,9 +2,9 @@ import type { ChipTone } from "./catalog";
 
 // Calm tints: files green, databases blue, combined datasets purple.
 const TONE: Record<ChipTone, string> = {
-  file: "bg-[var(--green-tint)] text-green",
-  database: "bg-accent/12 text-accent",
-  combined: "bg-purple/14 text-purple",
+  file: "bg-[var(--tint-file)] text-green",
+  database: "bg-[var(--tint-database)] text-accent",
+  combined: "bg-[var(--tint-combined)] text-purple dark:text-[#a5a3ff]",
 };
 
 /** Where a table comes from: "Excel", "CSV", "Postgres", "Combined"… */

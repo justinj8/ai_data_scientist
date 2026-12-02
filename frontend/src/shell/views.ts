@@ -12,10 +12,11 @@ export const DEFAULT_VIEWS: ViewComponents = {
   briefing: lazyRetry(() => import("../views/briefing/BriefingView"), VIEW_FAILED),
   ask: lazyRetry(() => import("../views/ask/AskView"), VIEW_FAILED),
   board: lazyRetry(() => import("../views/board/BoardView"), VIEW_FAILED),
+  data: lazyRetry(() => import("../views/data/DataMapView"), VIEW_FAILED),
 };
 
-export const VIEW_ORDER: readonly View[] = ["briefing", "ask", "board"];
-export const VIEW_LABEL: Record<View, string> = { briefing: "Briefing", ask: "Ask", board: "Board" };
+export const VIEW_ORDER: readonly View[] = ["briefing", "ask", "board", "data"];
+export const VIEW_LABEL: Record<View, string> = { briefing: "Briefing", ask: "Ask", board: "Board", data: "Data" };
 
 export const tabId = (v: View) => `view-tab-${v}`;
 export const PANEL_ID = "view-panel";

@@ -2,7 +2,7 @@ import { createContext, createElement, useContext, useState, useSyncExternalStor
 import type { AgentEvent, QuestionRecord } from "../api/types";
 import { emptyThread, threadReducer, type ThreadState } from "../views/ask/reducer";
 
-export type View = "briefing" | "ask" | "board";
+export type View = "briefing" | "ask" | "board" | "data";
 export type InspectTarget = { source: string; table: string };
 
 export type WorkspaceState = {

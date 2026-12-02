@@ -1,0 +1,439 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import type { DataMap, DatasetOut, MapCard, PreviewOut, Recipe, SourceOut, SuggestOut } from "../../api/types";
+import { createWorkspaceStore, WorkspaceStoreProvider, type WorkspaceStore } from "../../state/workspaces";
+
+const api = vi.hoisted(() => ({
+  getDataMap: vi.fn(),
+  saveDataMapLayout: vi.fn(),
+  getSchema: vi.fn(),
+  listDatasets: vi.fn(),
+  suggestKeys: vi.fn(),
+  previewDataset: vi.fn(),
+  createDataset: vi.fn(),
+  updateDataset: vi.fn(),
+  deleteDataset: vi.fn(),
+  refreshDataset: vi.fn(),
+  getOverview: vi.fn(),
+}));
+vi.mock("../../api/client", async (orig) => ({ ...(await orig<typeof import("../../api/client")>()), api }));
+vi.mock("sonner", () => ({ toast: vi.fn() }));
+
+// jsdom has no layout, so drags are driven through the DndContext's own onDragEnd (what dnd-kit calls on a drop).
+type DropEnd = (e: unknown) => void;
+const dnd = vi.hoisted(() => ({ onDragEnd: null as DropEnd | null }));
+vi.mock("@dnd-kit/core", async (orig) => {
+  const real = await orig<typeof import("@dnd-kit/core")>();
+  return {
+    ...real,
+    DndContext: (props: Parameters<typeof real.DndContext>[0]) => {
+      dnd.onDragEnd = (props.onDragEnd as DropEnd | undefined) ?? null;
+      return <real.DndContext {...props} />;
+    },
+  };
+});
+
+import DataMapView from "./DataMapView";
+
+// dnd-kit, Radix and the lazy Combine sheet chain several async steps; give them headroom on a loaded machine.
+const SLOW = { timeout: 15_000 };
+
+const SOURCES: SourceOut[] = [
+  {
+    name: "shop",
+    kind: "database",
+    dialect: "postgresql",
+    status: "ok",
+    tables: [
+      {
+        name: "orders",
+        row_count: 71630,
+        columns: [
+          { name: "order_id", dtype: "INTEGER", nullable: false },
+          { name: "order_date", dtype: "DATE", nullable: false },
+          { name: "region", dtype: "VARCHAR", nullable: false },
+          { name: "revenue", dtype: "DOUBLE", nullable: false },
+        ],
+      },
+    ],
+  },
+  {
+    name: "files",
+    kind: "file",
+    status: "ok",
+    tables: [
+      {
+        name: "targets",
+        original_name: "retail_workbook.xlsx",
+        row_count: 48,
+        columns: [
+          { name: "month", dtype: "VARCHAR", nullable: false },
+          { name: "region", dtype: "VARCHAR", nullable: false },
+          { name: "target", dtype: "DOUBLE", nullable: false },
+        ],
+      },
+    ],
+  },
+];
+
+const ORDERS: MapCard = {
+  source: "shop",
+  kind: "database",
+  dialect: "postgres",
+  table: "orders",
+  name: "orders",
+  rows: 71630,
+  columns: [
+    { name: "order_id", type: "number", key_like: true },
+    { name: "order_date", type: "date", key_like: true },
+    { name: "region", type: "text", key_like: true },
+    { name: "revenue", type: "number", key_like: false },
+  ],
+  status: "ok",
+};
+const TARGETS: MapCard = {
+  source: "files",
+  kind: "file",
+  dialect: "duckdb",
+  table: "targets",
+  name: "targets",
+  rows: 48,
+  columns: [
+    { name: "month", type: "text", key_like: true },
+    { name: "region", type: "text", key_like: true },
+    { name: "target", type: "number", key_like: false },
+  ],
+  status: "ok",
+};
+
+const RECIPE: Recipe = {
+  name: "orders + targets",
+  kind: "join",
+  inputs: [
+    {
+      ref: { source: "shop", table: "orders" },
+      filter: [],
+      summarize: { by: [{ column: "order_date", bucket: "month" }, { column: "region" }], measures: [{ column: "revenue", agg: "sum" }] },
+    },
+    { ref: { source: "files", table: "targets" }, filter: [], summarize: null },
+  ],
+  keys: [
+    { left: "order_date_month", right: "month" },
+    { left: "region", right: "region" },
+  ],
+  keep: "left",
+  normalize: false,
+};
+
+const SNAP = { key: "k1", source: "shop", table: "orders", taken_at: "2026-11-30T14:14:00Z", rows: 48, truncated: false, total_rows: 48 };
+
+const DATASET: DatasetOut = {
+  id: "D1",
+  name: "orders + targets",
+  slug: "orders_targets",
+  recipe: RECIPE,
+  status: "ok",
+  rows: 48,
+  snapshots: [SNAP],
+  updated_at: "2026-11-30T14:14:00Z",
+};
+
+const COMBINED: MapCard = {
+  source: "combined",
+  kind: "combined",
+  dialect: "duckdb",
+  table: "orders_targets",
+  name: "orders + targets",
+  rows: 48,
+  columns: [
+    { name: "order_date_month", type: "text", key_like: true },
+    { name: "region", type: "text", key_like: true },
+    { name: "revenue", type: "number", key_like: false },
+    { name: "target", type: "number", key_like: false },
+  ],
+  snapshot: SNAP,
+  dataset_id: "D1",
+  status: "ok",
+};
+
+const PLAIN_MAP: DataMap = { cards: [ORDERS, TARGETS], links: [], layout: { positions: {} } };
+const LINKED_MAP: DataMap = {
+  cards: [{ ...ORDERS, snapshot: SNAP }, TARGETS, COMBINED],
+  links: [
+    { dataset_id: "D1", kind: "input", from: { source: "shop", table: "orders" }, to: { source: "combined", table: "orders_targets" } },
+    { dataset_id: "D1", kind: "input", from: { source: "files", table: "targets" }, to: { source: "combined", table: "orders_targets" } },
+    {
+      dataset_id: "D1",
+      kind: "key",
+      from: { source: "shop", table: "orders", column: "order_date", key: "order_date_month" },
+      to: { source: "files", table: "targets", column: "month", key: "month" },
+    },
+    {
+      dataset_id: "D1",
+      kind: "key",
+      from: { source: "shop", table: "orders", column: "region", key: "region" },
+      to: { source: "files", table: "targets", column: "region", key: "region" },
+    },
+  ],
+  layout: { positions: {} },
+};
+
+const SUGGEST: SuggestOut = {
+  suggestions: [
+    { left: "order_date", right: "month", score: 0.9, overlap: 0.96, left_bucket: "month", right_bucket: null, reason: "dates by month" },
+  ],
+  summarize: { side: "left", by: [{ column: "region" }], measures: [{ column: "revenue", agg: "sum" }], reason: "many rows per key" },
+};
+
+const PREVIEW: PreviewOut = {
+  columns: ["order_date_month", "region", "revenue", "target"],
+  rows: [["2025-01", "West", 1200, 1000]],
+  row_count: 48,
+  match: { left_matched: 47, left_total: 48, right_matched: 46, right_total: 48, max_fanout: 1 },
+  warnings: [],
+  estimated_rows: 48,
+};
+
+let user: ReturnType<typeof userEvent.setup>;
+let store: WorkspaceStore;
+
+beforeAll(() => {
+  Element.prototype.scrollIntoView ??= () => {};
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.releasePointerCapture ??= () => {};
+});
+
+beforeEach(() => {
+  user = userEvent.setup();
+  dnd.onDragEnd = null;
+  api.getSchema.mockResolvedValue({ sources: SOURCES });
+  api.listDatasets.mockResolvedValue({ datasets: [] });
+  api.getDataMap.mockResolvedValue(PLAIN_MAP);
+  api.saveDataMapLayout.mockResolvedValue(undefined);
+  api.suggestKeys.mockResolvedValue(SUGGEST);
+  api.previewDataset.mockResolvedValue(PREVIEW);
+  api.createDataset.mockImplementation(async (_w: string, recipe: Recipe) => ({ ...DATASET, recipe, name: recipe.name }));
+  api.updateDataset.mockImplementation(async (_w: string, _id: string, recipe: Recipe) => ({ ...DATASET, recipe, name: recipe.name }));
+  api.getOverview.mockResolvedValue({ columns: [], rows: [] });
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+function renderMap() {
+  store = createWorkspaceStore();
+  store.setActive("W1");
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <WorkspaceStoreProvider store={store}>
+        <DataMapView wid="W1" openSettings={() => {}} />
+      </WorkspaceStoreProvider>
+    </QueryClientProvider>,
+  );
+}
+
+const columnDrag = (key: string, column: string) => ({ id: `col:${key}:${column}`, data: { current: { type: "column", key, column } } });
+const columnDrop = (key: string, column: string) => ({ id: `drop:${key}:${column}`, data: { current: { type: "column", key, column } } });
+
+async function drop(active: unknown, over: unknown, delta = { x: 0, y: 0 }) {
+  await waitFor(() => expect(dnd.onDragEnd).not.toBeNull());
+  act(() => dnd.onDragEnd!({ active, over, delta, collisions: [], activatorEvent: null }));
+}
+
+test("shows every table as a card with its source chip, rows and columns", SLOW, async () => {
+  renderMap();
+  const orders = await screen.findByRole("group", { name: "orders" });
+  expect(within(orders).getByText("Postgres")).toBeInTheDocument();
+  expect(within(orders).getByText("71,630")).toBeInTheDocument();
+  expect(within(orders).getByText("order_date")).toBeInTheDocument();
+  const targets = screen.getByRole("group", { name: "targets" });
+  expect(within(targets).getByText("Excel")).toBeInTheDocument();
+});
+
+test("dropping a column on another opens the popover pre-filled and saves", SLOW, async () => {
+  renderMap();
+  await screen.findByRole("group", { name: "orders" });
+  await drop(columnDrag("shop.orders", "order_date"), columnDrop("files.targets", "month"));
+
+  const pop = await screen.findByRole("dialog", { name: "Combine orders and targets" });
+  // the drop's columns differ, so the suggestion fills in the month bucket and the summary
+  await waitFor(() => expect(api.suggestKeys).toHaveBeenCalledWith("W1", { source: "shop", table: "orders" }, { source: "files", table: "targets" }));
+  expect(await within(pop).findByText("order_date_month = month")).toBeInTheDocument();
+  // the live preview strip and the match stats
+  expect(await screen.findByText("orders + targets · 48 rows · preview")).toBeInTheDocument();
+  expect(await within(pop).findByText("46 of 48 targets match")).toBeInTheDocument();
+
+  const save = within(pop).getByRole("button", { name: "Save combined" });
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  await waitFor(() => expect(api.createDataset).toHaveBeenCalled());
+  const recipe = api.createDataset.mock.calls[0][1] as Recipe;
+  expect(recipe.kind).toBe("join");
+  expect(recipe.name).toBe("orders + targets");
+  expect(recipe.inputs.map((i) => i.ref)).toEqual([
+    { source: "shop", table: "orders" },
+    { source: "files", table: "targets" },
+  ]);
+  expect(recipe.keys).toEqual([{ left: "order_date_month", right: "month" }]);
+  expect(recipe.inputs[0].summarize).toEqual({
+    by: [{ column: "region" }, { column: "order_date", bucket: "month" }],
+    measures: [{ column: "revenue", agg: "sum" }],
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Combine orders and targets" })).not.toBeInTheDocument());
+});
+
+test("dropping a column on a same-named column skips the suggestion", SLOW, async () => {
+  renderMap();
+  await screen.findByRole("group", { name: "orders" });
+  await drop(columnDrag("shop.orders", "region"), columnDrop("files.targets", "region"));
+  const pop = await screen.findByRole("dialog", { name: "Combine orders and targets" });
+  expect(await within(pop).findByText("region = region")).toBeInTheDocument();
+  expect(api.suggestKeys).not.toHaveBeenCalled();
+});
+
+test("the preview strip pauses while the match is incomplete", SLOW, async () => {
+  renderMap();
+  await screen.findByRole("group", { name: "orders" });
+  await drop(columnDrag("shop.orders", "region"), columnDrop("files.targets", "region"));
+  const pop = await screen.findByRole("dialog", { name: "Combine orders and targets" });
+  await user.click(await within(pop).findByRole("button", { name: "Change" }));
+  await user.click(within(pop).getByRole("button", { name: "Remove pair 1" }));
+  expect(await screen.findByText("Add a match to see the combined rows")).toBeInTheDocument();
+  expect(within(pop).getByRole("button", { name: "Save combined" })).toBeDisabled();
+});
+
+test("dropping a card on another card offers to stack them", SLOW, async () => {
+  renderMap();
+  await screen.findByRole("group", { name: "orders" });
+  await drop(
+    { id: "card:shop.orders", data: { current: { type: "card", key: "shop.orders" } } },
+    { id: "cardDrop:files.targets", data: { current: { type: "card", key: "files.targets" } } },
+  );
+  const pop = await screen.findByRole("dialog", { name: "Stack these tables" });
+  const save = within(pop).getByRole("button", { name: "Save combined" });
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  await waitFor(() => expect(api.createDataset).toHaveBeenCalled());
+  const recipe = api.createDataset.mock.calls[0][1] as Recipe;
+  expect(recipe.kind).toBe("stack");
+  expect(recipe.keys).toEqual([]);
+  expect(recipe.inputs.map((i) => i.ref)).toEqual([
+    { source: "shop", table: "orders" },
+    { source: "files", table: "targets" },
+  ]);
+});
+
+test("dragging a card moves it and saves the layout after a pause", SLOW, async () => {
+  renderMap();
+  const orders = await screen.findByRole("group", { name: "orders" });
+  const before = { left: orders.style.left, top: orders.style.top };
+  await drop({ id: "card:shop.orders", data: { current: { type: "card", key: "shop.orders" } } }, null, { x: 120, y: 40 });
+  expect(orders.style.left).toBe(`${parseFloat(before.left) + 120}px`);
+  expect(orders.style.top).toBe(`${parseFloat(before.top) + 40}px`);
+  expect(api.saveDataMapLayout).not.toHaveBeenCalled();
+  await waitFor(() => expect(api.saveDataMapLayout).toHaveBeenCalledTimes(1), { timeout: 2000 });
+  const positions = api.saveDataMapLayout.mock.calls[0][1] as Record<string, [number, number]>;
+  expect(positions["shop.orders"]).toEqual([parseFloat(before.left) + 120, parseFloat(before.top) + 40]);
+});
+
+test("Combine with… opens the sheet pre-filled (keyboard path)", SLOW, async () => {
+  renderMap();
+  const orders = await screen.findByRole("group", { name: "orders" });
+  const combine = within(orders).getByRole("button", { name: "Combine orders with…" });
+  combine.focus();
+  await user.keyboard("{Enter}");
+  const sheet = await screen.findByRole("dialog", { name: "Combine two tables" }, SLOW);
+  await waitFor(() => expect(within(sheet).getByRole("combobox", { name: "First table" })).toHaveValue("table:shop/orders"), SLOW);
+});
+
+test("links are focusable buttons that open the dataset popover", SLOW, async () => {
+  api.getDataMap.mockResolvedValue(LINKED_MAP);
+  api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  renderMap();
+  const link = await screen.findByRole("button", { name: "orders + targets: orders.order_date_month to targets.month" });
+  // both key lines are buttons, in reading order
+  const links = screen.getAllByRole("button", { name: /^orders \+ targets: / });
+  expect(links.map((l) => l.getAttribute("aria-label"))).toEqual([
+    "orders + targets: orders.order_date_month to targets.month",
+    "orders + targets: orders.region to targets.region",
+  ]);
+  link.focus();
+  await user.keyboard("{Enter}");
+  const pop = await screen.findByRole("dialog", { name: "Edit orders + targets" });
+  expect(await within(pop).findByText(/order_date_month = month/)).toBeInTheDocument();
+  // editing passes the dataset id, so its own name doesn't count as taken
+  await waitFor(() => expect(api.previewDataset).toHaveBeenCalledWith("W1", expect.objectContaining({ name: "orders + targets" }), "D1"));
+  const save = within(pop).getByRole("button", { name: "Save combined" });
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  await waitFor(() => expect(api.updateDataset).toHaveBeenCalledWith("W1", "D1", expect.objectContaining({ keys: RECIPE.keys })));
+  expect(api.suggestKeys).not.toHaveBeenCalled();
+});
+
+test("database cards show their snapshot, combined cards their menu", SLOW, async () => {
+  api.getDataMap.mockResolvedValue(LINKED_MAP);
+  api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  api.refreshDataset.mockResolvedValue({ datasets: [DATASET] });
+  renderMap();
+  const orders = await screen.findByRole("group", { name: "orders" });
+  expect(within(orders).getByText(/^Snapshot ([A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:\d{2} (am|pm)$/)).toBeInTheDocument();
+  await user.click(within(orders).getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(api.refreshDataset).toHaveBeenCalledWith("W1", "D1"));
+
+  const combined = screen.getByRole("group", { name: "orders + targets" });
+  expect(within(combined).getByText("Combined")).toBeInTheDocument();
+  await user.click(within(combined).getByRole("button", { name: "Options for orders + targets" }));
+  for (const item of ["Edit in sheet", "Refresh", "Rename", "Delete"]) {
+    expect(await screen.findByRole("menuitem", { name: item })).toBeInTheDocument();
+  }
+});
+
+test("deleting a combined dataset asks first", SLOW, async () => {
+  api.getDataMap.mockResolvedValue(LINKED_MAP);
+  api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  api.deleteDataset.mockResolvedValue(undefined);
+  renderMap();
+  const combined = await screen.findByRole("group", { name: "orders + targets" });
+  await user.click(within(combined).getByRole("button", { name: "Options for orders + targets" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  const confirm = await screen.findByRole("dialog", { name: "Delete orders + targets?" });
+  expect(api.deleteDataset).not.toHaveBeenCalled();
+  await user.click(within(confirm).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(api.deleteDataset).toHaveBeenCalledWith("W1", "D1"));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete orders + targets?" })).not.toBeInTheDocument());
+});
+
+test("renaming a combined dataset keeps its recipe", SLOW, async () => {
+  api.getDataMap.mockResolvedValue(LINKED_MAP);
+  api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  renderMap();
+  const combined = await screen.findByRole("group", { name: "orders + targets" });
+  await waitFor(() => expect(api.listDatasets).toHaveBeenCalled());
+  await user.click(within(combined).getByRole("button", { name: "Options for orders + targets" }));
+  const rename = await screen.findByRole("menuitem", { name: "Rename" });
+  await waitFor(() => expect(rename).not.toHaveAttribute("data-disabled"));
+  await user.click(rename);
+  const field = await within(combined).findByRole("textbox", { name: "Name" });
+  await user.clear(field);
+  await user.type(field, "monthly targets{Enter}");
+  await waitFor(() => expect(api.updateDataset).toHaveBeenCalledWith("W1", "D1", { ...RECIPE, name: "monthly targets" }));
+});
+
+test("clicking a card opens the table inspector", SLOW, async () => {
+  renderMap();
+  const orders = await screen.findByRole("group", { name: "orders" });
+  await user.click(within(orders).getByRole("button", { name: "Open orders" }));
+  expect(store.getWorkspace("W1").inspector).toEqual({ source: "shop", table: "orders" });
+});
+
+test("with fewer than two tables the map invites adding a source", SLOW, async () => {
+  api.getDataMap.mockResolvedValue({ cards: [TARGETS], links: [], layout: { positions: {} } });
+  renderMap();
+  expect(await screen.findByText("Add another source to combine data")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Upload files" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Connect a database" })).toBeInTheDocument();
+});

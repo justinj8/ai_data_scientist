@@ -66,7 +66,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
     if (wid) store.dispatch(wid, { type: "view", view: v });
   };
 
-  // ⌘1/⌘2/⌘3 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field.
+  // ⌘1–⌘4 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isPaletteShortcut(e, mac)) {
@@ -76,7 +76,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
       }
       const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (!mod || e.altKey || e.shiftKey || isEditable(e.target)) return;
-      const i = ["1", "2", "3"].indexOf(e.key);
+      const i = VIEW_ORDER.findIndex((_, n) => e.key === String(n + 1));
       const id = store.getState().activeId;
       if (i < 0 || !id) return;
       e.preventDefault();
@@ -99,6 +99,8 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
 
   const Current = views[view];
   const ask = view === "ask";
+  // The Data map is its own scrolling canvas, edge to edge.
+  const map = view === "data";
 
   return (
     <div className={`grid h-full bg-bg ${narrow ? "grid-cols-1" : "grid-cols-[212px_1fr]"}`}>
@@ -130,13 +132,16 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
           onShowSidebar={() => setSidebarOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
         />
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className={`min-h-0 flex-1 ${map ? "overflow-hidden" : "overflow-y-auto"}`}>
           <div
             role="tabpanel"
             id={PANEL_ID}
             aria-labelledby={tabId(view)}
-            // Ask fills the canvas height so its composer can float at the bottom; the others pad below.
-            className={`mx-auto box-content max-w-[1040px] px-5 sm:px-10 ${ask ? "flex min-h-full flex-col" : "pb-16"}`}
+            // Ask fills the canvas height so its composer can float at the bottom; the map fills it edge to edge;
+            // the others pad below.
+            className={
+              map ? "h-full" : `mx-auto box-content max-w-[1040px] px-5 sm:px-10 ${ask ? "flex min-h-full flex-col" : "pb-16"}`
+            }
           >
             <Suspense fallback={<ViewFallback />}>
               {wid && (
@@ -146,7 +151,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
                   initial="hidden"
                   animate="visible"
                   transition={transition}
-                  className={ask ? "flex flex-1 flex-col" : undefined}
+                  className={ask ? "flex flex-1 flex-col" : map ? "h-full" : undefined}
                 >
                   <Current wid={wid} openSettings={() => setSettingsOpen(true)} />
                 </motion.div>
