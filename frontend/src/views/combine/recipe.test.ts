@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { DatasetOut, Recipe, Ref, Suggestion, SummarizeHint } from "../../api/types";
-import { defaultName, isPreviewable, recipeReducer, type RecipeDraft } from "./recipe";
+import { defaultName, isPreviewable, recipeReducer, recipeSummary, type RecipeDraft } from "./recipe";
 
 const t = (source: string, table: string): Ref => ({ source, table });
 const input = (ref: Ref) => ({ ref, filter: [], summarize: null });
@@ -172,5 +172,47 @@ describe("defaultName", () => {
   });
   test("is capped at 80 characters", () => {
     expect(defaultName(join(orders, targets), ["a".repeat(60), "b".repeat(60)]).length).toBeLessThanOrEqual(80);
+  });
+});
+
+describe("recipeSummary", () => {
+  const l = (ref: Ref) => ("dataset" in ref ? "q1 sales" : ref.table);
+  const DS: DatasetOut = {
+    id: "D1",
+    name: "orders + targets",
+    slug: "orders_targets",
+    status: "ok",
+    rows: 48,
+    snapshots: [],
+    updated_at: "2026-11-30T14:14:00Z",
+    recipe: {
+      ...join(orders, targets),
+      inputs: [{ ...input(orders), summarize: { by: hint.by, measures: hint.measures } }, input(targets)],
+      keys: [
+        { left: "order_date_month", right: "month" },
+        { left: "region", right: "region" },
+      ],
+    },
+  };
+
+  test("recipeSummary", () => expect(recipeSummary(DS, l)).toBe("orders summed per month and region, joined to targets on month and region"));
+
+  test("filters, differently named keys and dataset inputs", () => {
+    const recipe: Recipe = {
+      ...join({ dataset: "D0" }, targets),
+      inputs: [
+        { ref: { dataset: "D0" }, filter: [{ column: "region", op: "=", value: "West" }], summarize: null },
+        { ...input(targets), filter: [{ column: "month", op: ">=", value: "2025-01-01" }] },
+      ],
+      keys: [{ left: "rep_id", right: "id" }],
+    };
+    expect(recipeSummary({ ...DS, recipe }, l)).toBe(
+      "q1 sales where region is West, joined to targets where month is on or after 2025-01-01 on rep_id = id",
+    );
+  });
+
+  test("a stack lists its tables", () => {
+    const recipe: Recipe = { ...join(orders, targets), kind: "stack", inputs: [input(orders), input(targets), input(t("files", "returns"))] };
+    expect(recipeSummary({ ...DS, recipe }, l)).toBe("orders stacked with targets and returns");
   });
 });

@@ -1,5 +1,5 @@
 // Plain-language descriptions of recipe parts, shared by the sheet and the data map's popover.
-import type { Agg, ColType, Condition, Op, Scalar, Summarize } from "../../api/types";
+import type { Agg, ColType, Condition, DatasetOut, Op, Scalar, Summarize } from "../../api/types";
 
 /** How an operator reads after the column name ("region is West", "order_date is before 2025-01-01"). */
 export function opLabel(op: Op, type: ColType): string {
@@ -82,4 +82,16 @@ export function snapshotLabel(iso: string, now: Date = new Date()): string {
   const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?([AP])M$/, (_, x: string) => ` ${x.toLowerCase()}m`);
   if (d.toDateString() === now.toDateString()) return time;
   return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+}
+
+/**
+ * A refresh keeps the old snapshot when a pull fails and notes the error on it (until a refresh succeeds):
+ * "Couldn't refresh: <error>. Showing the snapshot from 2:14 pm." for the first such snapshot, or null.
+ */
+export function refreshFailure(datasets: readonly DatasetOut[]): string | null {
+  for (const d of datasets) {
+    const s = d.snapshots.find((x) => x.error);
+    if (s) return `Couldn't refresh: ${s.error!.replace(/\.$/, "")}. Showing the snapshot from ${snapshotLabel(s.taken_at)}.`;
+  }
+  return null;
 }

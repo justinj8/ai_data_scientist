@@ -1,23 +1,26 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Command as Cmdk } from "cmdk";
-import { CornerDownLeft, Cpu, Layers, Search, Sparkles, Table2, Zap, type LucideIcon } from "lucide-react";
+import { Combine, CornerDownLeft, Cpu, Layers, Search, Sparkles, Table2, Zap, type LucideIcon } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { api } from "../api/client";
 import { useTheme } from "../hooks/useTheme";
+import { useInvalidateCombined } from "../shell/combinedQueries";
 import { useDataActions } from "../shell/useDataActions";
 import { usePatchWorkspace, useWorkspaces, useWorkspaceModel, WORKSPACES_KEY } from "../shell/workspaceQueries";
 import { useWorkspaceStoreApi, type InspectTarget } from "../state/workspaces";
+import { refreshFailure } from "../views/combine/describe";
 import { buildCommands, filterCommands, type Command, type CommandGroup } from "./commands";
 import { onOpenPalette } from "./openPalette";
 
-const ICON: Record<CommandGroup, LucideIcon> = { Ask: Sparkles, Actions: Zap, Workspaces: Layers, Tables: Table2, Models: Cpu };
+const ICON: Record<CommandGroup, LucideIcon> = { Ask: Sparkles, Actions: Zap, Workspaces: Layers, Tables: Table2, Combined: Combine, Models: Cpu };
 const STROKE = { size: 16, strokeWidth: 1.75 } as const;
 
 /** Commands that put focus somewhere themselves: the composer, a sheet, the inspector, a file picker. */
-const MOVES_FOCUS = (cmd: Command) => cmd.group === "Ask" || cmd.group === "Tables" || ["settings", "upload", "connect"].includes(cmd.id);
+const MOVES_FOCUS = (cmd: Command) =>
+  cmd.group === "Ask" || cmd.group === "Tables" || cmd.group === "Combined" || ["settings", "upload", "connect", "combine"].includes(cmd.id);
 
 function download(url: string) {
   const a = document.createElement("a");
@@ -54,6 +57,8 @@ export function CommandPalette({
   const data = useDataActions(wid);
   const workspaces = useWorkspaces();
   const models = useQuery({ queryKey: ["models"], queryFn: api.models, staleTime: 60_000 });
+  const datasets = useQuery({ queryKey: ["datasets", wid], queryFn: () => api.listDatasets(wid) });
+  const invalidateCombined = useInvalidateCombined(wid);
   const { model } = useWorkspaceModel(wid);
   const patch = usePatchWorkspace();
 
@@ -71,8 +76,9 @@ export function CommandPalette({
   }, []);
 
   const commands = useMemo(() => {
+    // The `combined` source's views are the datasets, listed by their own names below.
     const tables: InspectTarget[] = (data.schema ?? []).flatMap((s) =>
-      s.status === "ok" ? s.tables.map((t) => ({ source: s.name, table: t.name })) : [],
+      s.status === "ok" && s.kind !== "combined" ? s.tables.map((t) => ({ source: s.name, table: t.name })) : [],
     );
     const exportAs = (kind: "notebook" | "report") => () => {
       download(api.exportUrl(wid, kind));
@@ -82,6 +88,7 @@ export function CommandPalette({
       workspaces: workspaces.data ?? [],
       activeId: wid,
       tables,
+      datasets: datasets.data?.datasets ?? [],
       models: (models.data?.choices ?? []).map((c) => ({ key: c.key, label: c.label, available: c.available })),
       currentModel: model,
       actions: {
@@ -114,6 +121,19 @@ export function CommandPalette({
         openSettings: onOpenSettings,
         switchWorkspace: (id) => store.setActive(id),
         openTable: (target) => store.dispatch(wid, { type: "inspect", target }),
+        combine: () => data.combine(),
+        openDataMap: () => store.dispatch(wid, { type: "view", view: "data" }),
+        refreshSnapshots: () => {
+          api
+            .refreshSnapshots(wid)
+            .then((out) => {
+              invalidateCombined();
+              const failed = refreshFailure(out.datasets);
+              if (failed) toast.error(failed);
+              else toast("Refreshed all snapshots");
+            })
+            .catch((e: Error) => toast.error(`Couldn't refresh: ${e.message}`));
+        },
         useModel: (key) => {
           const previous = model;
           const label = models.data?.choices.find((c) => c.key === key)?.label ?? key;
@@ -125,7 +145,7 @@ export function CommandPalette({
         },
       },
     });
-  }, [data, workspaces.data, models.data, model, patch, wid, qc, store, theme.toggle, onOpenSettings]);
+  }, [data, workspaces.data, models.data, datasets.data, invalidateCombined, model, patch, wid, qc, store, theme.toggle, onOpenSettings]);
 
   const ask = (question: string) => {
     store.dispatch(wid, { type: "queue-ask", text: question });

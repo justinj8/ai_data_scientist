@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Combine, Database, Ellipsis, FlaskConical, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
-import { api } from "../api/client";
+import { api, type ApiError } from "../api/client";
 import type { SourceOut } from "../api/types";
 import { ConnectionDialog } from "../features/data/ConnectionDialog";
 import { useWorkspaceStore, useWorkspaceStoreApi } from "../state/workspaces";
@@ -9,10 +9,14 @@ import { Button } from "../ui/Button";
 import { ContextMenuArea, Menu, type MenuItem } from "../ui/Menu";
 import { Sheet } from "../ui/Sheet";
 import { Spinner } from "../ui/Spinner";
+import { CombinedSection } from "./CombinedSection";
+import { useInvalidateCombined } from "./combinedQueries";
 import { SectionHeader, SidebarItem } from "./SidebarItem";
 import { useDataActions } from "./useDataActions";
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
+// Uploads live in this source's DuckDB, and so do every combined dataset's view and snapshots.
+const FILES_SOURCE = "files";
 
 export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () => void }) {
   const store = useWorkspaceStoreApi();
@@ -27,14 +31,23 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
   const sources = schema.data?.sources ?? [];
   const tableCount = sources.reduce((n, s) => n + (s.status === "ok" ? s.tables.length : 0), 0);
 
+  const invalidateCombined = useInvalidateCombined(wid);
+  // A source that combined datasets read answers 409 with their names; removing it anyway (force) leaves them
+  // Broken. The uploads can't be forced away while any dataset exists: the server's detail says why.
   const remove = useMutation({
-    mutationFn: (name: string) => api.removeSource(wid, name),
-    onSuccess: (_r, name) => {
+    mutationFn: ({ name, force }: { name: string; force: boolean }) =>
+      force ? api.removeSource(wid, name, { force: true }) : api.removeSource(wid, name),
+    onSuccess: (_r, { name }) => {
       if (inspected?.source === name) store.dispatch(wid, { type: "inspect", target: null });
       setRemoving(null);
+      invalidateCombined();
     },
     onSettled: refresh,
   });
+  const conflict = remove.error as ApiError | null;
+  const inUse = conflict?.status === 409 && !!conflict.usedBy?.length;
+  const blocked = inUse && removing?.name === FILES_SOURCE;
+  const usedBy = inUse && !blocked ? conflict.usedBy! : null;
   const qc = useQueryClient();
   // Re-read the source on the server (database schemas are cached there), then refetch; the server also
   // schedules a briefing rebuild when the tables or row counts changed.
@@ -93,7 +106,7 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
       {data.host}
 
       <div className="mt-0.5 space-y-2">
-        {sources.map((src) => (
+        {sources.filter((src) => src.kind !== "combined").map((src) => (
           <SourceGroup
             key={src.name}
             source={src}
@@ -110,6 +123,16 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
             }}
           />
         ))}
+        <CombinedSection
+          wid={wid}
+          inspected={inspected}
+          onInspect={(target) => {
+            store.dispatch(wid, { type: "inspect", target });
+            onNavigate?.();
+          }}
+          onInspectedChange={(target) => store.dispatch(wid, { type: "inspect", target })}
+          onEdit={(datasetId) => data.combine({ datasetId })}
+        />
         {!schema.isLoading && sources.length === 0 && !busy && (
           <p className="px-2.5 py-1 text-[12px] leading-4 text-tertiary">Add files, a database or the sample data with +.</p>
         )}
@@ -144,18 +167,31 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
         title={removing ? `Remove ${removing.name}?` : "Remove"}
         description="Its tables leave this workspace."
       >
-        {remove.error && (
-          <p role="alert" className="t-callout mb-3 text-red">
-            {remove.error.message}
-          </p>
+        {usedBy ? (
+          <div role="alert" className="t-callout mb-3">
+            <p className="font-medium text-label">Used by {usedBy.join(" + ")}.</p>
+            <p className="text-secondary">Remove it anyway and they show as Broken until you edit them.</p>
+          </div>
+        ) : (
+          remove.error && (
+            <p role="alert" className="t-callout mb-3 text-red">
+              {remove.error.message}
+            </p>
+          )
         )}
         <div className="flex justify-end gap-2 pt-2">
           <Button onClick={() => setRemoving(null)} disabled={remove.isPending}>
-            Cancel
+            {blocked ? "Close" : "Cancel"}
           </Button>
-          <Button variant="destructive" onClick={() => removing && remove.mutate(removing.name)} disabled={remove.isPending}>
-            {remove.isPending ? "Removing…" : "Remove"}
-          </Button>
+          {!blocked && (
+            <Button
+              variant="destructive"
+              onClick={() => removing && remove.mutate({ name: removing.name, force: !!usedBy })}
+              disabled={remove.isPending}
+            >
+              {remove.isPending ? "Removing…" : "Remove"}
+            </Button>
+          )}
         </div>
       </Sheet>
     </section>

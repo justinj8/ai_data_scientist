@@ -23,6 +23,7 @@ import { Button } from "../../ui/Button";
 import { Sheet } from "../../ui/Sheet";
 import { Shimmer } from "../../ui/Shimmer";
 import { dialectLabel, refKey, useCatalog, type ChipTone } from "../combine/catalog";
+import { recipeSummary, refLabel } from "../combine/recipe";
 import { autoLayout, canvasSize, CARD_W, cardKey, columnAnchorY, endpointKey, type Point, type Positions } from "./layout";
 import { LinkPopover, type LinkDraft } from "./LinkPopover";
 import { Links } from "./Links";
@@ -249,6 +250,7 @@ export default function DataMapView({ wid }: ViewProps) {
               const key = cardKey(c);
               const ref = refOf(c);
               const readers = c.kind === "database" ? datasetsReading(key) : [];
+              const ds = c.dataset_id ? datasetOf(c.dataset_id) : undefined;
               return (
                 <SourceCard
                   key={key}
@@ -269,6 +271,7 @@ export default function DataMapView({ wid }: ViewProps) {
                   onCombineWith={() => ref && actions.combine({ inputs: [{ ref, filter: [], summarize: null }] })}
                   onRefreshSnapshot={readers.length ? () => refresh.mutate({ key, ids: readers }) : undefined}
                   refreshing={refresh.isPending && refresh.variables?.key === key}
+                  summary={ds && recipeSummary(ds, refLabel(catalog.datasets ?? []))}
                   dataset={
                     c.kind === "combined" && c.dataset_id
                       ? {

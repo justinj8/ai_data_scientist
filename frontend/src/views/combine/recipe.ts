@@ -1,5 +1,6 @@
 // The combine sheet's draft recipe and the pure reducer that edits it. Shared by the guided sheet and the data map.
 import type {
+  ColType,
   Condition,
   DatasetOut,
   GroupKey,
@@ -11,6 +12,7 @@ import type {
   Summarize,
   SummarizeHint,
 } from "../../api/types";
+import { describeCondition, describeSummary } from "./describe";
 
 export type RecipeDraft = { id?: string; recipe: Recipe; dirty: boolean };
 
@@ -141,3 +143,46 @@ export function isPreviewable(recipe: Recipe): boolean {
   if (recipe.kind === "stack") return true;
   return recipe.inputs.length === 2 && recipe.keys.some((k) => k.left && k.right) && recipe.keys.every((k) => k.left && k.right);
 }
+
+// A filter value's type, read from the value itself (the summary has no schema): ISO dates read as dates.
+const typeOfValue = (c: Condition): ColType => {
+  const v = Array.isArray(c.value) ? c.value[0] : c.value;
+  if (typeof v === "number") return "number";
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? "date" : "text";
+};
+
+function describeInput(input: RecipeInput, label: string): string {
+  const where = input.filter.length ? `${label} where ${input.filter.map((c) => describeCondition(c, typeOfValue(c))).join(" and ")}` : label;
+  return input.summarize ? describeSummary(input.filter.length ? `${where},` : where, input.summarize) : where;
+}
+
+/** A key as people read it: a bucketed date key ("order_date_month") by its grain ("month"). */
+function keyWord(input: RecipeInput | undefined, column: string): string {
+  return input?.summarize?.by.find((k) => k.bucket && `${k.column}_${k.bucket}` === column)?.bucket ?? column;
+}
+
+function and(items: string[]): string {
+  return items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * One line saying what a saved dataset does, for the sidebar, the inspector and the map:
+ * "orders summed per month and region, joined to targets on month and region".
+ */
+export function recipeSummary(dataset: DatasetOut, tableLabel: (ref: Ref) => string): string {
+  const { inputs, keys, kind } = dataset.recipe;
+  const parts = inputs.map((inp) => describeInput(inp, tableLabel(inp.ref)));
+  if (kind === "stack") return `${parts[0]} stacked with ${and(parts.slice(1))}`;
+  const on = keys.map((k) => {
+    const l = keyWord(inputs[0], k.left);
+    const r = keyWord(inputs[1], k.right);
+    return l === r ? l : `${l} = ${r}`;
+  });
+  return on.length ? `${parts[0]}, joined to ${parts[1]} on ${and(on)}` : `${parts[0]}, joined to ${parts[1]}`;
+}
+
+/** Name a recipe's inputs: a table by its name, a combined dataset by its own name. */
+export const refLabel =
+  (datasets: readonly DatasetOut[]) =>
+  (ref: Ref): string =>
+    "dataset" in ref ? (datasets.find((d) => d.id === ref.dataset)?.name ?? "a combined dataset") : ref.table;

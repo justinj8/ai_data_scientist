@@ -32,6 +32,8 @@ export interface SourceCardProps {
   /** Refresh the snapshot a database card shows (absent when no dataset reads it). */
   onRefreshSnapshot?: () => void;
   refreshing: boolean;
+  /** What a combined dataset does, as its name's tooltip (combined cards only). */
+  summary?: string;
   /** A combined dataset's "…" menu (combined cards only). */
   dataset?: {
     onEditInSheet: () => void;
@@ -113,6 +115,7 @@ export function SourceCard(props: SourceCardProps) {
           <button
             type="button"
             aria-label={`Open ${card.name}`}
+            title={props.summary}
             onClick={props.onOpen}
             className={`min-w-0 flex-1 truncate rounded-[5px] text-left font-semibold hover:underline ${focusRing}`}
           >

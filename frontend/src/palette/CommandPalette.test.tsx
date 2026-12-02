@@ -20,6 +20,8 @@ vi.mock("../api/client", () => ({
     loadSample: vi.fn(),
     testConnection: vi.fn(),
     addConnection: vi.fn(),
+    listDatasets: vi.fn(),
+    refreshSnapshots: vi.fn(),
   },
 }));
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
@@ -53,6 +55,7 @@ beforeEach(() => {
   });
   mocked.models.mockResolvedValue({ default: "opus", choices: [model("opus", "Claude Opus"), model("sonnet", "Claude Sonnet")] });
   mocked.allModels.mockResolvedValue({ models: [] });
+  mocked.listDatasets.mockResolvedValue({ datasets: [] });
   mocked.regenerateBriefing.mockResolvedValue(undefined);
   mocked.updateWorkspace.mockImplementation(async (wid, patch) => ({ ...ws(wid, "Retail"), ...patch }));
 });
@@ -229,4 +232,76 @@ test("tables with the same name in two sources are told apart by their source", 
   expect(await screen.findByRole("option", { name: "Open orders files" })).toBeInTheDocument();
   await user.click(screen.getByRole("option", { name: "Open orders retail_sqlite" }));
   expect(store.getWorkspace("W1").inspector).toEqual({ source: "retail_sqlite", table: "orders" });
+});
+
+const DATASET = {
+  id: "D1",
+  name: "orders + targets",
+  slug: "orders_targets",
+  status: "ok" as const,
+  rows: 48,
+  snapshots: [],
+  updated_at: "",
+  recipe: { name: "orders + targets", kind: "join" as const, inputs: [], keys: [], keep: "left" as const, normalize: false },
+};
+
+test("combined datasets open by name in their own group, not as tables of the combined source", SLOW, async () => {
+  mocked.getSchema.mockResolvedValue({
+    sources: [
+      { name: "files", kind: "file", status: "ok", tables: [{ name: "orders", columns: [] }] },
+      { name: "combined", kind: "combined", status: "ok", tables: [{ name: "orders_targets", columns: [] }] },
+    ],
+  });
+  mocked.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  renderPalette();
+  await open();
+  await user.type(search(), "orders");
+  const option = await screen.findByRole("option", { name: "Open orders + targets" });
+  expect(screen.queryByRole("option", { name: /orders_targets/ })).not.toBeInTheDocument();
+  expect(screen.getByText("Combined")).toBeInTheDocument();
+  await user.click(option);
+  expect(store.getWorkspace("W1").inspector).toEqual({ source: "combined", table: "orders_targets" });
+});
+
+test("Open Data map switches to the Data tab", SLOW, async () => {
+  renderPalette();
+  await open();
+  await user.type(search(), "data map");
+  await user.click(await screen.findByRole("option", { name: "Open Data map" }));
+  expect(store.getWorkspace("W1").view).toBe("data");
+});
+
+test("Refresh all snapshots refreshes on the server and says so", SLOW, async () => {
+  mocked.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  mocked.refreshSnapshots.mockResolvedValue({ datasets: [DATASET] });
+  renderPalette();
+  await open();
+  await user.type(search(), "refresh all");
+  await user.click(await screen.findByRole("option", { name: "Refresh all snapshots" }));
+  await waitFor(() => expect(mocked.refreshSnapshots).toHaveBeenCalledWith("W1"));
+  await waitFor(() => expect(toast).toHaveBeenCalledWith("Refreshed all snapshots"));
+});
+
+test("a failed snapshot refresh says so in a toast", SLOW, async () => {
+  mocked.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  mocked.refreshSnapshots.mockRejectedValue(new Error("Database unavailable."));
+  renderPalette();
+  await open();
+  await user.type(search(), "refresh all");
+  await user.click(await screen.findByRole("option", { name: "Refresh all snapshots" }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't refresh: Database unavailable."));
+});
+
+test("a snapshot refresh that couldn't pull says which snapshot is still shown", SLOW, async () => {
+  const taken = new Date();
+  taken.setHours(14, 14, 0, 0);
+  const failed = { key: "k", source: "db", table: "orders", taken_at: taken.toISOString(), rows: 1, truncated: false, total_rows: 1, error: "Database unavailable." };
+  mocked.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  mocked.refreshSnapshots.mockResolvedValue({ datasets: [{ ...DATASET, snapshots: [failed] }] });
+  renderPalette();
+  await open();
+  await user.type(search(), "refresh all");
+  await user.click(await screen.findByRole("option", { name: "Refresh all snapshots" }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't refresh: Database unavailable. Showing the snapshot from 2:14 pm."));
+  expect(toast).not.toHaveBeenCalledWith("Refreshed all snapshots");
 });

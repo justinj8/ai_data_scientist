@@ -53,10 +53,12 @@ test("buildCommands lists actions plus workspaces, tables and models", () => {
     tables: [{ source: "files", table: "orders" }],
     models: [{ key: "sonnet", label: "Claude Sonnet", available: true }, { key: "grok", label: "Grok", available: false }],
     currentModel: "opus",
+    datasets: [],
     actions: {
       newWorkspace: act("a"), upload: act("b"), connect: act("c"), sample: act("d"), regenerate: act("e"),
       exportNotebook: act("f"), exportReport: act("g"), toggleTheme: act("h"), openSettings: act("i"),
       switchWorkspace: vi.fn(), openTable: vi.fn(), useModel: vi.fn(),
+      combine: vi.fn(), openDataMap: vi.fn(), refreshSnapshots: vi.fn(),
     },
   };
   const cmds = buildCommands(ctx);
@@ -89,9 +91,11 @@ test("a table name found in more than one source shows its source", () => {
     ],
     models: [],
     currentModel: "opus",
+    datasets: [],
     actions: {
       newWorkspace: noop, upload: noop, connect: noop, sample: noop, regenerate: noop, exportNotebook: noop,
       exportReport: noop, toggleTheme: noop, openSettings: noop, switchWorkspace: noop, openTable: noop, useModel: noop,
+      combine: noop, openDataMap: noop, refreshSnapshots: noop,
     },
   });
   const tables = cmds.filter((c) => c.group === "Tables").map((c) => [c.title, c.subtitle]);
@@ -100,4 +104,56 @@ test("a table name found in more than one source shows its source", () => {
     ["Open orders", "retail_sqlite"],
     ["Open customers", undefined],
   ]);
+});
+
+test("palette has Combine…, Open Data map, Refresh all snapshots, Open <dataset>", () => {
+  const noop = vi.fn();
+  const actions = {
+    newWorkspace: noop, upload: noop, connect: noop, sample: noop, regenerate: noop, exportNotebook: noop,
+    exportReport: noop, toggleTheme: noop, openSettings: noop, switchWorkspace: noop, openTable: vi.fn(), useModel: noop,
+    combine: vi.fn(), openDataMap: vi.fn(), refreshSnapshots: vi.fn(),
+  };
+  const cmds = buildCommands({
+    workspaces: [],
+    activeId: null,
+    tables: [{ source: "files", table: "orders" }, { source: "db", table: "targets" }],
+    datasets: [{ name: "orders + targets", slug: "orders_targets" }],
+    models: [],
+    currentModel: "opus",
+    actions,
+  });
+  const by = (title: string) => cmds.find((c) => c.title === title)!;
+  expect(by("Combine…").group).toBe("Actions");
+  by("Combine…").run();
+  expect(actions.combine).toHaveBeenCalledOnce();
+  by("Open Data map").run();
+  expect(actions.openDataMap).toHaveBeenCalledOnce();
+  by("Refresh all snapshots").run();
+  expect(actions.refreshSnapshots).toHaveBeenCalledOnce();
+  const open = by("Open orders + targets");
+  expect(open.group).toBe("Combined");
+  open.run();
+  expect(actions.openTable).toHaveBeenCalledWith({ source: "combined", table: "orders_targets" });
+  expect(cmds.filter((c) => c.group === "Tables").map((c) => c.title)).toEqual(["Open orders", "Open targets"]);
+});
+
+test("Combine… needs two tables and Refresh all snapshots needs a dataset", () => {
+  const noop = vi.fn();
+  const cmds = buildCommands({
+    workspaces: [],
+    activeId: null,
+    tables: [{ source: "files", table: "orders" }],
+    datasets: [],
+    models: [],
+    currentModel: "opus",
+    actions: {
+      newWorkspace: noop, upload: noop, connect: noop, sample: noop, regenerate: noop, exportNotebook: noop,
+      exportReport: noop, toggleTheme: noop, openSettings: noop, switchWorkspace: noop, openTable: noop, useModel: noop,
+      combine: noop, openDataMap: noop, refreshSnapshots: noop,
+    },
+  });
+  const titles = cmds.map((c) => c.title);
+  expect(titles).toContain("Open Data map");
+  expect(titles).not.toContain("Combine…");
+  expect(titles).not.toContain("Refresh all snapshots");
 });

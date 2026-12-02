@@ -386,6 +386,11 @@ test("database cards show their snapshot, combined cards their menu", SLOW, asyn
 
   const combined = screen.getByRole("group", { name: "orders + targets" });
   expect(within(combined).getByText("Combined")).toBeInTheDocument();
+  // its name's tooltip says what it does
+  expect(within(combined).getByRole("button", { name: "Open orders + targets" })).toHaveAttribute(
+    "title",
+    "orders summed per month and region, joined to targets on month and region",
+  );
   await user.click(within(combined).getByRole("button", { name: "Options for orders + targets" }));
   for (const item of ["Edit in sheet", "Refresh", "Rename", "Delete"]) {
     expect(await screen.findByRole("menuitem", { name: item })).toBeInTheDocument();

@@ -76,12 +76,21 @@ export function Menu({
 }
 
 /** Right-click menu. `children` is the area that opens it. */
-export function ContextMenuArea({ items, children }: { items: MenuItem[]; children: ReactNode }) {
+export function ContextMenuArea({
+  items,
+  children,
+  onCloseAutoFocus,
+}: {
+  items: MenuItem[];
+  children: ReactNode;
+  /** Call `event.preventDefault()` to keep focus where an item's action moved it. */
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
-        <ContextMenu.Content className={CONTENT} style={{ animation: "ui-pop-in 120ms ease-out" }}>
+        <ContextMenu.Content onCloseAutoFocus={onCloseAutoFocus} className={CONTENT} style={{ animation: "ui-pop-in 120ms ease-out" }}>
           {items.map((it) => (
             <ContextMenu.Item key={it.label} disabled={it.disabled} onSelect={it.onSelect} className={itemClass(it.destructive)}>
               {it.icon}

@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import type { Insight, SourceOut, Workspace } from "../api/types";
+import type { DatasetOut, Insight, SourceOut, Workspace } from "../api/types";
 import { createWorkspaceStore, WorkspaceStoreProvider, type View, type WorkspaceStore } from "../state/workspaces";
 import { OPEN_PALETTE_EVENT } from "../palette/openPalette";
 import { AppShell, type ViewComponents } from "./AppShell";
@@ -28,6 +28,11 @@ vi.mock("../api/client", () => ({
     addConnection: vi.fn(),
     getOverview: vi.fn(),
     listDatasets: vi.fn(),
+    refreshDataset: vi.fn(),
+    updateDataset: vi.fn(),
+    deleteDataset: vi.fn(),
+    previewDataset: vi.fn(),
+    suggestKeys: vi.fn(),
   },
 }));
 vi.mock("../components/PlotlyChart", () => ({ PlotlyChart: () => <div data-testid="chart" /> }));
@@ -92,8 +97,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderShell(opts: { schema?: SourceOut[]; insights?: Insight[]; workspaces?: Workspace[]; narrow?: boolean } = {}) {
+function renderShell(
+  opts: { schema?: SourceOut[]; insights?: Insight[]; workspaces?: Workspace[]; narrow?: boolean; datasets?: DatasetOut[] } = {},
+) {
   const workspaces = opts.workspaces ?? [ws("W1", "Retail", "opus"), ws("W2", "Churn")];
+  mocked.listDatasets.mockResolvedValue({ datasets: opts.datasets ?? [] });
   mocked.listWorkspaces.mockResolvedValue({ workspaces });
   mocked.getSchema.mockResolvedValue({ sources: opts.schema ?? [ORDERS] });
   mocked.getInsights.mockResolvedValue({ insights: opts.insights ?? [] });
@@ -428,4 +436,152 @@ test("wide layouts have no sidebar toggle", () => {
   renderShell();
   expect(screen.queryByRole("button", { name: "Show sidebar" })).not.toBeInTheDocument();
   expect(screen.getByRole("navigation", { name: "Sidebar" })).toBeInTheDocument();
+});
+
+// Combined datasets: their own section under Data; the `combined` source is not listed as a source.
+const DB: SourceOut = { name: "db", kind: "database", dialect: "postgresql", status: "ok", tables: [{ name: "targets", columns: [], row_count: 48 }] };
+const VIEWS: SourceOut = { name: "combined", kind: "combined", status: "ok", tables: [{ name: "orders_targets", columns: [], row_count: 48 }] };
+const dataset = (over: Partial<DatasetOut> = {}): DatasetOut => ({
+  id: "D1",
+  name: "orders + targets",
+  slug: "orders_targets",
+  status: "ok",
+  rows: 48,
+  snapshots: [],
+  updated_at: "2026-11-30T14:14:00Z",
+  recipe: {
+    name: "orders + targets",
+    kind: "join",
+    inputs: [
+      { ref: { source: "files", table: "orders" }, filter: [], summarize: null },
+      { ref: { source: "db", table: "targets" }, filter: [], summarize: null },
+    ],
+    keys: [{ left: "region", right: "region" }],
+    keep: "left",
+    normalize: false,
+  },
+  ...over,
+});
+const PARTIAL = dataset({ status: "partial", problem: "Only the first 200,000 rows of targets." });
+const BROKEN = dataset({ id: "D2", name: "q1 sales", slug: "q1_sales", status: "broken", rows: null, problem: "Missing input: targets" });
+const apiError = (status: number, message: string, usedBy?: string[]) => Object.assign(new Error(message), { status, usedBy });
+
+test("sidebar Combined section shows badges and Refresh", RADIX, async () => {
+  mocked.refreshDataset.mockResolvedValue({ datasets: [PARTIAL, BROKEN] });
+  renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [PARTIAL, BROKEN] });
+  const row = await screen.findByRole("button", { name: /^orders \+ targets/ });
+  expect(screen.getByText("Combined")).toBeInTheDocument();
+  expect(within(row).getByText("Partial")).toBeInTheDocument();
+  expect(within(row).getByText("48")).toBeInTheDocument();
+  expect(within(screen.getByRole("button", { name: /^q1 sales/ })).getByText("Broken")).toBeInTheDocument();
+  // the views' source is not a source of its own (R2)
+  expect(screen.queryByRole("button", { name: "Options for combined" })).not.toBeInTheDocument();
+  expect(screen.queryByText("orders_targets")).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Options for orders + targets" }));
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Refresh", "Edit", "Rename", "Delete"]);
+  await user.click(within(menu).getByRole("menuitem", { name: "Refresh" }));
+  await waitFor(() => expect(mocked.refreshDataset).toHaveBeenCalledWith("W1", "D1"));
+  await waitFor(() => expect(mocked.listDatasets).toHaveBeenCalledTimes(2));
+
+  await user.click(row);
+  expect(store.getWorkspace("W1").inspector).toEqual({ source: "combined", table: "orders_targets" });
+});
+
+test("a broken dataset can't be refreshed", RADIX, async () => {
+  renderShell({ schema: [ORDERS, VIEWS], datasets: [BROKEN] });
+  await user.click(await screen.findByRole("button", { name: "Options for q1 sales" }));
+  expect(await screen.findByRole("menuitem", { name: "Refresh" })).toHaveAttribute("aria-disabled", "true");
+});
+
+test("the context menu offers the same actions, and Rename saves the new name", RADIX, async () => {
+  mocked.updateDataset.mockResolvedValue({ ...PARTIAL, name: "Targets by region" });
+  renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [PARTIAL] });
+  fireEvent.contextMenu(await screen.findByRole("button", { name: /^orders \+ targets/ }));
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Refresh", "Edit", "Rename", "Delete"]);
+  await user.click(within(menu).getByRole("menuitem", { name: "Rename" }));
+  const field = await screen.findByRole("textbox", { name: "Dataset name" });
+  await waitFor(() => expect(field).toHaveFocus());
+  await user.clear(field);
+  await user.type(field, "Targets by region{Enter}");
+  await waitFor(() => expect(mocked.updateDataset).toHaveBeenCalledWith("W1", "D1", { ...PARTIAL.recipe, name: "Targets by region" }));
+});
+
+test("Rename is cancelled with Escape", RADIX, async () => {
+  renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [PARTIAL] });
+  await user.click(await screen.findByRole("button", { name: "Options for orders + targets" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+  const field = await screen.findByRole("textbox", { name: "Dataset name" });
+  await waitFor(() => expect(field).toHaveFocus());
+  await user.type(field, "x{Escape}");
+  expect(screen.queryByRole("textbox", { name: "Dataset name" })).not.toBeInTheDocument();
+  expect(mocked.updateDataset).not.toHaveBeenCalled();
+});
+
+test("Delete confirms first, then deletes the dataset", RADIX, async () => {
+  mocked.deleteDataset.mockResolvedValue(undefined);
+  renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [PARTIAL] });
+  act(() => store.dispatch("W1", { type: "inspect", target: { source: "combined", table: "orders_targets" } }));
+  await user.click(await screen.findByRole("button", { name: "Options for orders + targets" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  const sheet = await screen.findByRole("dialog", { name: "Delete orders + targets?" });
+  expect(mocked.deleteDataset).not.toHaveBeenCalled();
+  await user.click(within(sheet).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(mocked.deleteDataset).toHaveBeenCalledWith("W1", "D1"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(), RADIX);
+  expect(store.getWorkspace("W1").inspector).toBeNull();
+});
+
+test("Edit opens the Combine sheet on the saved dataset", RADIX, async () => {
+  mocked.suggestKeys.mockResolvedValue({ suggestions: [], summarize: null });
+  mocked.previewDataset.mockResolvedValue({ columns: [], rows: [], row_count: 0, match: null, warnings: [], estimated_rows: 0 });
+  renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [PARTIAL] });
+  await user.click(await screen.findByRole("button", { name: "Options for orders + targets" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+  const sheet = await screen.findByRole("dialog", { name: "Combine two tables" }, RADIX);
+  expect(await within(sheet).findByDisplayValue("orders + targets", {}, RADIX)).toBeInTheDocument();
+});
+
+test("removing a used source asks first and forces on confirm", RADIX, async () => {
+  mocked.removeSource.mockRejectedValueOnce(apiError(409, "Used by orders and targets.", ["orders", "targets"])).mockResolvedValueOnce(undefined);
+  renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [PARTIAL] });
+  await user.click(await screen.findByRole("button", { name: "Options for db" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  const sheet = await screen.findByRole("dialog", { name: "Remove db?" });
+  await user.click(within(sheet).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(mocked.removeSource).toHaveBeenCalledWith("W1", "db"));
+  expect(await within(sheet).findByText("Used by orders + targets.")).toBeInTheDocument();
+  expect(mocked.removeSource).toHaveBeenCalledTimes(1);
+  await user.click(within(sheet).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(mocked.removeSource).toHaveBeenLastCalledWith("W1", "db", { force: true }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(), RADIX);
+  // the datasets that read it are shown as broken now
+  await waitFor(() => expect(mocked.listDatasets).toHaveBeenCalledTimes(2));
+});
+
+test("removing the uploads while combined datasets exist shows why, with no way to force it", RADIX, async () => {
+  const detail = "Used by orders + targets. Delete those combined datasets first.";
+  mocked.removeSource.mockRejectedValue(apiError(409, detail, ["orders + targets"]));
+  renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [PARTIAL] });
+  await user.click(await screen.findByRole("button", { name: "Options for files" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+  const sheet = await screen.findByRole("dialog", { name: "Remove files?" });
+  await user.click(within(sheet).getByRole("button", { name: "Remove" }));
+  expect(await within(sheet).findByRole("alert")).toHaveTextContent(detail);
+  expect(within(sheet).queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+  expect(mocked.removeSource).toHaveBeenCalledTimes(1);
+  expect(mocked.removeSource).not.toHaveBeenCalledWith("W1", "files", { force: true });
+});
+
+test("a dataset refresh that couldn't pull says which snapshot is still shown", RADIX, async () => {
+  const taken = new Date();
+  taken.setHours(14, 14, 0, 0);
+  const failed = { key: "k", source: "db", table: "targets", taken_at: taken.toISOString(), rows: 48, truncated: false, total_rows: 48, error: "Database unavailable." };
+  mocked.refreshDataset.mockResolvedValue({ datasets: [{ ...PARTIAL, snapshots: [failed] }] });
+  renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [PARTIAL] });
+  await user.click(await screen.findByRole("button", { name: "Options for orders + targets" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Refresh" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't refresh: Database unavailable. Showing the snapshot from 2:14 pm.");
 });

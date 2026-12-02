@@ -2,11 +2,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Overview } from "../api/types";
+import type { DatasetOut, Overview } from "../api/types";
 import { createWorkspaceStore, WorkspaceStoreProvider, type WorkspaceStore } from "../state/workspaces";
 import { TableInspector } from "./TableInspector";
 
-vi.mock("../api/client", () => ({ api: { getOverview: vi.fn() } }));
+vi.mock("../api/client", () => ({ api: { getOverview: vi.fn(), listDatasets: vi.fn(), refreshDataset: vi.fn() } }));
+// The Combine sheet and its data flows are the shell's; here only what the inspector asks of them matters.
+const combine = vi.fn();
+vi.mock("../shell/useDataActions", () => ({ useDataActions: () => ({ combine, host: null }) }));
 vi.mock("../components/PlotlyChart", () => ({
   PlotlyChart: ({ height }: { height: number }) => <div data-testid="chart" data-height={height} />,
 }));
@@ -130,4 +133,97 @@ test("a sampled table says the figures use a sample", async () => {
   renderInspector({ ...OVERVIEW, sampled: true });
   open();
   expect(await screen.findByText("Figures use the first 200,000 rows.")).toBeInTheDocument();
+});
+
+// Today at 2:14 pm local time, as the server would send it.
+const at = (h: number, m: number) => {
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  return d.toISOString();
+};
+const snap = (taken_at: string) => ({ key: "k", source: "db", table: "orders", taken_at, rows: 120, truncated: false, total_rows: 120 });
+const DS: DatasetOut = {
+  id: "D1",
+  name: "orders + targets",
+  slug: "orders_targets",
+  status: "ok",
+  rows: 48,
+  snapshots: [snap(at(15, 40)), snap(at(14, 14))],
+  updated_at: "",
+  recipe: {
+    name: "orders + targets",
+    kind: "join",
+    inputs: [
+      {
+        ref: { source: "db", table: "orders" },
+        filter: [],
+        summarize: { by: [{ column: "order_date", bucket: "month" }, { column: "region" }], measures: [{ column: "revenue", agg: "sum" }] },
+      },
+      { ref: { source: "files", table: "targets" }, filter: [], summarize: null },
+    ],
+    keys: [
+      { left: "order_date_month", right: "month" },
+      { left: "region", right: "region" },
+    ],
+    keep: "left",
+    normalize: false,
+  },
+};
+const inspectCombined = () => act(() => store.dispatch(WID, { type: "inspect", target: { source: "combined", table: "orders_targets" } }));
+
+test("inspector header shows recipe and snapshot age for combined tables", async () => {
+  mocked.listDatasets.mockResolvedValue({ datasets: [DS] });
+  mocked.refreshDataset.mockResolvedValue({ datasets: [DS] });
+  renderInspector();
+  inspectCombined();
+  const panel = screen.getByRole("complementary");
+  expect(await within(panel).findByRole("heading", { name: "orders + targets" })).toBeInTheDocument();
+  expect(within(panel).getByText("orders summed per month and region, joined to targets on month and region")).toBeInTheDocument();
+  // the oldest snapshot is the one the data is as fresh as
+  expect(within(panel).getByText("Snapshot 2:14 pm")).toBeInTheDocument();
+  expect(mocked.getOverview).toHaveBeenCalledWith(WID, "combined", "orders_targets");
+  await user.click(within(panel).getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(mocked.refreshDataset).toHaveBeenCalledWith(WID, "D1"));
+  await waitFor(() => expect(mocked.getOverview).toHaveBeenCalledTimes(2));
+});
+
+test("a partial or broken dataset says what is wrong", async () => {
+  mocked.listDatasets.mockResolvedValue({ datasets: [{ ...DS, status: "partial", problem: "Only the first 200,000 rows of orders." }] });
+  renderInspector();
+  inspectCombined();
+  expect(await screen.findByText("Only the first 200,000 rows of orders.")).toBeInTheDocument();
+});
+
+test("a failed refresh says what happened", async () => {
+  mocked.listDatasets.mockResolvedValue({ datasets: [DS] });
+  mocked.refreshDataset.mockRejectedValue(new Error("Database unavailable."));
+  renderInspector();
+  inspectCombined();
+  await user.click(await screen.findByRole("button", { name: "Refresh" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't refresh: Database unavailable.");
+});
+
+test("Combine with… starts the Combine sheet from any table", async () => {
+  renderInspector();
+  open();
+  await user.click(screen.getByRole("button", { name: "Combine with…" }));
+  expect(combine).toHaveBeenCalledWith({ inputs: [{ ref: { source: "files", table: "orders" }, filter: [], summarize: null }] });
+  expect(mocked.listDatasets).not.toHaveBeenCalled();
+});
+
+test("Combine with… on a combined dataset starts from the dataset", async () => {
+  mocked.listDatasets.mockResolvedValue({ datasets: [DS] });
+  renderInspector();
+  inspectCombined();
+  await screen.findByRole("heading", { name: "orders + targets" });
+  await user.click(screen.getByRole("button", { name: "Combine with…" }));
+  expect(combine).toHaveBeenCalledWith({ inputs: [{ ref: { dataset: "D1" }, filter: [], summarize: null }] });
+});
+
+test("a snapshot that couldn't be refreshed says so", async () => {
+  const failed = { ...snap(at(14, 14)), error: "Database unavailable." };
+  mocked.listDatasets.mockResolvedValue({ datasets: [{ ...DS, snapshots: [failed] }] });
+  renderInspector();
+  inspectCombined();
+  expect(await screen.findByText("Couldn't refresh: Database unavailable. Showing the snapshot from 2:14 pm.")).toBeInTheDocument();
 });

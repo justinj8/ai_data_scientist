@@ -1,6 +1,6 @@
 import type { InspectTarget } from "../state/workspaces";
 
-export type CommandGroup = "Ask" | "Actions" | "Workspaces" | "Tables" | "Models";
+export type CommandGroup = "Ask" | "Actions" | "Workspaces" | "Tables" | "Combined" | "Models";
 
 export type Command = {
   id: string;
@@ -13,7 +13,7 @@ export type Command = {
 };
 
 /** The order groups appear in when scores tie. Ask is always appended last on its own. */
-export const GROUP_ORDER: readonly CommandGroup[] = ["Actions", "Workspaces", "Tables", "Models", "Ask"];
+export const GROUP_ORDER: readonly CommandGroup[] = ["Actions", "Workspaces", "Tables", "Combined", "Models", "Ask"];
 
 const PREFIX = 1000;
 const WORD_PREFIX = 600;
@@ -64,7 +64,10 @@ export function filterCommands(cmds: Command[], query: string, ask?: (question: 
 export type CommandContext = {
   workspaces: { id: string; name: string }[];
   activeId: string | null;
+  /** Tables of the workspace's sources (not the `combined` source: datasets are listed by name instead). */
   tables: InspectTarget[];
+  /** Saved combined datasets; each opens as its view, `combined.<slug>`. */
+  datasets: { name: string; slug: string }[];
   models: { key: string; label: string; available: boolean }[];
   currentModel: string;
   actions: {
@@ -80,6 +83,9 @@ export type CommandContext = {
     switchWorkspace: (wid: string) => void;
     openTable: (target: InspectTarget) => void;
     useModel: (key: string) => void;
+    combine: () => void;
+    openDataMap: () => void;
+    refreshSnapshots: () => void;
   };
 };
 
@@ -93,6 +99,10 @@ export function buildCommands(ctx: CommandContext): Command[] {
     action("upload", "Upload files", a.upload, ["csv", "excel", "xlsx", "add data", "import"]),
     action("connect", "Connect a database", a.connect, ["postgres", "mysql", "sqlite", "bigquery", "add data"]),
     action("sample", "Load sample data", a.sample, ["demo", "example", "add data"]),
+    // Combining needs two tables (combined datasets count); refreshing needs a dataset with snapshots to refresh.
+    ...(ctx.tables.length + ctx.datasets.length >= 2 ? [action("combine", "Combine…", a.combine, ["join", "merge", "stack", "match"])] : []),
+    action("data-map", "Open Data map", a.openDataMap, ["data tab", "sources", "relationships"]),
+    ...(ctx.datasets.length ? [action("refresh-snapshots", "Refresh all snapshots", a.refreshSnapshots, ["combined", "reload", "update"])] : []),
     action("regenerate", "Regenerate briefing", a.regenerate, ["refresh", "rebuild", "findings"]),
     action("export-notebook", "Export notebook", a.exportNotebook, ["download", "ipynb", "jupyter"]),
     action("export-report", "Export report", a.exportReport, ["download", "markdown", "md"]),
@@ -108,6 +118,13 @@ export function buildCommands(ctx: CommandContext): Command[] {
       subtitle: (tableCount.get(t.table) ?? 0) > 1 ? t.source : undefined,
       keywords: [t.source],
       run: () => a.openTable(t),
+    })),
+    ...ctx.datasets.map<Command>((d) => ({
+      id: `dataset:${d.slug}`,
+      group: "Combined",
+      title: `Open ${d.name}`,
+      keywords: ["combined"],
+      run: () => a.openTable({ source: "combined", table: d.slug }),
     })),
     ...ctx.models
       .filter((m) => m.available && m.key !== ctx.currentModel)

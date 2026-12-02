@@ -1,14 +1,19 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { lazy, Suspense, useCallback, useEffect, useRef, type ReactNode } from "react";
 import { api } from "../api/client";
-import type { ChartBlock, Overview, PlotlyFigure } from "../api/types";
+import type { ChartBlock, DatasetOut, Overview, PlotlyFigure, Ref } from "../api/types";
 import { DataTable } from "../components/DataTable";
+import { useInvalidateCombined } from "../shell/combinedQueries";
+import { useDataActions } from "../shell/useDataActions";
 import { useWorkspaceStore, useWorkspaceStoreApi, type InspectTarget } from "../state/workspaces";
 import { Button } from "../ui/Button";
 import { useReducedMotionSafe } from "../ui/motion";
 import { Shimmer } from "../ui/Shimmer";
+import { COMBINED_SOURCE } from "../views/combine/catalog";
+import { refreshFailure, snapshotLabel } from "../views/combine/describe";
+import { recipeSummary, refLabel } from "../views/combine/recipe";
 
 // Plotly is large; load it only once a table is inspected.
 const PlotlyChart = lazy(() => import("../components/PlotlyChart").then((m) => ({ default: m.PlotlyChart })));
@@ -39,6 +44,13 @@ export function TableInspector({ wid }: { wid: string }) {
   const open = target !== null;
 
   const close = useCallback(() => store.dispatch(wid, { type: "inspect", target: null }), [store, wid]);
+  const data = useDataActions(wid);
+  // A combined dataset is inspected as its view, `combined.<slug>`; its header names it and says what it does.
+  const combined = target?.source === COMBINED_SOURCE;
+  const datasets = useQuery({ queryKey: ["datasets", wid], queryFn: () => api.listDatasets(wid), enabled: combined });
+  const all = datasets.data?.datasets ?? [];
+  const dataset = combined ? all.find((d) => d.slug === target.table) : undefined;
+  const ref: Ref | null = !target ? null : combined ? (dataset && dataset.status !== "broken" ? { dataset: dataset.id } : null) : target;
 
   useEffect(() => {
     if (!open) return;
@@ -69,40 +81,99 @@ export function TableInspector({ wid }: { wid: string }) {
   }, [open]);
 
   return (
-    <AnimatePresence>
-      {target && (
-        <motion.aside
-          key="inspector"
-          ref={panel}
-          aria-label={target.table}
-          tabIndex={-1}
-          initial={reduced ? false : { x: WIDTH + 24 }}
-          animate={{ x: 0 }}
-          exit={reduced ? { opacity: 0, transition: { duration: 0 } } : { x: WIDTH + 24 }}
-          transition={transition}
-          className="material hairline shadow-float fixed inset-y-0 right-0 z-30 flex max-w-full flex-col text-label outline-none"
-          style={{ width: WIDTH }}
-        >
-          <header className="flex items-start gap-3 px-5 pt-4 pb-3">
-            <div className="min-w-0 flex-1">
-              <h2 className="t-headline truncate" title={target.table}>
-                {target.table}
-              </h2>
-              <p className="t-caption truncate text-secondary">From {target.source}</p>
-            </div>
-            <button
-              type="button"
-              aria-label="Close inspector"
-              onClick={close}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-fill text-secondary transition-colors duration-150 hover:text-label"
-            >
-              <X size={14} strokeWidth={1.75} />
-            </button>
-          </header>
-          <InspectorBody key={`${target.source}\u0000${target.table}`} wid={wid} target={target} />
-        </motion.aside>
+    <>
+      {data.host}
+      <AnimatePresence>
+        {target && (
+          <motion.aside
+            key="inspector"
+            ref={panel}
+            aria-label={dataset?.name ?? target.table}
+            tabIndex={-1}
+            initial={reduced ? false : { x: WIDTH + 24 }}
+            animate={{ x: 0 }}
+            exit={reduced ? { opacity: 0, transition: { duration: 0 } } : { x: WIDTH + 24 }}
+            transition={transition}
+            className="material hairline shadow-float fixed inset-y-0 right-0 z-30 flex max-w-full flex-col text-label outline-none"
+            style={{ width: WIDTH }}
+          >
+            <header className="flex items-start gap-3 px-5 pt-4 pb-3">
+              <div className="min-w-0 flex-1">
+                <h2 className="t-headline truncate" title={dataset?.name ?? target.table}>
+                  {dataset?.name ?? target.table}
+                </h2>
+                {dataset ? (
+                  <DatasetHeader key={dataset.id} wid={wid} dataset={dataset} label={refLabel(all)} />
+                ) : (
+                  <p className="t-caption truncate text-secondary">From {target.source}</p>
+                )}
+                {ref && (
+                  <button
+                    type="button"
+                    onClick={() => data.combine({ inputs: [{ ref, filter: [], summarize: null }] })}
+                    className="t-caption mt-1 rounded-[4px] font-medium text-accent hover:underline"
+                  >
+                    Combine with…
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-label="Close inspector"
+                onClick={close}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-fill text-secondary transition-colors duration-150 hover:text-label"
+              >
+                <X size={14} strokeWidth={1.75} />
+              </button>
+            </header>
+            <InspectorBody key={`${target.source}\u0000${target.table}`} wid={wid} target={target} />
+          </motion.aside>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
+/** What a combined dataset does, how fresh its database inputs are (the oldest snapshot) and what is wrong. */
+function DatasetHeader({ wid, dataset, label }: { wid: string; dataset: DatasetOut; label: (ref: Ref) => string }) {
+  const qc = useQueryClient();
+  const invalidate = useInvalidateCombined(wid);
+  const refresh = useMutation({
+    mutationFn: () => api.refreshDataset(wid, dataset.id),
+    onSettled: () => {
+      invalidate();
+      void qc.invalidateQueries({ queryKey: ["overview", wid, COMBINED_SOURCE, dataset.slug] });
+    },
+  });
+  const oldest = dataset.snapshots.map((s) => s.taken_at).sort()[0];
+  // A failed pull keeps the old snapshot and notes the error on it, until a refresh succeeds.
+  const failed = refresh.error ? `Couldn't refresh: ${refresh.error.message}` : refreshFailure([dataset]);
+  return (
+    <div className="t-caption space-y-0.5">
+      <p className="text-secondary">{recipeSummary(dataset, label)}</p>
+      {oldest && (
+        <p className="flex items-center gap-1 text-tertiary">
+          <span>{`Snapshot ${snapshotLabel(oldest)}`}</span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => refresh.mutate()}
+            disabled={refresh.isPending || dataset.status === "broken"}
+            className="rounded-[4px] font-medium text-accent hover:underline disabled:opacity-50"
+          >
+            {refresh.isPending ? "Refreshing…" : "Refresh"}
+          </button>
+        </p>
       )}
-    </AnimatePresence>
+      {dataset.status !== "ok" && dataset.problem && (
+        <p className={dataset.status === "broken" ? "text-red" : "text-orange"}>{dataset.problem}</p>
+      )}
+      {failed && (
+        <p role="alert" className="text-red">
+          {failed}
+        </p>
+      )}
+    </div>
   );
 }
 
