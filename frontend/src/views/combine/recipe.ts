@@ -66,6 +66,7 @@ function withBucketGroup(s: Summarize | null, key: GroupKey): Summarize {
 }
 
 function applySuggestion(d: RecipeDraft, sg: Suggestion, hint?: SummarizeHint | null): RecipeDraft {
+  if (d.recipe.kind === "stack") return d; // a stack has no key pairs
   const lb = sg.left_bucket ?? null;
   const rb = sg.right_bucket ?? null;
   const keys: KeyPair[] = [{ left: lb ? `${sg.left}_${lb}` : sg.left, right: rb ? `${sg.right}_${rb}` : sg.right }];
@@ -88,22 +89,24 @@ export function recipeReducer(state: RecipeDraft, action: RecipeAction): RecipeD
         ? edit(state, { kind: "stack", keys: [] })
         : edit(state, { kind: "join", inputs: r.inputs.slice(0, 2) });
     case "setInput":
-      // a different table has different columns: its filters, summary and the keys built on them no longer apply
+      // a different table has different columns: its filters, summary and its side of every key no longer apply
       if (action.i < 0 || action.i >= r.inputs.length || sameRef(r.inputs[action.i].ref, action.ref)) return state;
       return edit(state, {
         inputs: r.inputs.map((inp, n) => (n === action.i ? blankInput(action.ref) : inp)),
-        keys: r.kind === "join" ? [] : r.keys,
+        keys: r.keys
+          .map((k) => (action.i === 0 ? { ...k, left: "" } : action.i === 1 ? { ...k, right: "" } : k))
+          .filter((k) => k.left || k.right),
       });
     case "addInput":
-      return r.inputs.length >= MAX_INPUTS ? state : edit(state, { inputs: [...r.inputs, blankInput(action.ref ?? emptyRef)] });
+      return r.kind === "join" || r.inputs.length >= MAX_INPUTS ? state : edit(state, { inputs: [...r.inputs, blankInput(action.ref ?? emptyRef)] });
     case "removeInput":
       return r.inputs.length <= 2 || action.i < 0 || action.i >= r.inputs.length
         ? state
         : edit(state, { inputs: r.inputs.filter((_, n) => n !== action.i) });
     case "setKeys":
-      return edit(state, { keys: action.pairs });
+      return r.kind === "stack" ? state : edit(state, { keys: action.pairs });
     case "addKey":
-      return edit(state, { keys: [...r.keys, { left: "", right: "" }] });
+      return r.kind === "stack" ? state : edit(state, { keys: [...r.keys, { left: "", right: "" }] });
     case "removeKey":
       return edit(state, { keys: r.keys.filter((_, n) => n !== action.i) });
     case "setKeep":
@@ -128,4 +131,13 @@ export function defaultName(recipe: Recipe, tableNames: string[]): string {
   const names = tableNames.filter(Boolean).slice(0, recipe.inputs.length);
   const name = names.length <= 2 ? names.join(" + ") : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
   return name.slice(0, MAX_NAME);
+}
+
+const refChosen = (ref: Ref) => ("dataset" in ref ? !!ref.dataset : !!ref.source && !!ref.table);
+
+/** True when the recipe is complete enough to preview or save: tables chosen, a join's keys filled, a name. */
+export function isPreviewable(recipe: Recipe): boolean {
+  if (!recipe.name.trim() || recipe.inputs.length < 2 || !recipe.inputs.every((i) => refChosen(i.ref))) return false;
+  if (recipe.kind === "stack") return true;
+  return recipe.inputs.length === 2 && recipe.keys.some((k) => k.left && k.right) && recipe.keys.every((k) => k.left && k.right);
 }

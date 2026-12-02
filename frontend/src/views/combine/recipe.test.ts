@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { DatasetOut, Recipe, Ref, Suggestion, SummarizeHint } from "../../api/types";
-import { defaultName, recipeReducer, type RecipeDraft } from "./recipe";
+import { defaultName, isPreviewable, recipeReducer, type RecipeDraft } from "./recipe";
 
 const t = (source: string, table: string): Ref => ({ source, table });
 const input = (ref: Ref) => ({ ref, filter: [], summarize: null });
@@ -100,6 +100,23 @@ describe("recipeReducer", () => {
     expect(recipeReducer(st, { type: "removeInput", i: 7 }).recipe.inputs).toHaveLength(7);
   });
 
+  test("shape invariants: a stack takes no keys, a join takes no third input", () => {
+    const stack = recipeReducer(base(), { type: "setKind", kind: "stack" });
+    const suggestion: Suggestion = { left: "a", right: "b", score: 1, overlap: 1, reason: "" };
+    expect(recipeReducer(stack, { type: "addKey" }).recipe.keys).toEqual([]);
+    expect(recipeReducer(stack, { type: "setKeys", pairs: [{ left: "a", right: "b" }] }).recipe.keys).toEqual([]);
+    expect(recipeReducer(stack, { type: "applySuggestion", suggestion }).recipe.keys).toEqual([]);
+    expect(recipeReducer(base(), { type: "addInput", ref: t("db", "x") }).recipe.inputs).toHaveLength(2);
+  });
+
+  test("setInput clears only the changed side of each key and drops emptied pairs", () => {
+    const d = draft({ ...join(orders, targets), keys: [{ left: "a", right: "b" }, { left: "c", right: "" }] });
+    const right = recipeReducer(d, { type: "setInput", i: 1, ref: t("files", "other") });
+    expect(right.recipe.keys).toEqual([{ left: "a", right: "" }, { left: "c", right: "" }]);
+    const left = recipeReducer(d, { type: "setInput", i: 0, ref: t("db", "other") });
+    expect(left.recipe.keys).toEqual([{ left: "", right: "b" }]);
+  });
+
   test("keys, keep, normalize, filter, summarize and name edit the recipe and mark it dirty", () => {
     let s = recipeReducer(base(), { type: "addKey" });
     expect(s.recipe.keys).toEqual([{ left: "", right: "" }]);
@@ -127,6 +144,22 @@ describe("recipeReducer", () => {
     const s = recipeReducer(base(), { type: "setName", name: "n" });
     expect(Object.keys(s.recipe).sort()).toEqual(["inputs", "keep", "keys", "kind", "name", "normalize"]);
     expect(Object.keys(s.recipe.inputs[0]).sort()).toEqual(["filter", "ref", "summarize"]);
+  });
+});
+
+describe("isPreviewable", () => {
+  const ok = (): Recipe => ({ ...join(orders, targets), keys: [{ left: "a", right: "b" }] });
+  test("needs tables, a filled key for a join, and a name", () => {
+    expect(isPreviewable(ok())).toBe(true);
+    expect(isPreviewable({ ...ok(), name: "  " })).toBe(false);
+    expect(isPreviewable({ ...ok(), keys: [] })).toBe(false);
+    expect(isPreviewable({ ...ok(), keys: [{ left: "a", right: "" }] })).toBe(false);
+    expect(isPreviewable({ ...ok(), inputs: [input(orders), input(t("", ""))] })).toBe(false);
+    expect(isPreviewable({ ...ok(), inputs: [input(orders), input({ dataset: "" })] })).toBe(false);
+    expect(isPreviewable({ ...ok(), inputs: [input(orders), input({ dataset: "d1" })] })).toBe(true);
+  });
+  test("a stack needs no keys", () => {
+    expect(isPreviewable({ ...ok(), kind: "stack", keys: [] })).toBe(true);
   });
 });
 

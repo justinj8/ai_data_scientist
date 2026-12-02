@@ -2,26 +2,35 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../../api/client";
 import type { PreviewOut, Recipe } from "../../api/types";
+import { isPreviewable } from "./recipe";
 
 export const PREVIEW_DEBOUNCE_MS = 400;
 
-type Slow = Pick<Recipe["inputs"][number], "filter" | "summarize">[];
+type Slow = { name: string; inputs: Pick<Recipe["inputs"][number], "filter" | "summarize">[] };
 
-const slowOf = (r: Recipe): string => JSON.stringify(r.inputs.map(({ filter, summarize }) => ({ filter, summarize })));
-const fastOf = (r: Recipe): string =>
-  JSON.stringify({ ...r, inputs: r.inputs.map(({ ref }) => ref) });
+// Typing edits: filters, summaries and the name (the name doesn't change rows, so it shouldn't cost a request per key)
+const slowOf = (r: Recipe): string =>
+  JSON.stringify({ name: r.name, inputs: r.inputs.map(({ filter, summarize }) => ({ filter, summarize })) });
+const fastOf = (r: Recipe): string => {
+  const { name: _name, ...rest } = r;
+  return JSON.stringify({ ...rest, inputs: r.inputs.map(({ ref }) => ref) });
+};
 
-/** The recipe with its filters and summaries swapped for the settled ones. */
+/** The recipe with its filters, summaries and name swapped for the settled ones. */
 function withSlow(r: Recipe, slow: string): Recipe {
   const parts = JSON.parse(slow) as Slow;
-  return { ...r, inputs: r.inputs.map((inp, i) => ({ ...inp, ...(parts[i] ?? { filter: [], summarize: null }) })) };
+  return {
+    ...r,
+    name: parts.name,
+    inputs: r.inputs.map((inp, i) => ({ ...inp, ...(parts.inputs[i] ?? { filter: [], summarize: null }) })),
+  };
 }
 
 export type PreviewState = { data?: PreviewOut; errors?: string[]; loading: boolean };
 
 /**
- * Live preview of a recipe. Filter and summary edits wait 400 ms for typing to settle; anything else (tables, keys,
- * keep, name) previews at once and takes any pending edit with it. ``id`` is the dataset being edited.
+ * Live preview of a recipe. Filter, summary and name edits wait 400 ms for typing to settle; anything else (tables, keys,
+ * keep) previews at once and takes any pending edit with it. ``id`` is the dataset being edited.
  */
 export function usePreview(wid: string, recipe: Recipe, opts: { enabled: boolean; id?: string }): PreviewState {
   const slow = slowOf(recipe);
@@ -43,10 +52,11 @@ export function usePreview(wid: string, recipe: Recipe, opts: { enabled: boolean
   }, [slow, slowNow]);
 
   const effective = withSlow(recipe, slowNow);
+  const active = opts.enabled && isPreviewable(effective);
   const query = useQuery({
     queryKey: ["combine-preview", wid, JSON.stringify({ id: opts.id ?? null, recipe: effective })],
     queryFn: () => api.previewDataset(wid, effective, opts.id),
-    enabled: opts.enabled,
+    enabled: active,
     retry: false,
     placeholderData: keepPreviousData,
   });
@@ -56,6 +66,6 @@ export function usePreview(wid: string, recipe: Recipe, opts: { enabled: boolean
   return {
     data: error ? undefined : query.data,
     errors,
-    loading: opts.enabled && (query.isFetching || slow !== slowNow),
+    loading: active && (query.isFetching || slow !== slowNow),
   };
 }

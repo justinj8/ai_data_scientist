@@ -73,13 +73,32 @@ test("an immediate change flushes a pending filter edit instead of using the sta
   await flush(0);
   h.rerender({ r: recipe({}, cond(7)) });
   await flush(100);
-  h.rerender({ r: recipe({ name: "renamed" }, cond(7)) });
+  h.rerender({ r: recipe({ normalize: true }, cond(7)) });
   await flush(0);
   expect(previewDataset).toHaveBeenCalledTimes(2);
-  expect(previewDataset.mock.calls[1][1]).toMatchObject({ name: "renamed" });
+  expect(previewDataset.mock.calls[1][1]).toMatchObject({ normalize: true });
   expect(previewDataset.mock.calls[1][1].inputs[0].filter).toEqual(cond(7));
   await flush(500);
   expect(previewDataset).toHaveBeenCalledTimes(2);
+});
+
+test("name edits are debounced like filters", async () => {
+  const h = setup(recipe());
+  await flush(0);
+  h.rerender({ r: recipe({ name: "a" }) });
+  await flush(100);
+  h.rerender({ r: recipe({ name: "ab" }) });
+  await flush(300);
+  expect(previewDataset).toHaveBeenCalledTimes(1);
+  await flush(200);
+  expect(previewDataset).toHaveBeenCalledTimes(2);
+  expect(previewDataset.mock.calls[1][1].name).toBe("ab");
+});
+
+test("never fires an incomplete recipe even when enabled", async () => {
+  setup(recipe({ keys: [] }));
+  await flush(1000);
+  expect(previewDataset).not.toHaveBeenCalled();
 });
 
 test("passes the editing id, and does nothing while disabled", async () => {
