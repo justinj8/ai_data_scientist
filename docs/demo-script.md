@@ -1,4 +1,4 @@
-# Demo video script (60-90 seconds)
+# Demo video script (90-120 seconds)
 
 Record at 1440x900 in the light theme, then repeat a short clip in dark. Start with `docker compose up --build`
 and a model key added in Settings (the briefing itself needs no key; Ask does).
@@ -12,9 +12,15 @@ and a model key added in Settings (the briefing itself needs no key; Ask does).
    and the tool results. Point at the *Verified* stamp.
 4. **Pin and reorder (0:50-1:05).** Pin the answer's chart to the Board. Open the Board and drag a card to a new
    position (or reorder with the keyboard: space, arrows, space).
-5. **Export (1:05-1:15).** Export the board as a notebook, and mention the Markdown report.
-6. **Restart (1:15-1:30).** Run `docker compose restart app`, reload the browser, and show that the workspace, its
-   data, the briefing and the Board are all still there. Mention that Python variables are not restored.
+5. **Combine data (1:05-1:25).** Connect the demo Postgres (host `postgres`, user `analyst`) and upload
+   `sample_data/out/retail_workbook.xlsx`. Open the Data tab and drag `orders.order_date` onto `Targets.month`.
+   Accept the suggested "summed per month and region", filter orders to 2025, and save. Then ask a question or
+   open the Briefing, which now includes the combined dataset. Mention that database tables are snapshots with a
+   Refresh button.
+6. **Export (1:25-1:35).** Export the board as a notebook, and mention the Markdown report.
+7. **Restart (1:35-1:50).** Run `docker compose restart app`, reload the browser, and show that the workspace, its
+   data (including the combined dataset), the briefing and the Board are all still there. Mention that Python
+   variables are not restored.
 
 Optional: press Cmd+K to show the command palette, and open a table in the inspector.
 

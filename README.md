@@ -29,6 +29,9 @@ See [Screenshots](#screenshots) below, and [docs/demo-script.md](docs/demo-scrip
   | `what_if` | Scenario on a fitted model | Reports a model prediction, not a causal estimate |
   | `run_sql`, `run_python`, `create_chart` | Anything else | Read-only SQL guard; a stateful Jupyter kernel |
 
+- **Combine data:** join, stack or summarize tables from any mix of sources (a database table and an uploaded
+  sheet, say) into one saved dataset. It shows up under Data like any other table and works in the briefing, Ask,
+  the Board, the inspector, the palette and notebook exports. See [Combine data](#combine-data).
 - **A briefing when you load data:** the app profiles your largest tables (up to 4) and writes a short list of
   findings; each finding has a chart except the data-quality summary. The numbers in a finding are computed in
   code, not by a model. If a model is configured, it can
@@ -113,6 +116,30 @@ flowchart LR
   a parser can't know every vendor function. A read-only login is the real guarantee, especially on SQL Server,
   which has no read-only session mode.
 
+## Combine data
+
+A combined dataset is a saved table built from two or more others. Join rows on key columns, stack same-shaped
+tables (a 2024 sheet and a 2025 sheet), or summarize the finer side first when the two sides are at different
+levels of detail. A combined dataset can feed another one, so three or more sources work.
+
+There are two ways in, and both create and edit the same datasets:
+
+- **Data tab (the map):** every source and table is a card. Drag a column onto a column in another card to join
+  them, or drag a card onto a card to stack them. A popover shows the suggested match and a live preview.
+- **Combine sheet:** pick tables from the command palette, the sidebar or the inspector's **Combine with…**,
+  review the suggested matches and the live preview, then save.
+
+Before you save, you see how many rows matched on each side, duplicate-key fan-out (with an offer to summarize
+first, for example orders per month and region) and type mismatches. Suggestions come from column names,
+compatible types and real value overlap. Each input can also be narrowed with row filters (conditions joined with
+AND); filters on database tables run in the database.
+
+Database tables are copied into the workspace as snapshots, so combined datasets are fast, work offline and
+survive restarts. Each card and dataset shows its snapshot time, and **Refresh** pulls the tables again. A snapshot
+is capped at 200,000 rows (counted after summarizing); a dataset built from a capped pull is marked **Partial**.
+Removing a source that datasets use asks first ("Used by ..."); if you go ahead, those datasets show as
+**Broken** until you edit them. Click any card to see its raw rows in the inspector.
+
 ## Screenshots
 
 <!-- Screenshots are added by the maintainer; these files do not exist yet. -->
@@ -192,6 +219,10 @@ evals/        evaluation questions and results
 - **What-if results are model predictions, not causal estimates.** Their interval reflects row sampling
   (a bootstrap over rows) only, not the uncertainty of the model itself.
 - **The briefing covers at most the 4 largest tables.** Ask about any other table directly.
+- **Combined data is as fresh as its last Refresh.** Database tables are snapshots, not live views.
+- **Database inputs to a combined dataset are capped at 200,000 rows** (or rows after summarizing). Larger ones are
+  marked Partial.
+- **Matching is exact**, after optional case and whitespace normalization. There is no fuzzy matching.
 
 ## License
 
