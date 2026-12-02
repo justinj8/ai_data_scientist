@@ -269,3 +269,16 @@ def test_truncated_table_with_unknown_total_is_sampled(sample):
             assert f.text.endswith("Based on the first 30,000 rows of a larger table.")
             assert f.metrics["sample_rows"] == 30_000 and "total_rows" not in f.metrics
         assert not ground(f.title, [f.metrics, f.evidence], "") and not ground(f.text, [f.metrics, f.evidence], "")
+
+
+def test_a_labelled_table_is_named_by_its_label():
+    """A combined dataset's frame carries its name; findings say it, while Finding.table stays the view."""
+    missing = pd.DataFrame({"a": [None] * 40 + list(range(10)), "b": range(50)})
+    frames = [TableFrame("combined", "orders_targets", missing, 50, label="orders + targets"),
+              TableFrame("files", "other", missing.copy(), 50)]
+    [f] = plan_findings(frames)
+    assert f.kind == "data_quality" and "orders + targets: " in f.text and "orders_targets" not in f.text
+    assert f.table in {"orders_targets", "other"}
+    _, sub = headline_for([f.model_copy(update={"source": "combined", "table": "orders_targets"})],
+                          {("combined", "orders_targets"): "orders + targets"})
+    assert sub == "Here's what else stands out in your orders + targets."

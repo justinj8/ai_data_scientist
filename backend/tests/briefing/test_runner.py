@@ -140,3 +140,10 @@ def test_a_partial_dataset_is_loaded_as_truncated(settings):
     [frame] = [f for f in frames if f.source == "combined"]
     assert frame.truncated and frame.total_rows == 0 and len(frame.df) == 1_000
     mgr.close_all()
+
+
+def test_combined_frames_carry_the_dataset_name(combined_ws):
+    s, _ = combined_ws
+    frames = BriefingRunner(None, None, None)._load(s, runner_mod.list_tables(s))
+    assert frames[0].label == "orders + targets" and frames[0].table == "orders_targets"
+    assert all(f.label is None for f in frames[1:])

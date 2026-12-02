@@ -100,6 +100,11 @@ def _join_names(names: list[str]) -> str:
     return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
+def _name(t: TableFrame) -> str:
+    """How findings name a table: its label (a combined dataset's name) when it has one, else the table."""
+    return t.label or t.table
+
+
 def _rows_noun(table: str) -> str:
     """Plural noun for the table's rows: "orders" -> "orders", "t" -> "t rows"."""
     name = _human(table)
@@ -344,7 +349,7 @@ def _group_differences(t: TableFrame, df: pd.DataFrame, r: Roles, skip: set[str]
     if not r.measure:
         return []
     sample = df.sample(GROUP_SAMPLE, random_state=0) if len(df) > GROUP_SAMPLE else df
-    row = _row_noun(t.table)
+    row = "row" if t.label else _row_noun(t.table)  # a dataset name is not one thing to count per
     m_h = _human(r.measure)
     money = bool(_MONEY.search(str(r.measure)))
     candidates = []
@@ -460,7 +465,7 @@ def _drivers(t: TableFrame, df: pd.DataFrame, r: Roles, skip: set[str]) -> list[
         metrics.update(weak_factor=weak, weak_p_value=float(weak_p))
     return [_finding(
         "drivers", t, target, label=label, value=f"{rate_pct:.1f}%",
-        title=f"{rate_pct:.1f}% of {_rows_noun(t.table)} {_target_verb(target)}.", text=text,
+        title=f"{rate_pct:.1f}% of {_rows_noun(_name(t))} {_target_verb(target)}.", text=text,
         metrics=metrics, evidence={"importances": [i.model_dump() for i in rep.importances]},
         chart=_chart(fig), importance=0.45 + (auc - 0.5) * 0.6,
         method=f"{rep.best_model} model with permutation importance",
@@ -582,12 +587,12 @@ def _data_quality(prepared: list[tuple[TableFrame, pd.DataFrame]]) -> list[Findi
     n = len(warns)
     severe = any(w.kind == "high_missing" for _, w in warns)
     multi = len({t.table for t, _ in prepared}) > 1
-    lines = [f"{t.table}: {w.message}" if multi else w.message for t, w in top]
+    lines = [f"{_name(t)}: {w.message}" if multi else w.message for t, w in top]
     sampled: list[TableFrame] = []
     for t, _ in top:  # TableFrame is unhashable (it holds a DataFrame), so dedupe by identity
         if _is_sampled(t) and all(t is not u for u in sampled):
             sampled.append(t)
-    lines += [f"{t.table}: {_sample_note(t)}" if multi else _sample_note(t) for t in sampled]
+    lines += [f"{_name(t)}: {_sample_note(t)}" if multi else _sample_note(t) for t in sampled]
     first = top[0][0]
     title = "1 data-quality warning to review." if n == 1 else f"{n} data-quality warnings to review."
     return [Finding(
@@ -647,9 +652,11 @@ def plan_findings(tables: list[TableFrame]) -> list[Finding]:
     return sorted(findings, key=lambda f: -f.importance)
 
 
-def headline_for(findings: list[Finding]) -> tuple[str, str]:
-    """(headline, subtitle) for the briefing: the top finding's title and the tables it covers."""
+def headline_for(findings: list[Finding], labels: dict[tuple[str, str], str] | None = None) -> tuple[str, str]:
+    """(headline, subtitle) for the briefing: the top finding's title and the tables it covers. ``labels`` names a
+    (source, table) differently (a combined dataset by its name rather than its view)."""
     if not findings:
         return "Nothing stands out yet.", "Ask a question to dig in."
-    names = list(dict.fromkeys(f.table for f in findings))
+    labels = labels or {}
+    names = list(dict.fromkeys(labels.get((f.source, f.table), f.table) for f in findings))
     return findings[0].title, f"Here's what else stands out in your {_join_names(names)}."

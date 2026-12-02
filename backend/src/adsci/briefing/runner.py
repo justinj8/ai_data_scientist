@@ -238,7 +238,7 @@ class BriefingRunner:
 
     def _load(self, session: Session, tables: list[TableKey]) -> list[TableFrame]:
         picked = pick_tables(tables, dataset_inputs(session))
-        partial = self._partial(session) if any(k[0] == COMBINED_SOURCE for k in picked) else set()
+        partial, names = self._combined(session) if any(k[0] == COMBINED_SOURCE for k in picked) else (set(), {})
         frames: list[TableFrame] = []
         for source, table, rows in picked:
             src = session.sources.get(source)
@@ -255,22 +255,26 @@ class BriefingRunner:
             truncated = len(df) >= LOAD_ROWS and (rows is None or rows <= len(df))
             # A dataset over a cut snapshot is a sample too, however many rows it has.
             truncated = truncated or (source == COMBINED_SOURCE and table in partial)
-            frames.append(TableFrame(source, table, df, 0 if truncated else (rows or 0), truncated=truncated))
+            label = names.get(table) if source == COMBINED_SOURCE else None
+            frames.append(TableFrame(source, table, df, 0 if truncated else (rows or 0), truncated=truncated,
+                                     label=label))
         if picked and not frames:
             raise RuntimeError("none of the tables could be read.")
         return frames
 
     @staticmethod
-    def _partial(session: Session) -> set[str]:
-        """Views of the combined datasets built on a truncated snapshot."""
+    def _combined(session: Session) -> tuple[set[str], dict[str, str]]:
+        """(views of datasets built on a truncated snapshot, view -> dataset name)."""
         svc = getattr(session, "combine", None)
         if svc is None:
-            return set()
+            return set(), {}
         try:
-            return {dataset_slug(d.name) for d in svc.list() if d.status == "partial"}
-        except Exception as e:  # noqa: BLE001 - statuses are a refinement; the briefing still runs
-            log.info("briefing: combined dataset statuses skipped: %s", e)
-            return set()
+            datasets = svc.list()
+        except Exception as e:  # noqa: BLE001 - statuses and names are a refinement; the briefing still runs
+            log.info("briefing: combined datasets skipped: %s", e)
+            return set(), {}
+        return ({dataset_slug(d.name) for d in datasets if d.status == "partial"},
+                {dataset_slug(d.name): d.name for d in datasets})
 
     async def _resolve(self, key: str | None):
         try:
@@ -284,7 +288,7 @@ class BriefingRunner:
         try:
             frames = await asyncio.to_thread(self._load, session, tables)
             findings = await asyncio.to_thread(plan_findings, frames)
-            headline, subtitle = headline_for(findings)
+            headline, subtitle = headline_for(findings, {(f.source, f.table): f.label for f in frames if f.label})
             worded_by, model_id = "template", None
             if findings and await asyncio.to_thread(self.store.get_pref, PREF_AI_BRIEFING, True):
                 resolved = await self._resolve(session.model_key)

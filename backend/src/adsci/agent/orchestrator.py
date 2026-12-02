@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 import time
 from collections.abc import AsyncIterator
@@ -101,7 +102,7 @@ class Orchestrator:
         run.record = QuestionRecord(id=qid, question=question, model_id=model.id)
         ctx = ToolContext(session=session, settings=self.settings)
         tools = self.registry.specs()
-        system = build_system_prompt(session, tools)
+        system = await asyncio.to_thread(build_system_prompt, session, tools)  # reads schemas: blocking
         try:
             async for event in self._loop(run, ctx, adapter, model, system, tools, self.settings.max_agent_steps):
                 yield event

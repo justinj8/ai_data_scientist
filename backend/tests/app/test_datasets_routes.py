@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from adsci.app.main import create_app
+from adsci.combine.recipe import TableRef
 from adsci.data.databases import ConnectionConfig
 from tests.combine.conftest import (
     CUSTOMERS,
@@ -440,3 +441,43 @@ def test_internal_sql_reaches_combined(live_app_with_dataset):
     r = httpx.post(f"{base}/internal/sessions/{wid}/sql", headers={"x-adsci-token": token},
                    json={"query": f'DELETE FROM "{SLUG}"', "source": "combined"})
     assert r.status_code == 400
+
+
+def test_stray_errors_are_409_not_500(client, wid_with_dataset):
+    wid, d = wid_with_dataset
+    svc = client.app.state.sessions.get(wid).combine
+
+    def gone(*a, **k):
+        raise KeyError("retail_sqlite")
+
+    svc.list = gone
+    r = client.get(f"/api/workspaces/{wid}/datasets")
+    assert r.status_code == 409 and r.json()["detail"] == "Missing input: retail_sqlite"
+    svc.refresh = gone  # a KeyError that isn't about the dataset asked for is not a 404
+    assert client.post(f"/api/workspaces/{wid}/datasets/{d['id']}/refresh").status_code == 409
+
+    def bad(*a, **k):
+        raise ValueError("Something didn't fit.\nSELECT secret FROM t")
+
+    svc.list = bad
+    r = client.get(f"/api/workspaces/{wid}/datasets")
+    assert r.status_code == 409 and r.json()["detail"] == "Something didn't fit."
+
+
+def test_tsql_samples_shuffle_per_row(client, wid_with_dataset):
+    wid, _ = wid_with_dataset
+    s = client.app.state.sessions.get(wid)
+    src = s.sources[DB]
+    seen: list[str] = []
+
+    def spy(sql, limit=None):
+        seen.append(sql)
+        return pd.DataFrame({"order_id": [1, 2]})
+
+    src.query = spy
+    src.dialect = "tsql"
+    try:
+        s.combine.sample(TableRef(**ORDERS))
+    finally:
+        src.dialect = "sqlite"
+    assert "ORDER BY NEWID()" in seen[0] and "RAND()" not in seen[0]

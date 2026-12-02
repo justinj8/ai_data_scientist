@@ -24,6 +24,7 @@ class TableFrame:
     df: pd.DataFrame
     total_rows: int
     truncated: bool = False
+    label: str | None = None  # how findings name the table when not by ``table`` (a combined dataset's name)
 
 
 class Finding(BaseModel):

@@ -745,24 +745,43 @@ class CombineService:
         return out
 
     def describe(self) -> dict[str, str]:
-        """View name -> ``<name>: <recipe summary>; snapshot <time>`` for every dataset that can be queried."""
-        if not self.store.datasets(self.wid):
+        """View name -> ``<name>: <recipe summary>; snapshot <time>`` for every dataset whose view exists.
+
+        Lock-free and DuckDB-free (the prompt is built while a save may hold the workspace lock during a long pull):
+        it reads the store and the view row counts cached at the last save, refresh, restore or delete."""
+        rows = self.store.datasets(self.wid)
+        if not rows:
             return {}
-        with self._lock:
-            ctx = self._ctx()
-            out: dict[str, str] = {}
-            for d in ctx.datasets.values():
-                o = self._out(ctx, d)
-                if o.status == "broken":
-                    continue
-                line = f"{d.name}: {recipe_summary(d.recipe, ctx.catalog.label)}"
-                if o.snapshots:
-                    oldest = min(s.taken_at for s in o.snapshots)
-                    line += f"; snapshot {_stamp(oldest)}"
-                if o.status == "partial":
-                    line += "; partial (a database input was cut at the row cap, so totals are incomplete)"
-                out[d.slug] = line
-            return out
+        built = self._row_counts  # replaced whole, never mutated: a consistent read without the lock
+        snaps = self.store.snapshots(self.wid)
+        ctx = self._ctx()
+        partial: dict[str, bool] = {}
+
+        def cut(d: _Dataset, seen: frozenset[str] = frozenset()) -> bool:
+            if d.id not in partial:
+                hit = False
+                for inp in d.recipe.inputs:
+                    if isinstance(inp.ref, DatasetRef):
+                        dep = ctx.datasets.get(inp.ref.dataset)
+                        hit = hit or (dep is not None and dep.id not in seen and cut(dep, seen | {d.id}))
+                    else:
+                        hit = hit or bool((snaps.get(snapshot_key(inp.ref.source, inp)) or {}).get("truncated"))
+                partial[d.id] = hit
+            return partial[d.id]
+
+        out: dict[str, str] = {}
+        for d in ctx.datasets.values():
+            if d.slug not in built:
+                continue  # no view: broken or not built yet, so the agent can't query it
+            line = f"{d.name}: {recipe_summary(d.recipe, ctx.catalog.label)}"
+            taken = [str(info["taken_at"]) for inp in d.recipe.inputs if isinstance(inp.ref, TableRef)
+                     and (info := snaps.get(snapshot_key(inp.ref.source, inp))) is not None]
+            if taken:
+                line += f"; snapshot {_stamp(min(datetime.fromisoformat(x) for x in taken))}"
+            if cut(d):
+                line += "; partial (a database input was cut at the row cap, so totals are incomplete)"
+            out[d.slug] = line
+        return out
 
     def stored_types(self, ref: TableRef) -> dict[str, str] | None:
         """The column types recorded for ``ref`` when a dataset last read it (for a source that is unavailable)."""
@@ -787,7 +806,9 @@ class CombineService:
         else:
             src = self.session.sources[ref.source]
             table, quote_all = ref.table, self.is_file_ref(ref)
-        spread = exp.select("*").from_(table_expr(table, quote_all)).order_by(exp.Rand()).limit(rows)
+        # SQL Server evaluates RAND() once per query, so its rows would come back in table order: NEWID() differs per row
+        shuffle = exp.Anonymous(this="NEWID") if src.dialect == "tsql" else exp.Rand()
+        spread = exp.select("*").from_(table_expr(table, quote_all)).order_by(shuffle).limit(rows)
         try:
             df = src.query(spread.sql(dialect=src.dialect), limit=rows)
         except Exception:  # noqa: BLE001 - an engine without a usable random(): the first rows will do

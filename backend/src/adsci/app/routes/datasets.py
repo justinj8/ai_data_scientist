@@ -74,8 +74,7 @@ def _parse[T](model: type[T], body: Any) -> T:
 
 async def _session(request: Request, wid: str) -> Session:
     s = await asyncio.to_thread(request.app.state.sessions.get, wid)  # 404 for an unknown workspace
-    if s.combine is None:  # set when the manager builds a session; a session made another way gets one here
-        s.combine = CombineService(s, request.app.state.store)
+    assert s.combine is not None, "SessionManager attaches the combine service when it builds a session"
     return s
 
 
@@ -88,20 +87,24 @@ def _first_line(e: BaseException) -> str:
     return (lines[0] if lines else type(e).__name__)[:_ERROR_CHARS]
 
 
-async def _call[T](fn: Callable[..., T], *args: Any, unknown_is_404: bool = False) -> T:
-    """Run a combine-service call in a thread and turn its failures into clean JSON errors."""
+async def _call[T](fn: Callable[..., T], *args: Any, dataset_id: str | None = None) -> T:
+    """Run a combine-service call in a thread and turn its failures into clean JSON errors; a KeyError naming
+    ``dataset_id`` (the dataset the call is about) is a 404."""
     try:
         return await asyncio.to_thread(fn, *args)
     except RecipeError as e:
         raise HTTPException(status_code=422, detail=e.messages) from None
-    except KeyError:
-        if unknown_is_404:
+    except KeyError as e:
+        if dataset_id is not None and e.args[:1] == (dataset_id,):
             raise HTTPException(status_code=404, detail=NO_DATASET) from None
-        raise
+        # e.g. a source removed while this call ran: say what went missing, never a 500
+        raise HTTPException(status_code=409, detail=f"Missing input: {_first_line(e).strip(chr(39))}") from None
     except SnapshotError as e:  # already scrubbed of the source's secrets
         raise HTTPException(status_code=409, detail=str(e)) from None
     except duckdb.Error as e:
         raise HTTPException(status_code=409, detail=f"Couldn't combine these tables: {_first_line(e)}") from None
+    except ValueError as e:  # anything else the combine code rejects, as one line
+        raise HTTPException(status_code=409, detail=_first_line(e)) from None
 
 
 # -- datasets -----------------------------------------------------------------------------------------------------
@@ -148,7 +151,7 @@ async def suggest_keys(request: Request, wid: str, body: Annotated[Any, Body()])
 async def update_dataset(request: Request, wid: str, dataset_id: str, body: Annotated[Any, Body()]) -> DatasetOut:
     recipe = _parse(Recipe, body)
     s = await _session(request, wid)
-    out = await _call(_svc(s).update, dataset_id, recipe, unknown_is_404=True)
+    out = await _call(_svc(s).update, dataset_id, recipe, dataset_id=dataset_id)
     _data_changed(request, s)
     return out
 
@@ -156,7 +159,7 @@ async def update_dataset(request: Request, wid: str, dataset_id: str, body: Anno
 @router.delete("/datasets/{dataset_id}", status_code=204)
 async def delete_dataset(request: Request, wid: str, dataset_id: str) -> Response:
     s = await _session(request, wid)
-    await _call(_svc(s).delete, dataset_id, unknown_is_404=True)
+    await _call(_svc(s).delete, dataset_id, dataset_id=dataset_id)
     _data_changed(request, s)
     return Response(status_code=204)
 
@@ -167,7 +170,7 @@ async def refresh_dataset(request: Request, wid: str, dataset_id: str) -> Datase
     A failed pull keeps the old snapshot and shows the scrubbed reason on that snapshot's ``error``."""
     s = await _session(request, wid)
     svc = _svc(s)
-    await _call(svc.refresh, dataset_id, unknown_is_404=True)
+    await _call(svc.refresh, dataset_id, dataset_id=dataset_id)
     _data_changed(request, s)
     return DatasetsOut(datasets=await _call(svc.list))
 
