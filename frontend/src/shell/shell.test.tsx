@@ -27,6 +27,7 @@ vi.mock("../api/client", () => ({
     testConnection: vi.fn(),
     addConnection: vi.fn(),
     getOverview: vi.fn(),
+    listDatasets: vi.fn(),
   },
 }));
 vi.mock("../components/PlotlyChart", () => ({ PlotlyChart: () => <div data-testid="chart" /> }));
@@ -248,6 +249,27 @@ test("reconnect sends the new password", RADIX, async () => {
   await user.type(within(dialog).getByLabelText("Password"), "s3cret");
   await user.click(within(dialog).getByRole("button", { name: "Reconnect" }));
   await waitFor(() => expect(mocked.reconnectSource).toHaveBeenCalledWith("W1", "pg", "s3cret"));
+});
+
+test("Combine… in the Data + menu opens the Combine sheet, and Escape hands focus back", RADIX, async () => {
+  const TARGETS: SourceOut = { name: "db", kind: "database", dialect: "postgresql", status: "ok", tables: [{ name: "targets", columns: [], row_count: 48 }] };
+  mocked.listDatasets.mockResolvedValue({ datasets: [] });
+  renderShell({ schema: [ORDERS, TARGETS] });
+  await screen.findByText("targets");
+  await user.click(screen.getByRole("button", { name: "Add data" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Combine…" }));
+  const sheet = await screen.findByRole("dialog", { name: "Combine two tables" }, RADIX);
+  expect(await within(sheet).findByLabelText("First table", {}, RADIX)).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument(), RADIX);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add data" })).toHaveFocus(), RADIX);
+});
+
+test("Combine… is off until there are two tables", RADIX, async () => {
+  renderShell();
+  await screen.findByText("orders");
+  await user.click(screen.getByRole("button", { name: "Add data" }));
+  expect(await screen.findByRole("menuitem", { name: "Combine…" })).toHaveAttribute("aria-disabled", "true");
 });
 
 test("tables list their row counts and open the inspector", async () => {

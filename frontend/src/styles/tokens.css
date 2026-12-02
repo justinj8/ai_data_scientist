@@ -23,6 +23,7 @@
   --green-tint: rgba(52, 199, 89, 0.16);
   --orange: #c35d00;
   --red: #d70015;
+  --purple: #5e5ce6; /* combined datasets; the same in dark mode */
   --glow: radial-gradient(1100px 480px at 50% -12%, #edf3ff, #fff 62%);
   --material: rgba(246, 246, 248, 0.72);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);

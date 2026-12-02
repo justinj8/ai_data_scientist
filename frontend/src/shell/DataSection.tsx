@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, Ellipsis, FlaskConical, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { Combine, Database, Ellipsis, FlaskConical, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api/client";
 import type { SourceOut } from "../api/types";
@@ -25,6 +25,7 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
   const schema = useQuery({ queryKey: ["schema", wid], queryFn: () => api.getSchema(wid) });
   const { refresh, busy, warnings } = data;
   const sources = schema.data?.sources ?? [];
+  const tableCount = sources.reduce((n, s) => n + (s.status === "ok" ? s.tables.length : 0), 0);
 
   const remove = useMutation({
     mutationFn: (name: string) => api.removeSource(wid, name),
@@ -50,6 +51,8 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
     { label: "Upload files", icon: <Upload {...ICON} />, onSelect: data.pickFiles },
     { label: "Connect a database", icon: <Database {...ICON} />, onSelect: data.openConnect },
     { label: "Load sample data", icon: <FlaskConical {...ICON} />, onSelect: data.loadSample },
+    // Needs two tables to combine (any sources); combined datasets count as tables too.
+    { label: "Combine…", icon: <Combine {...ICON} />, onSelect: () => data.combine(), disabled: schema.isSuccess && tableCount < 2 },
   ];
 
   return (
