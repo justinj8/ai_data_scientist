@@ -14,7 +14,7 @@ export type ColumnInfo = { name: string; dtype: string; nullable: boolean; origi
 export type TableInfo = { name: string; columns: ColumnInfo[]; row_count?: number | null; original_name?: string | null };
 export type SourceOut = {
   name: string;
-  kind: "file" | "database";
+  kind: "file" | "database" | "combined";
   dialect?: string;
   status: "ok" | "unavailable";
   error?: string | null;
@@ -189,3 +189,106 @@ export type BriefingStatus = {
 export type Preferences = { ai_briefing: boolean };
 
 export type AnswerStartEvent = Extract<AgentEvent, { type: "answer_start" }>;
+
+// Combined datasets (adsci.combine). Recipes forbid unknown keys on the server: never send extra fields.
+export type ColType = "number" | "text" | "date" | "bool";
+export type Bucket = "day" | "week" | "month" | "quarter" | "year";
+export type Agg = "sum" | "mean" | "count" | "min" | "max";
+export type Op =
+  | "="
+  | "!="
+  | ">"
+  | ">="
+  | "<"
+  | "<="
+  | "between"
+  | "in"
+  | "contains"
+  | "is_empty"
+  | "not_empty";
+export type Scalar = string | number | boolean | null;
+export type Ref = { source: string; table: string } | { dataset: string };
+export type Condition = { column: string; op: Op; value?: Scalar | Scalar[] };
+export type GroupKey = { column: string; bucket?: Bucket | null };
+export type Measure = { column: string; agg: Agg };
+export type Summarize = { by: GroupKey[]; measures: Measure[] };
+export type RecipeInput = { ref: Ref; filter: Condition[]; summarize: Summarize | null };
+export type KeyPair = { left: string; right: string };
+export type Recipe = {
+  name: string;
+  kind: "join" | "stack";
+  inputs: RecipeInput[];
+  keys: KeyPair[];
+  keep: "matches" | "left" | "all";
+  normalize: boolean;
+};
+
+export type SnapshotInfo = {
+  key: string;
+  source: string;
+  table: string;
+  taken_at: string;
+  rows: number;
+  truncated: boolean;
+  total_rows: number | null;
+  error?: string | null;
+};
+export type DatasetStatus = "ok" | "partial" | "broken";
+export type DatasetOut = {
+  id: string;
+  name: string;
+  recipe: Recipe;
+  status: DatasetStatus;
+  problem?: string | null;
+  rows: number | null;
+  snapshots: SnapshotInfo[];
+  updated_at: string;
+};
+export type MatchStats = {
+  left_matched: number;
+  left_total: number;
+  right_matched: number;
+  right_total: number;
+  max_fanout: number;
+};
+export type PreviewOut = {
+  columns: string[];
+  rows: unknown[][];
+  row_count: number;
+  match: MatchStats | null;
+  warnings: string[];
+  estimated_rows: number;
+};
+export type Suggestion = {
+  left: string;
+  right: string;
+  score: number;
+  overlap: number;
+  left_bucket?: Bucket | null;
+  right_bucket?: Bucket | null; // exactly one bucket is set for a date-grain pair
+  reason: string;
+};
+export type SummarizeHint = { side: "left" | "right"; by: GroupKey[]; measures: Measure[]; reason: string };
+export type SuggestOut = { suggestions: Suggestion[]; summarize: SummarizeHint | null };
+
+export type MapColumn = { name: string; type: ColType; key_like: boolean };
+export type MapCard = {
+  source: string;
+  kind: "file" | "database" | "combined";
+  dialect: string;
+  table: string;
+  name: string;
+  rows: number | null;
+  columns: MapColumn[];
+  snapshot?: SnapshotInfo | null;
+  dataset_id?: string | null;
+  status: "ok" | "partial" | "broken" | "unavailable";
+  problem?: string | null;
+};
+export type MapEndpoint = { source: string; table: string; column?: string | null; key?: string | null };
+export type MapLink = { dataset_id: string; from: MapEndpoint; to: MapEndpoint; kind: "input" | "key" };
+export type DataMap = {
+  cards: MapCard[];
+  links: MapLink[];
+  layout: { positions: Record<string, [number, number]> };
+};

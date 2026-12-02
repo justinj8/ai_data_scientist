@@ -2,15 +2,21 @@ import { streamAsk } from "./sse";
 import type {
   BriefingStatus,
   ConnectionConfig,
+  DataMap,
+  DatasetOut,
   Insight,
   LoadReport,
   ModelChoice,
   ModelInfo,
   Overview,
   Preferences,
+  PreviewOut,
   ProviderStatus,
   QuestionRecord,
+  Recipe,
+  Ref,
   SourceOut,
+  SuggestOut,
   TableInfo,
   UIBlock,
   Workspace,
@@ -18,9 +24,15 @@ import type {
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** Recipe problems from a 422, one sentence each. */
+  readonly errors?: string[];
+  /** Combined datasets that still read a source (409 on remove). */
+  readonly usedBy?: string[];
+  constructor(status: number, message: string, extra: { errors?: string[]; usedBy?: string[] } = {}) {
     super(message);
     this.status = status;
+    this.errors = extra.errors;
+    this.usedBy = extra.usedBy;
   }
 }
 
@@ -31,14 +43,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let message = `Request failed (${res.status}).`;
+    let errors: string[] | undefined;
+    let usedBy: string[] | undefined;
     try {
-      const detail = (await res.json()).detail;
+      const body = await res.json();
+      const detail = body.detail;
       if (typeof detail === "string") message = detail;
-      else if (Array.isArray(detail)) message = detail.map((d) => d.msg).join("; ");
+      else if (Array.isArray(detail)) {
+        // combine routes send plain sentences; FastAPI's own validation sends {msg}
+        errors = detail.map((d) => (typeof d === "string" ? d : String(d.msg)));
+        message = errors.join("; ");
+      }
+      if (Array.isArray(body.used_by)) usedBy = body.used_by;
     } catch {
       /* keep the generic message */
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, { errors, usedBy });
   }
   if (res.status === 204) return undefined as T;
   const type = res.headers.get("content-type") ?? "";
@@ -80,10 +100,35 @@ export const api = {
     request<{ name: string; tables: TableInfo[] }>(`${w(wid)}/sources/${encodeURIComponent(name)}/refresh`, {
       method: "POST",
     }),
-  removeSource: (wid: string, name: string) =>
-    request<void>(`${w(wid)}/sources/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  removeSource: (wid: string, name: string, opts: { force?: boolean } = {}) =>
+    request<void>(`${w(wid)}/sources/${encodeURIComponent(name)}${opts.force ? "?force=true" : ""}`, {
+      method: "DELETE",
+    }),
   getOverview: (wid: string, source: string, table: string) =>
     request<Overview>(`${w(wid)}/overview?source=${encodeURIComponent(source)}&table=${encodeURIComponent(table)}`),
+
+  // combined datasets
+  listDatasets: (wid: string) => request<{ datasets: DatasetOut[] }>(`${w(wid)}/datasets`),
+  createDataset: (wid: string, recipe: Recipe) =>
+    request<DatasetOut>(`${w(wid)}/datasets`, { method: "POST", ...json(recipe) }),
+  updateDataset: (wid: string, id: string, recipe: Recipe) =>
+    request<DatasetOut>(`${w(wid)}/datasets/${encodeURIComponent(id)}`, { method: "PUT", ...json(recipe) }),
+  deleteDataset: (wid: string, id: string) =>
+    request<void>(`${w(wid)}/datasets/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  previewDataset: (wid: string, recipe: Recipe, editingId?: string) =>
+    request<PreviewOut>(`${w(wid)}/datasets/preview${editingId ? `?id=${encodeURIComponent(editingId)}` : ""}`, {
+      method: "POST",
+      ...json(recipe),
+    }),
+  suggestKeys: (wid: string, left: Ref, right: Ref) =>
+    request<SuggestOut>(`${w(wid)}/datasets/suggest`, { method: "POST", ...json({ left, right }) }),
+  refreshDataset: (wid: string, id: string) =>
+    request<{ datasets: DatasetOut[] }>(`${w(wid)}/datasets/${encodeURIComponent(id)}/refresh`, { method: "POST" }),
+  refreshSnapshots: (wid: string) =>
+    request<{ datasets: DatasetOut[] }>(`${w(wid)}/snapshots/refresh`, { method: "POST" }),
+  getDataMap: (wid: string) => request<DataMap>(`${w(wid)}/datamap`),
+  saveDataMapLayout: (wid: string, positions: Record<string, [number, number]>) =>
+    request<void>(`${w(wid)}/datamap/layout`, { method: "PUT", ...json({ positions }) }),
 
   // briefing
   getBriefing: (wid: string) => request<BriefingStatus>(`${w(wid)}/briefing`),

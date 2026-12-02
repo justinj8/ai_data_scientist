@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api } from "./client";
+import { api, ApiError } from "./client";
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const ok = (body: unknown = {}, status = 200) =>
@@ -96,5 +96,58 @@ describe("api client", () => {
     expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/ask", method: "POST" });
     expect(JSON.parse(lastCall().body!)).toEqual({ question: "why?", model: "opus" });
     expect(events).toEqual([{ type: "error", message: "busy", user_action: "retry" }]);
+  });
+  test("combined dataset routes", async () => {
+    const recipe = {
+      name: "x",
+      kind: "join" as const,
+      inputs: [
+        { ref: { source: "db", table: "o" }, filter: [], summarize: null },
+        { ref: { dataset: "d1" }, filter: [], summarize: null },
+      ],
+      keys: [{ left: "a", right: "b" }],
+      keep: "left" as const,
+      normalize: false,
+    };
+    await api.listDatasets("w1");
+    expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/datasets", method: "GET" });
+    await api.createDataset("w1", recipe);
+    expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/datasets", method: "POST" });
+    expect(JSON.parse(lastCall().body!)).toEqual(recipe);
+    await api.updateDataset("w1", "d1", recipe);
+    expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/datasets/d1", method: "PUT" });
+    fetchMock.mockResolvedValueOnce(ok(null, 204));
+    await api.deleteDataset("w1", "d1");
+    expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/datasets/d1", method: "DELETE" });
+    await api.previewDataset("w1", recipe);
+    expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/datasets/preview", method: "POST" });
+    await api.previewDataset("w1", recipe, "d1");
+    expect(lastCall().url).toBe("/api/workspaces/w1/datasets/preview?id=d1");
+    await api.suggestKeys("w1", { source: "db", table: "o" }, { dataset: "d1" });
+    expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/datasets/suggest", method: "POST" });
+    expect(JSON.parse(lastCall().body!)).toEqual({ left: { source: "db", table: "o" }, right: { dataset: "d1" } });
+    await api.refreshDataset("w1", "d1");
+    expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/datasets/d1/refresh", method: "POST" });
+    await api.refreshSnapshots("w1");
+    expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/snapshots/refresh", method: "POST" });
+    await api.getDataMap("w1");
+    expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/datamap", method: "GET" });
+    fetchMock.mockResolvedValueOnce(ok(null, 204));
+    await api.saveDataMapLayout("w1", { "db.orders": [1, 2] });
+    expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/datamap/layout", method: "PUT" });
+    expect(JSON.parse(lastCall().body!)).toEqual({ positions: { "db.orders": [1, 2] } });
+  });
+
+  test("removeSource sends force and surfaces used_by on a 409", async () => {
+    await api.removeSource("w1", "db", { force: true });
+    expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/sources/db?force=true", method: "DELETE" });
+    fetchMock.mockResolvedValueOnce(ok({ detail: "Used by A and B.", used_by: ["A", "B"] }, 409));
+    const err = await api.removeSource("w1", "db").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 409, message: "Used by A and B.", usedBy: ["A", "B"] });
+    fetchMock.mockResolvedValueOnce(ok({ detail: ["Join key x not found in o.", "Another."] }, 422));
+    const e422 = await api.createDataset("w1", {} as never).catch((e) => e);
+    expect(e422.errors).toEqual(["Join key x not found in o.", "Another."]);
+    expect(e422.message).toBe("Join key x not found in o.; Another.");
   });
 });
