@@ -1,11 +1,11 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownRight, ArrowUpRight, ChevronDown, Database, FlaskConical, Pin, RefreshCw, Upload, X } from "lucide-react";
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, ApiError } from "../../api/client";
 import type { Dashboard, DashKpi, PlotlyFigure } from "../../api/types";
 import { resolveFigure } from "../../components/chartTheme";
-import { PlotlyChart, type ChartPoint } from "../../components/PlotlyChart";
+import type { ChartPoint } from "../../components/PlotlyChart";
 import type { ViewProps } from "../../shell/views";
 import { useDataActions } from "../../shell/useDataActions";
 import { useWorkspaceStoreApi } from "../../state/workspaces";
@@ -40,6 +40,18 @@ import {
   type DashState,
 } from "./query";
 import { Sparkline } from "./Sparkline";
+
+// Loaded on first use, as in the other views: a static import would list the chart chunk in the entry
+// bundle's preload map.
+const LazyChart = lazy(() => import("../../components/PlotlyChart").then((m) => ({ default: m.PlotlyChart })));
+
+function PlotlyChart(props: ComponentProps<typeof LazyChart>) {
+  return (
+    <Suspense fallback={<Shimmer className="w-full" style={{ height: props.height }} />}>
+      <LazyChart {...props} />
+    </Suspense>
+  );
+}
 
 type Ready = Extract<Dashboard, { empty: false }>;
 
