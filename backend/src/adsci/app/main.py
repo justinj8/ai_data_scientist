@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import mimetypes
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
@@ -106,6 +107,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 def _mount_frontend(app: FastAPI, dist) -> None:
     """Serve the built single-page app; unknown non-API paths fall back to index.html."""
     root = dist.resolve()
+    # The slim Python image has no mime.types, so .webp (the UI's illustrations) would go out as octet-stream.
+    mimetypes.add_type("image/webp", ".webp")
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str) -> FileResponse:

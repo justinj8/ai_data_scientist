@@ -4,6 +4,7 @@ import { api } from "../../api/client";
 import type { ViewProps } from "../../shell/views";
 import { useWorkspaceModel } from "../../shell/workspaceQueries";
 import { useWorkspaceStore, useWorkspaceStoreApi } from "../../state/workspaces";
+import { Glyph } from "../../ui/Glyph";
 import { useReducedMotionSafe } from "../../ui/motion";
 import { Answer } from "./Answer";
 import { Composer } from "./Composer";
@@ -162,7 +163,8 @@ function Empty({ wid, onAsk }: { wid: string; onAsk: (question: string) => void 
   const sources = schema.data?.sources ?? [];
   const starters = starterQuestions(sources);
   return (
-    <div className="pt-[12vh] text-center">
+    <div className="flex flex-col items-center pt-[8vh] text-center">
+      <Glyph name="ask" className="mb-5" />
       <h2 className="t-title text-label">Ask a question about your data</h2>
       <p className="mx-auto mt-1.5 max-w-[460px] text-[15px] leading-[22px] text-pretty text-secondary">
         Each answer shows the SQL and Python behind it, and every number is checked against your data.

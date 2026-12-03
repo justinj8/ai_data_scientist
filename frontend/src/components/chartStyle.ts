@@ -91,7 +91,17 @@ export function styleLayout(data: unknown[], colors: { grid: string; muted: stri
   const horizontal = traces.some((t) => t.type === "bar" && t.orientation === "h");
   const grids = !traces.some((t) => t.type === "heatmap" || t.type === "pie");
   const lineChart = traces.length > 0 && traces.every(isLine);
+  // Bars over whole years (2023, 2024, 2025) are periods, not a number line: on a linear axis Plotly would add
+  // ticks like "2,023.5". Histogram bins and other numeric bars keep their number line.
+  const bars = traces.filter((t) => t.type === "bar");
+  const yearBars =
+    bars.length > 0 &&
+    bars.every((t) => {
+      const labels = ((horizontal ? t.y : t.x) ?? []) as unknown[];
+      return labels.length > 0 && labels.every((v) => typeof v === "number" && Number.isInteger(v) && v >= 1800 && v <= 2200);
+    });
   const axis = (valueAxis: boolean): Obj => ({
+    ...(yearBars && !valueAxis ? { type: "category" } : {}),
     showgrid: grids && valueAxis,
     gridcolor: colors.grid,
     griddash: "dot",

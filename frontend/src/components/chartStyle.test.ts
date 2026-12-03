@@ -49,6 +49,17 @@ test("only the value axis keeps a grid, and line charts hover across", () => {
   expect((styleLayout([{ type: "scatter", mode: "lines" }], colors) as { hovermode: string }).hovermode).toBe("x unified");
 });
 
+test("bars over whole years read as categories, not a number line with half-year ticks", () => {
+  const colors = { grid: "#333", muted: "#777" };
+  const years = styleLayout([{ type: "bar", x: [2023, 2024, 2025], y: [3, 4, 5] }], colors) as { xaxis: { type?: string } };
+  expect(years.xaxis.type).toBe("category");
+  const sideways = styleLayout([{ type: "bar", orientation: "h", y: [2024, 2025], x: [1, 2] }], colors) as { yaxis: { type?: string } };
+  expect(sideways.yaxis.type).toBe("category");
+  // Numeric bins (a histogram) stay on a number line.
+  const bins = styleLayout([{ type: "bar", x: [0.5, 1.5, 2.5], y: [3, 4, 5] }], colors) as { xaxis: { type?: string } };
+  expect(bins.xaxis.type).toBeUndefined();
+});
+
 test("a lone bar series leads with its latest period, or else its largest bar", () => {
   const [months] = styleTraces([{ type: "bar", x: ["2025-01", "2025-02", "2025-03"], y: [5, 9, 7] }], SURFACE, COLORS) as { marker: { color: string[] } }[];
   expect(months.marker.color).toEqual(["rgba(10,132,255,0.5)", "rgba(10,132,255,0.5)", "#0a84ff"]);

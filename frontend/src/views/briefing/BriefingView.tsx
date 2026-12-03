@@ -7,6 +7,7 @@ import { openPalette } from "../../palette/openPalette";
 import type { ViewProps } from "../../shell/views";
 import { useDataActions } from "../../shell/useDataActions";
 import { Button } from "../../ui/Button";
+import { Glyph } from "../../ui/Glyph";
 import { Shimmer } from "../../ui/Shimmer";
 import { Spinner } from "../../ui/Spinner";
 import { AskBar } from "./AskBar";
@@ -270,6 +271,7 @@ function NoData({ wid }: { wid: string }) {
   return (
     <Page>
       <Hero
+        caption={<Glyph name="chart" className="mb-2" />}
         title="Add data to get a briefing"
         subtitle="Upload CSV or Excel files, connect a database, or start with the sample retail data."
       />

@@ -132,7 +132,8 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
           onShowSidebar={() => setSidebarOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
         />
-        <div className={`min-h-0 flex-1 ${map ? "overflow-hidden" : "overflow-y-auto"}`}>
+        <div className={`relative min-h-0 flex-1 ${map ? "overflow-hidden" : "overflow-y-auto"}`}>
+          {view === "briefing" && <div aria-hidden="true" className="hero-art" />}
           <div
             role="tabpanel"
             id={PANEL_ID}

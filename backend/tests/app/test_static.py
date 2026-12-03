@@ -22,6 +22,17 @@ def test_serves_built_frontend_with_spa_fallback(tmp_path):
         assert c.get("/assets/app.js").headers["cache-control"] == "public, max-age=31536000, immutable"
 
 
+def test_illustrations_are_served_as_images(tmp_path):
+    # Slim Python images ship no mime.types, where .webp is otherwise unknown; the UI's art must still arrive as an image.
+    dist = tmp_path / "dist"
+    (dist / "art").mkdir(parents=True)
+    (dist / "index.html").write_text("<html>app</html>")
+    (dist / "art" / "hero-dark.webp").write_bytes(b"RIFF\x00\x00\x00\x00WEBP")
+    settings = Settings(data_dir=tmp_path / "data", secret_key_file=tmp_path / "k", static_dir=dist)
+    with TestClient(create_app(settings)) as c:
+        assert c.get("/art/hero-dark.webp").headers["content-type"] == "image/webp"
+
+
 def test_no_static_dir_means_api_only(tmp_path):
     settings = Settings(data_dir=tmp_path / "data", secret_key_file=tmp_path / "k", static_dir=None)
     with TestClient(create_app(settings)) as c:
