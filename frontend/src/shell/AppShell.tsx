@@ -66,7 +66,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
     if (wid) store.dispatch(wid, { type: "view", view: v });
   };
 
-  // ⌘1–⌘4 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field.
+  // ⌘1–⌘5 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isPaletteShortcut(e, mac)) {

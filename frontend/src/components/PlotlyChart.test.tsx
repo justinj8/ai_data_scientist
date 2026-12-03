@@ -162,3 +162,35 @@ test("a rejected Plotly.react shows the same message", async () => {
   expect(await screen.findByText("Couldn't load the chart.")).toBeInTheDocument();
   log.mockRestore();
 });
+
+test("theme tokens resolve at draw time, with an alpha", async () => {
+  document.documentElement.style.setProperty("--accent", "#0071e3");
+  const { PlotlyChart } = await import("./PlotlyChart");
+  const fig = { data: [{ type: "bar", marker: { color: "var(--accent)", line: { color: "var(--accent)@0.25" } } }], layout: {} };
+  render(<PlotlyChart figure={fig} />);
+  await waitFor(() => expect(react).toHaveBeenCalled());
+  const marker = (react.mock.calls[0][1] as { marker: { color: string; line: { color: string } } }[])[0].marker;
+  expect(marker.color).toBe("#0071e3");
+  expect(marker.line.color).toBe("rgba(0,113,227,0.25)");
+});
+
+test("clicks and horizontal selections reach the handlers", async () => {
+  const handlers: Record<string, (e: unknown) => void> = {};
+  react.mockImplementation((el: HTMLElement & Record<string, unknown>) => {
+    el.on = (ev: string, fn: (e: unknown) => void) => (handlers[ev] = fn);
+    el.removeAllListeners = () => {};
+    return Promise.resolve();
+  });
+  const onPointClick = vi.fn();
+  const onSelectX = vi.fn();
+  const { PlotlyChart } = await import("./PlotlyChart");
+  render(<PlotlyChart figure={figure} onPointClick={onPointClick} onSelectX={onSelectX} />);
+  await waitFor(() => expect(handlers.plotly_click).toBeDefined());
+  handlers.plotly_click({ points: [{ x: 1, y: "West", customdata: ["West"], curveNumber: 0 }] });
+  expect(onPointClick).toHaveBeenCalledWith(expect.objectContaining({ y: "West" }));
+  handlers.plotly_selected({ range: { x: ["2024-01-01", "2024-02-01"] } });
+  expect(onSelectX).toHaveBeenCalledWith(["2024-01-01", "2024-02-01"]);
+  handlers.plotly_deselect(undefined);
+  expect(onSelectX).toHaveBeenLastCalledWith(null);
+  react.mockReset();
+});

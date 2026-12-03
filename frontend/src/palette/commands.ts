@@ -87,6 +87,8 @@ export type CommandContext = {
     useModel: (key: string) => void;
     combine: () => void;
     openDataMap: () => void;
+    /** Optional so callers built before the Dashboard tab still type-check. */
+    openDashboard?: () => void;
     refreshSnapshots: () => void;
   };
 };
@@ -103,6 +105,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     action("sample", "Load sample data", a.sample, ["demo", "example", "add data"]),
     // Combining needs two tables (combined datasets count); refreshing needs a dataset with snapshots to refresh.
     ...(ctx.tables.length + ctx.datasets.length >= 2 ? [action("combine", "Combine…", a.combine, ["join", "merge", "stack", "match"])] : []),
+    ...(a.openDashboard ? [action("dashboard", "Open Dashboard", a.openDashboard, ["charts", "kpis", "overview", "graphs"])] : []),
     action("data-map", "Open Data map", a.openDataMap, ["data tab", "sources", "relationships"]),
     ...(ctx.datasets.some((d) => d.snapshots.length) ? [action("refresh-snapshots", "Refresh all snapshots", a.refreshSnapshots, ["combined", "reload", "update"])] : []),
     action("regenerate", "Regenerate briefing", a.regenerate, ["refresh", "rebuild", "findings"]),

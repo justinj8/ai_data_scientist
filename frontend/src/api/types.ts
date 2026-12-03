@@ -298,3 +298,114 @@ export type DataMap = {
   links: MapLink[];
   layout: { positions: Record<string, [number, number]> };
 };
+
+// ---------------------------------------------------------------------------------------------- dashboard
+
+export type DashAgg = "sum" | "mean" | "count";
+export type DashGrain = "day" | "week" | "month" | "quarter" | "year";
+export type DashFormat = "money" | "number" | "percent" | "count";
+export type DashFilter = { column: string; values: (string | number | boolean)[] };
+export type DashboardQuery = {
+  source?: string;
+  table?: string;
+  filters?: DashFilter[];
+  date_from?: string | null;
+  date_to?: string | null;
+  measure?: string | null;
+  agg?: DashAgg | null;
+  grain?: DashGrain | null;
+  split?: string | null;
+  reload?: boolean;
+};
+export type DashKpi = {
+  id: string;
+  label: string;
+  value: number | null;
+  format: DashFormat;
+  delta: number | null;
+  delta_label: string | null;
+  spark: (number | null)[] | null;
+  of?: number | null;
+};
+export type DashSeries = { name: string; points: [string, number | null][] };
+export type DashTrend = {
+  date: string;
+  grain: DashGrain;
+  split: string | null;
+  series: DashSeries[];
+  min: string;
+  max: string;
+  partial_last: boolean;
+};
+export type DashBreakdown = {
+  column: string;
+  bars: { label: string; value: number | null; share: number | null }[];
+  other: number | null;
+  levels: number;
+  selected: string[];
+  /** The column names periods ("2024-03"): the bars are the latest periods in time order, with no Other bar. */
+  timeline?: boolean;
+};
+export type DashDistribution = {
+  column: string;
+  bins: { lo: number; hi: number; count: number }[];
+  stats: Record<"mean" | "median" | "p25" | "p75" | "min" | "max" | "std", number | null>;
+  count: number;
+  clipped: number;
+  format: DashFormat;
+};
+export type DashCorrelation = { columns: string[]; matrix: (number | null)[][] };
+export type DashScatter = {
+  x: string;
+  y: string;
+  r: number | null;
+  slope: number | null;
+  intercept: number | null;
+  color: string | null;
+  n: number;
+  points: [number | null, number | null, string | null][];
+};
+export type DashPivot = {
+  kind: "categories" | "calendar";
+  rows_label: string;
+  cols_label: string;
+  rows: string[];
+  cols: string[];
+  matrix: (number | null)[][];
+};
+export type DashQuality = {
+  columns: number;
+  duplicates: number;
+  missing: { column: string; pct: number }[];
+  types: Record<string, number>;
+  complete: number | null;
+};
+export type Dashboard =
+  | { empty: true; source: null; table: null }
+  | {
+      empty: false;
+      source: string;
+      table: string;
+      table_rows: number | null;
+      sampled: boolean;
+      rows: number;
+      sample_rows: number;
+      columns: { numeric: string[]; category: string[]; date: string[]; id: string[] };
+      measure: string | null;
+      agg: DashAgg;
+      format: DashFormat;
+      date: string | null;
+      grain: DashGrain | null;
+      split: string | null;
+      filters: DashFilter[];
+      date_from: string | null;
+      date_to: string | null;
+      kpis: DashKpi[];
+      trend: DashTrend | null;
+      breakdowns: DashBreakdown[];
+      distributions: DashDistribution[];
+      correlation: DashCorrelation | null;
+      scatter: DashScatter | null;
+      pivot: DashPivot | null;
+      quality: DashQuality;
+    };

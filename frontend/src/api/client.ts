@@ -3,6 +3,8 @@ import type {
   BriefingStatus,
   ColType,
   ConnectionConfig,
+  Dashboard,
+  DashboardQuery,
   DataMap,
   DatasetOut,
   Insight,
@@ -156,6 +158,8 @@ export const api = {
 
   // questions and board
   getQuestions: (wid: string) => request<{ questions: QuestionRecord[] }>(`${w(wid)}/questions`),
+  dashboard: (wid: string, query: DashboardQuery) =>
+    request<Dashboard>(`${w(wid)}/dashboard`, { method: "POST", ...json(query) }),
   getInsights: (wid: string) => request<{ insights: Insight[] }>(`${w(wid)}/insights`),
   createInsight: (wid: string, body: { title: string; block: UIBlock; question_id?: string | null; note?: string | null }) =>
     request<Insight>(`${w(wid)}/insights`, { method: "POST", ...json(body) }),
