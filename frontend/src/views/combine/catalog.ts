@@ -1,6 +1,6 @@
 // What the combine UI can pick from: every table of every source plus the saved combined datasets, with their
 // columns typed the way recipes see them. Shared by the guided sheet and the data map's popover.
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { api } from "../../api/client";
 import type { ColType, DatasetOut, RecipeInput, Ref, SourceOut, TableInfo } from "../../api/types";
@@ -120,19 +120,47 @@ export function outputColumns(input: RecipeInput, raw: ColumnMeta[]): ColumnMeta
   ];
 }
 
-/** The workspace's schema and datasets as pickable tables (shared query keys, so saves refresh them). */
-export function useCatalog(wid: string, exclude?: string) {
+/**
+ * The workspace's schema and datasets as pickable tables (shared query keys, so saves refresh them).
+ * ``typed`` are the tables in use: their columns are typed by the server's recipe catalog (the types filters,
+ * buckets and suggestions run on, e.g. ISO dates kept as SQLite TEXT read as dates), the schema dtype until it answers.
+ */
+export function useCatalog(wid: string, exclude?: string, typed: Ref[] = []) {
   const schema = useQuery({ queryKey: ["schema", wid], queryFn: () => api.getSchema(wid) });
   const datasets = useQuery({ queryKey: ["datasets", wid], queryFn: () => api.listDatasets(wid) });
   const options = useMemo(
     () => buildOptions(schema.data?.sources ?? [], datasets.data?.datasets ?? [], exclude),
     [schema.data, datasets.data, exclude],
   );
+  // Keyed on when the schema and datasets last changed, so a refresh or a save re-reads the types.
+  const version = `${schema.dataUpdatedAt}:${datasets.dataUpdatedAt}`;
+  const chosen = [...new Map(typed.filter(refChosen).map((r) => [refKey(r), r])).values()];
+  const types = useQueries({
+    queries: chosen.map((ref) => ({
+      queryKey: ["columnTypes", wid, refKey(ref), version],
+      queryFn: () => api.columnTypes(wid, ref),
+      retry: false,
+      staleTime: Infinity,
+    })),
+    combine: (results) => results.map((r) => r.data),
+  });
+  // Stable while nothing changes, so the options handed out keep their identity between renders.
+  const typedKey = JSON.stringify([chosen.map((r) => refKey(r)), types]);
+  const byKey = useMemo(() => {
+    const out = new Map<string, TableOption>();
+    chosen.forEach((ref, i) => {
+      const cols = types[i]?.columns;
+      const o = options.find((x) => x.key === refKey(ref));
+      if (o && cols) out.set(o.key, { ...o, columns: cols.map((c) => ({ name: c.name, type: c.type })) });
+    });
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chosen and types are rebuilt each render; typedKey names them
+  }, [options, typedKey]);
   return {
     options,
     datasets: datasets.data?.datasets,
     loading: schema.isLoading || datasets.isLoading,
     error: schema.error ?? datasets.error,
-    find: (ref: Ref) => options.find((o) => o.key === refKey(ref)),
+    find: (ref: Ref) => byKey.get(refKey(ref)) ?? options.find((o) => o.key === refKey(ref)),
   };
 }

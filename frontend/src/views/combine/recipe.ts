@@ -157,7 +157,7 @@ export function recipeReducer(state: RecipeDraft, action: RecipeAction): RecipeD
 }
 
 /** A name the way the server keys it (its slug): "Orders + Targets" and "orders_targets" are the same name. */
-const nameKey = (name: string) =>
+export const nameKey = (name: string) =>
   name
     .normalize("NFKD")
     .replace(/[\u0080-\uffff]/g, "")

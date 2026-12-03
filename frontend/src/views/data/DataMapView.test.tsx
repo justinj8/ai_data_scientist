@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   getSchema: vi.fn(),
   listDatasets: vi.fn(),
   suggestKeys: vi.fn(),
+  columnTypes: vi.fn(),
   previewDataset: vi.fn(),
   createDataset: vi.fn(),
   updateDataset: vi.fn(),
@@ -212,6 +213,8 @@ beforeEach(() => {
   user = userEvent.setup();
   dnd.onDragEnd = null;
   api.getSchema.mockResolvedValue({ sources: SOURCES });
+  // the recipe catalog answers nothing here: columns keep their schema types
+  api.columnTypes.mockRejectedValue(new Error("not in this test"));
   api.listDatasets.mockResolvedValue({ datasets: [] });
   api.getDataMap.mockResolvedValue(PLAIN_MAP);
   api.saveDataMapLayout.mockResolvedValue(undefined);
@@ -343,13 +346,21 @@ test("the popover's warnings sit by Save, outside the scrolling body", SLOW, asy
   expect(footer).toContainElement(warning);
 });
 
-test("dropping a column on a same-named column skips the suggestion", SLOW, async () => {
+test("a drop on a same-named column still asks for the summary and keeps the dropped pair first", SLOW, async () => {
+  api.suggestKeys.mockResolvedValue(SERVER_SUGGEST);
   renderMap();
   await screen.findByRole("group", { name: "orders" });
   await drop(columnDrag("shop.orders", "region"), columnDrop("files.targets", "region"));
   const pop = await screen.findByRole("dialog", { name: "Combine orders and targets" });
-  expect(await within(pop).findByText("region = region")).toBeInTheDocument();
-  expect(api.suggestKeys).not.toHaveBeenCalled();
+  await waitFor(() => expect(api.suggestKeys).toHaveBeenCalled());
+  expect(await within(pop).findByText("order_date_month = month")).toBeInTheDocument();
+  await waitFor(() =>
+    expect((api.previewDataset.mock.calls.at(-1)![1] as Recipe).keys).toEqual([
+      { left: "region", right: "region" },
+      { left: "order_date_month", right: "month" },
+    ]),
+  );
+  expect((api.previewDataset.mock.calls.at(-1)![1] as Recipe).inputs[0].summarize?.measures).toEqual([{ column: "revenue", agg: "sum" }]);
 });
 
 test("the preview strip pauses while the match is incomplete", SLOW, async () => {
@@ -427,7 +438,7 @@ test("links are focusable buttons that open the dataset popover", SLOW, async ()
   const save = within(pop).getByRole("button", { name: "Save combined" });
   await waitFor(() => expect(save).toBeEnabled());
   await user.click(save);
-  await waitFor(() => expect(api.updateDataset).toHaveBeenCalledWith("W1", "D1", expect.objectContaining({ keys: RECIPE.keys })));
+  await waitFor(() => expect(api.updateDataset).toHaveBeenCalledWith("W1", "D1", expect.objectContaining({ keys: RECIPE.keys }), false));
   expect(api.suggestKeys).not.toHaveBeenCalled();
 });
 
@@ -491,15 +502,23 @@ test("database cards show their snapshot, combined cards their menu", SLOW, asyn
   }
 });
 
-test("deleting a combined dataset asks first", SLOW, async () => {
+test("deleting a combined dataset asks first, naming the datasets it leaves Broken", SLOW, async () => {
   api.getDataMap.mockResolvedValue(LINKED_MAP);
-  api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  const reader: DatasetOut = {
+    ...DATASET,
+    id: "D9",
+    name: "big months",
+    slug: "big_months",
+    recipe: { ...RECIPE, name: "big months", kind: "stack", keys: [], inputs: [{ ref: { dataset: "D1" }, filter: [], summarize: null }, RECIPE.inputs[1]] },
+  };
+  api.listDatasets.mockResolvedValue({ datasets: [DATASET, reader] });
   api.deleteDataset.mockResolvedValue(undefined);
   renderMap();
   const combined = await screen.findByRole("group", { name: "orders + targets" });
   await user.click(within(combined).getByRole("button", { name: "Options for orders + targets" }));
   await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
   const confirm = await screen.findByRole("dialog", { name: "Delete orders + targets?" });
+  expect(within(confirm).getByText(/"big months" reads it and will show as Broken\./)).toBeInTheDocument();
   expect(api.deleteDataset).not.toHaveBeenCalled();
   await user.click(within(confirm).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(api.deleteDataset).toHaveBeenCalledWith("W1", "D1"));

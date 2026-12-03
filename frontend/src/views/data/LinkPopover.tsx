@@ -9,10 +9,11 @@ import { Menu } from "../../ui/Menu";
 import { COMBINED_SOURCE, outputColumns, useCatalog } from "../combine/catalog";
 import type { CombinePrefill } from "../combine/CombineSheet";
 import { ESCAPE_LOCAL, focusRing, linkButton, miniField } from "../combine/controls";
-import { explosionWarning } from "../combine/describe";
+import { columnChange, explosionWarning } from "../combine/describe";
 import { FilterChips } from "../combine/FilterChips";
 import { KeepControl } from "../combine/KeepControl";
 import { MatchRow } from "../combine/MatchRow";
+import { ColumnChange } from "../combine/ColumnChange";
 import { MatchStats, MatchWarnings } from "../combine/MatchStats";
 import { defaultName, emptyDraft, isPreviewable, recipeReducer, type RecipeDraft } from "../combine/recipe";
 import { SummarizeRow } from "../combine/SummarizeRow";
@@ -63,7 +64,7 @@ export function LinkPopover({ wid, draft: start, anchor, viewport, onClose, onOp
   const editingId = start.mode === "edit" ? start.datasetId : undefined;
   const [draft, dispatch] = useReducer(recipeReducer, start, initDraft);
   const recipe = draft.recipe;
-  const catalog = useCatalog(wid, editingId);
+  const catalog = useCatalog(wid, editingId, recipe.inputs.map((i) => i.ref));
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const nameId = useId();
@@ -91,13 +92,14 @@ export function LinkPopover({ wid, draft: start, anchor, viewport, onClose, onOp
     if (loaded && !nameTouched && autoName && autoName !== recipe.name) dispatch({ type: "setName", name: autoName });
   }, [loaded, nameTouched, autoName, recipe.name]);
 
-  // Dropped on a differently named column: ask the server how the two line up (a date bucket, a summary first).
-  const [suggesting, setSuggesting] = useState(start.mode === "join" && start.pair.left !== start.pair.right);
+  // Ask the server how the dropped pair lines up (a date bucket, a summary first, more keys), even on same-named
+  // columns: the dropped pair stays the first key.
+  const [suggesting, setSuggesting] = useState(start.mode === "join");
   const [hint, setHint] = useState<SummarizeHint | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const seq = useRef(0);
   useEffect(() => {
-    if (start.mode !== "join" || start.pair.left === start.pair.right) return;
+    if (start.mode !== "join") return;
     let live = true;
     const n = ++seq.current;
     const current = () => live && n === seq.current;
@@ -153,8 +155,12 @@ export function LinkPopover({ wid, draft: start, anchor, viewport, onClose, onOp
           : null;
   const showStats = !!data && !paused && !preview.errors?.length;
 
+  // Names are saved trimmed; "Save anyway" confirms an edit that leaves datasets reading this one Broken.
   const save = useMutation({
-    mutationFn: () => (editingId ? api.updateDataset(wid, editingId, recipe) : api.createDataset(wid, recipe)),
+    mutationFn: (confirmBreaking: boolean) => {
+      const r = { ...recipe, name: recipe.name.trim() };
+      return editingId ? api.updateDataset(wid, editingId, r, confirmBreaking) : api.createDataset(wid, r);
+    },
     onSuccess: (ds) => {
       for (const key of [["schema", wid], ["datasets", wid], ["datamap", wid], ["briefing", wid]]) {
         void qc.invalidateQueries({ queryKey: key });
@@ -165,7 +171,11 @@ export function LinkPopover({ wid, draft: start, anchor, viewport, onClose, onOp
       onClose();
     },
   });
-  const saveErrors = save.error ? (save.error instanceof ApiError && save.error.errors?.length ? save.error.errors : [save.error.message]) : [];
+  const change = editingId ? columnChange(showStats ? data : undefined, save.error) : columnChange(undefined, null);
+  const breaking = change.breaks.length > 0;
+  const refused = !!save.error && save.error instanceof ApiError && !!save.error.breaks?.length;
+  const saveErrors =
+    save.error && !refused ? (save.error instanceof ApiError && save.error.errors?.length ? save.error.errors : [save.error.message]) : [];
   const canSave = loaded && isPreviewable(recipe) && !paused && !preview.loading && !preview.errors?.length && !guard && !save.isPending;
 
   // Focus moves into the popover when it opens and back to where it was when it closes.
@@ -358,12 +368,13 @@ export function LinkPopover({ wid, draft: start, anchor, viewport, onClose, onOp
               <MatchWarnings warnings={data?.warnings ?? []} estimatedRows={data?.estimated_rows ?? 0} />
             </div>
           ) : null}
+          <ColumnChange change={change} />
           <div className="flex items-center gap-2">
             <button
               type="button"
               className={`mr-auto ${linkButton}`}
               onClick={() => {
-                onOpenSheet(editingId ? { datasetId: editingId } : recipe);
+                onOpenSheet(editingId ? { datasetId: editingId, ...(loaded ? { recipe } : {}) } : recipe);
                 onClose();
               }}
             >
@@ -372,10 +383,10 @@ export function LinkPopover({ wid, draft: start, anchor, viewport, onClose, onOp
             <button
               type="button"
               disabled={!canSave}
-              onClick={() => save.mutate()}
+              onClick={() => save.mutate(breaking)}
               className={`inline-flex h-7 items-center rounded-full bg-accent px-3.5 text-[12.5px] font-medium text-white transition-[filter] duration-150 hover:brightness-110 disabled:pointer-events-none disabled:opacity-40 ${focusRing}`}
             >
-              {save.isPending ? "Saving…" : "Save combined"}
+              {save.isPending ? "Saving…" : breaking ? "Save anyway" : "Save combined"}
             </button>
           </div>
         </div>

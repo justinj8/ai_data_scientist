@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   getSchema: vi.fn(),
   listDatasets: vi.fn(),
   suggestKeys: vi.fn(),
+  columnTypes: vi.fn(),
   previewDataset: vi.fn(),
   createDataset: vi.fn(),
   updateDataset: vi.fn(),
@@ -111,6 +112,8 @@ beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
   toast.mockReset();
   api.getSchema.mockResolvedValue({ sources: SOURCES });
+  // the recipe catalog answers nothing here: columns keep their schema types
+  api.columnTypes.mockRejectedValue(new Error("not in this test"));
   api.listDatasets.mockResolvedValue({ datasets: [] });
   api.suggestKeys.mockResolvedValue(SUGGEST);
   api.previewDataset.mockResolvedValue(PREVIEW);
@@ -400,4 +403,54 @@ test("the preview formats numbers the way the map's strip does", { timeout: 20_0
   expect(within(table).getByText("64.03")).toBeInTheDocument();
   expect(within(table).getByText("0.03")).toBeInTheDocument();
   expect(within(table).queryByText("0.0294981")).not.toBeInTheDocument();
+});
+
+test("an edit that drops a column others read lists them by Save and saves only when confirmed", { timeout: 20_000 }, async () => {
+  api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  api.previewDataset.mockResolvedValue({ ...PREVIEW, removed_columns: ["revenue"], added_columns: [], breaks: ["big months"] });
+  const { user } = setup({ prefill: { datasetId: "d1" } });
+  expect(await screen.findByText("Columns changed: revenue removed. Board pins keep their old values.", {}, RADIX)).toBeInTheDocument();
+  expect(screen.getByText(/"big months" reads a removed column and will be Broken/)).toBeInTheDocument();
+  const save = screen.getByRole("button", { name: "Save anyway" });
+  await waitFor(() => expect(save).toBeEnabled(), RADIX);
+  await user.click(save);
+  await waitFor(() => expect(api.updateDataset).toHaveBeenCalled(), RADIX);
+  expect(api.updateDataset.mock.calls[0][3]).toBe(true);
+});
+
+test("a save refused for breaking other datasets turns Save into Save anyway", { timeout: 20_000 }, async () => {
+  api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  api.updateDataset.mockRejectedValueOnce(
+    new ApiError(409, '"big months" reads revenue, which this edit removes.', { breaks: ["big months"], removedColumns: ["revenue"] }),
+  );
+  const { user } = setup({ prefill: { datasetId: "d1" } });
+  const save = await screen.findByRole("button", { name: 'Save as "orders + targets"' }, RADIX);
+  await waitFor(() => expect(save).toBeEnabled(), RADIX);
+  await user.click(save);
+  expect(await screen.findByRole("button", { name: "Save anyway" }, RADIX)).toBeInTheDocument();
+  expect(api.updateDataset.mock.calls[0][3]).toBe(false);
+});
+
+test("names are saved without surrounding spaces", { timeout: 20_000 }, async () => {
+  api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  const { user } = setup({ prefill: { datasetId: "d1" } });
+  const name = await screen.findByRole("textbox", { name: "Name" }, RADIX);
+  await waitFor(() => expect(name).toHaveValue("orders + targets"), RADIX);
+  await user.clear(name);
+  await user.type(name, "  Revenue vs target ");
+  const save = screen.getByRole("button", { name: 'Save as "Revenue vs target"' });
+  await waitFor(() => expect(save).toBeEnabled(), RADIX);
+  await user.click(save);
+  await waitFor(() => expect(api.updateDataset).toHaveBeenCalled(), RADIX);
+  expect((api.updateDataset.mock.calls[0][2] as Recipe).name).toBe("Revenue vs target");
+});
+
+test("opening the sheet from an unsaved popover edit starts from that draft", { timeout: 20_000 }, async () => {
+  api.listDatasets.mockResolvedValue({ datasets: [DATASET] });
+  const draft: Recipe = { ...RECIPE, name: "draft name", keep: "all" };
+  setup({ prefill: { datasetId: "d1", recipe: draft } });
+  const name = await screen.findByRole("textbox", { name: "Name" }, RADIX);
+  await waitFor(() => expect(api.previewDataset).toHaveBeenCalled(), RADIX);
+  expect(name).toHaveValue("draft name");
+  expect((api.previewDataset.mock.calls.at(-1)![1] as Recipe).keep).toBe("all");
 });

@@ -6,6 +6,7 @@ import type { DatasetOut } from "../../api/types";
 import { useInvalidateCombined } from "../../shell/combinedQueries";
 import { useWorkspaceStoreApi } from "../../state/workspaces";
 import { COMBINED_SOURCE } from "./catalog";
+import { nameKey } from "./recipe";
 
 /**
  * Save a dataset under a new name, recipe unchanged. Its view is named after it, so an inspector open on the
@@ -25,6 +26,9 @@ export function useRenameDataset(wid: string) {
     onSettled: invalidate,
   });
 }
+
+/** Under the rename field: a new name is a new view name, and queries (SQL, notebooks) use it. */
+export const queryNameHint = (name: string): string => `Queries use the new name: ${COMBINED_SOURCE}."${nameKey(name.trim()) || "…"}"`;
 
 /**
  * Rename is chosen from a menu, which takes focus back to its trigger as it closes: `choose()` marks the choice,

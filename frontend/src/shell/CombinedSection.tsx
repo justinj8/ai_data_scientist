@@ -9,9 +9,9 @@ import { ContextMenuArea, Menu, type MenuItem } from "../ui/Menu";
 import { Sheet } from "../ui/Sheet";
 import { Spinner } from "../ui/Spinner";
 import { COMBINED_SOURCE } from "../views/combine/catalog";
-import { quotedList, refreshFailure } from "../views/combine/describe";
+import { deleteDescription, refreshFailure } from "../views/combine/describe";
 import { recipeSummary, refLabel } from "../views/combine/recipe";
-import { useRenameDataset, useRenameFocus } from "../views/combine/rename";
+import { queryNameHint, useRenameDataset, useRenameFocus } from "../views/combine/rename";
 import { RenameField } from "../views/combine/RenameField";
 import { useInvalidateCombined } from "./combinedQueries";
 import { SidebarItem } from "./SidebarItem";
@@ -94,6 +94,8 @@ export function CombinedSection({
       <div className="flex h-[22px] items-center pl-2.5 text-[12px] leading-4 text-secondary">Combined</div>
       {list.map((ds) => {
         const badge = BADGE[ds.status];
+        // A failed refresh kept the old snapshot: a quiet note on the row, the reason on hover (not an alert).
+        const stale = badge ? null : refreshFailure([ds]);
         const items = itemsFor(ds);
         return (
           <ContextMenuArea key={ds.id} items={items} onCloseAutoFocus={focusRename}>
@@ -104,6 +106,7 @@ export function CombinedSection({
                   ref={renameField}
                   name={ds.name}
                   className="my-px mr-6 py-0.5"
+                  hint={queryNameHint}
                   onDone={(name) => {
                     setRenaming(null);
                     if (name && name !== ds.name) rename.mutate({ ds, name });
@@ -120,6 +123,11 @@ export function CombinedSection({
                       {badge && (
                         <span title={ds.problem ?? undefined} className={`rounded-[5px] px-1.5 text-[11px] leading-[17px] font-semibold ${badge.className}`}>
                           {badge.label}
+                        </span>
+                      )}
+                      {stale && (
+                        <span title={stale} className="rounded-[5px] bg-black/6 px-1.5 text-[11px] leading-[17px] font-medium text-secondary dark:bg-white/10">
+                          Stale<span className="sr-only">: {stale}</span>
                         </span>
                       )}
                       {refresh.isPending && refresh.variables === ds.id ? (
@@ -175,11 +183,4 @@ export function CombinedSection({
       </Sheet>
     </div>
   );
-}
-
-/** What Delete removes, and which datasets built on this one it leaves Broken. */
-function deleteDescription(ds: DatasetOut, all: readonly DatasetOut[]): string {
-  const readers = all.filter((d) => d.recipe.inputs.some((i) => "dataset" in i.ref && i.ref.dataset === ds.id)).map((d) => d.name);
-  const base = "Its recipe and snapshots are removed. The tables it reads stay as they are.";
-  return readers.length ? `${base} ${quotedList(readers)} ${readers.length === 1 ? "reads" : "read"} it and will show as Broken.` : base;
 }

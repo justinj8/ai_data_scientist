@@ -489,6 +489,30 @@ test("sidebar Combined section shows badges and Refresh", RADIX, async () => {
   expect(store.getWorkspace("W1").inspector).toEqual({ source: "combined", table: "orders_targets" });
 });
 
+test("a snapshot whose refresh failed shows quietly on its row", RADIX, async () => {
+  const stale = dataset({
+    snapshots: [
+      { key: "k1", source: "db", table: "targets", taken_at: "2026-11-30T14:14:00Z", rows: 48, truncated: false, total_rows: 48, error: "Connection refused." },
+    ],
+  });
+  renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [stale] });
+  const row = await screen.findByRole("button", { name: /^orders \+ targets/ });
+  const note = within(row).getByText("Stale");
+  expect(note.closest("[title]")?.getAttribute("title")).toMatch(/^Couldn't refresh: Connection refused\. Showing the snapshot from /);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("renaming says which name queries will use", RADIX, async () => {
+  renderShell({ schema: [ORDERS, DB, VIEWS], datasets: [PARTIAL] });
+  fireEvent.contextMenu(await screen.findByRole("button", { name: /^orders \+ targets/ }));
+  await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Rename" }));
+  const field = await screen.findByRole("textbox", { name: "Dataset name" });
+  await waitFor(() => expect(field).toHaveFocus());
+  await user.clear(field);
+  await user.type(field, "Targets by region");
+  expect(field).toHaveAccessibleDescription('Queries use the new name: combined."targets_by_region"');
+});
+
 test("a broken dataset can't be refreshed", RADIX, async () => {
   renderShell({ schema: [ORDERS, VIEWS], datasets: [BROKEN] });
   await user.click(await screen.findByRole("button", { name: "Options for q1 sales" }));

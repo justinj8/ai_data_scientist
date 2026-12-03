@@ -1,6 +1,7 @@
 import { streamAsk } from "./sse";
 import type {
   BriefingStatus,
+  ColType,
   ConnectionConfig,
   DataMap,
   DatasetOut,
@@ -28,11 +29,20 @@ export class ApiError extends Error {
   readonly errors?: string[];
   /** Combined datasets that still read a source (409 on remove). */
   readonly usedBy?: string[];
-  constructor(status: number, message: string, extra: { errors?: string[]; usedBy?: string[] } = {}) {
+  /** Datasets an edit would leave Broken, and the columns it removes (409 on save without confirm). */
+  readonly breaks?: string[];
+  readonly removedColumns?: string[];
+  constructor(
+    status: number,
+    message: string,
+    extra: { errors?: string[]; usedBy?: string[]; breaks?: string[]; removedColumns?: string[] } = {},
+  ) {
     super(message);
     this.status = status;
     this.errors = extra.errors;
     this.usedBy = extra.usedBy;
+    this.breaks = extra.breaks;
+    this.removedColumns = extra.removedColumns;
   }
 }
 
@@ -45,6 +55,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let message = `Request failed (${res.status}).`;
     let errors: string[] | undefined;
     let usedBy: string[] | undefined;
+    let breaks: string[] | undefined;
+    let removedColumns: string[] | undefined;
     try {
       const body = await res.json();
       const detail = body.detail;
@@ -55,10 +67,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         message = errors.join("; ");
       }
       if (Array.isArray(body.used_by)) usedBy = body.used_by;
+      if (Array.isArray(body.breaks)) breaks = body.breaks;
+      if (Array.isArray(body.removed_columns)) removedColumns = body.removed_columns;
     } catch {
       /* keep the generic message */
     }
-    throw new ApiError(res.status, message, { errors, usedBy });
+    throw new ApiError(res.status, message, { errors, usedBy, breaks, removedColumns });
   }
   if (res.status === 204) return undefined as T;
   const type = res.headers.get("content-type") ?? "";
@@ -111,8 +125,12 @@ export const api = {
   listDatasets: (wid: string) => request<{ datasets: DatasetOut[] }>(`${w(wid)}/datasets`),
   createDataset: (wid: string, recipe: Recipe) =>
     request<DatasetOut>(`${w(wid)}/datasets`, { method: "POST", ...json(recipe) }),
-  updateDataset: (wid: string, id: string, recipe: Recipe) =>
-    request<DatasetOut>(`${w(wid)}/datasets/${encodeURIComponent(id)}`, { method: "PUT", ...json(recipe) }),
+  /** ``confirmBreaking``: save even though datasets that read this one lose columns they use. */
+  updateDataset: (wid: string, id: string, recipe: Recipe, confirmBreaking = false) =>
+    request<DatasetOut>(`${w(wid)}/datasets/${encodeURIComponent(id)}${confirmBreaking ? "?confirm_breaking=true" : ""}`, {
+      method: "PUT",
+      ...json(recipe),
+    }),
   deleteDataset: (wid: string, id: string) =>
     request<void>(`${w(wid)}/datasets/${encodeURIComponent(id)}`, { method: "DELETE" }),
   previewDataset: (wid: string, recipe: Recipe, editingId?: string) =>
@@ -120,6 +138,8 @@ export const api = {
       method: "POST",
       ...json(recipe),
     }),
+  columnTypes: (wid: string, ref: Ref) =>
+    request<{ columns: { name: string; type: ColType }[] }>(`${w(wid)}/datasets/columns`, { method: "POST", ...json({ ref }) }),
   suggestKeys: (wid: string, left: Ref, right: Ref) =>
     request<SuggestOut>(`${w(wid)}/datasets/suggest`, { method: "POST", ...json({ left, right }) }),
   refreshDataset: (wid: string, id: string) =>

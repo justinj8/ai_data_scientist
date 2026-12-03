@@ -24,7 +24,7 @@ import { Button } from "../../ui/Button";
 import { Sheet } from "../../ui/Sheet";
 import { Shimmer } from "../../ui/Shimmer";
 import { dialectLabel, refKey, useCatalog, type ChipTone } from "../combine/catalog";
-import { refreshFailure } from "../combine/describe";
+import { deleteDescription, refreshFailure } from "../combine/describe";
 import { recipeSummary, refLabel } from "../combine/recipe";
 import { useRenameDataset } from "../combine/rename";
 import { autoLayout, canvasSize, CARD_W, cardKey, columnAnchorY, endpointKey, type Point, type Positions } from "./layout";
@@ -374,7 +374,7 @@ export default function DataMapView({ wid }: ViewProps) {
         open={deleting !== null}
         onOpenChange={(o) => !o && !remove.isPending && setDeleting(null)}
         title={deleting ? `Delete ${deleting.name}?` : "Delete"}
-        description="Its recipe and snapshots are removed. The tables it reads stay as they are."
+        description={deleteDescription({ id: deleting?.dataset_id ?? "" }, catalog.datasets ?? [])}
       >
         {remove.error && (
           <p role="alert" className="t-callout mb-3 text-red">

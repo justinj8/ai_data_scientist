@@ -16,16 +16,20 @@ import { focusRing, keepEscapeLocal, linkButton } from "./controls";
 import { FilterChips } from "./FilterChips";
 import { KeepControl, Segmented } from "./KeepControl";
 import { MatchRow } from "./MatchRow";
-import { explosionWarning } from "./describe";
+import { columnChange, explosionWarning } from "./describe";
 import { MatchStats } from "./MatchStats";
 import { PreviewTable } from "./PreviewTable";
 import { SourceChip } from "./SourceChip";
 import { defaultName, emptyDraft, isPreviewable, MAX_INPUTS, recipeReducer, type RecipeDraft } from "./recipe";
 import { SummarizeRow } from "./SummarizeRow";
 import { usePreview } from "./usePreview";
+import { ColumnChange } from "./ColumnChange";
 
-/** Start from part of a recipe ("Combine with…" picks the first table), or edit a saved dataset. */
-export type CombinePrefill = Partial<Recipe> | { datasetId: string };
+/**
+ * Start from part of a recipe ("Combine with…" picks the first table), or edit a saved dataset: from its saved
+ * recipe, or from an unsaved draft of it (the map's popover opening the sheet mid-edit).
+ */
+export type CombinePrefill = Partial<Recipe> | { datasetId: string; recipe?: Recipe };
 
 export interface CombineSheetProps {
   wid: string;
@@ -41,7 +45,8 @@ const blankRef: Ref = { source: "", table: "" };
 
 function initDraft(prefill: CombinePrefill | undefined): RecipeDraft {
   const draft = emptyDraft();
-  if (!prefill || "datasetId" in prefill) return draft;
+  if (prefill && "datasetId" in prefill) return prefill.recipe ? { id: prefill.datasetId, recipe: prefill.recipe, dirty: true } : draft;
+  if (!prefill) return draft;
   const recipe: Recipe = { ...draft.recipe, ...prefill };
   const inputs = [...recipe.inputs];
   while (inputs.length < 2) inputs.push({ ref: blankRef, filter: [], summarize: null });
@@ -64,11 +69,12 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
   const editingId = prefill && "datasetId" in prefill ? prefill.datasetId : undefined;
   const [draft, dispatch] = useReducer(recipeReducer, prefill, initDraft);
   const recipe = draft.recipe;
-  const catalog = useCatalog(wid, editingId);
+  const catalog = useCatalog(wid, editingId, recipe.inputs.map((i) => i.ref));
 
   // Editing: load the saved recipe once the dataset list arrives.
   const editing = editingId ? catalog.datasets?.find((d) => d.id === editingId) : undefined;
-  const [loaded, setLoaded] = useState(!editingId);
+  // An unsaved draft from the popover is already the recipe to edit.
+  const [loaded, setLoaded] = useState(!editingId || !!(prefill && "recipe" in prefill && prefill.recipe));
   useEffect(() => {
     if (editing && !loaded) {
       dispatch({ type: "load", dataset: editing });
@@ -202,8 +208,12 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
 
   const showStats = !!data && !paused && !preview.errors?.length;
 
+  // Names are saved trimmed; "Save anyway" confirms an edit that leaves datasets reading this one Broken.
   const save = useMutation({
-    mutationFn: () => (editingId ? api.updateDataset(wid, editingId, recipe) : api.createDataset(wid, recipe)),
+    mutationFn: (confirmBreaking: boolean) => {
+      const r = { ...recipe, name: recipe.name.trim() };
+      return editingId ? api.updateDataset(wid, editingId, r, confirmBreaking) : api.createDataset(wid, r);
+    },
     onSuccess: (ds) => {
       for (const key of [["schema", wid], ["datasets", wid], ["datamap", wid], ["briefing", wid]]) {
         void qc.invalidateQueries({ queryKey: key });
@@ -215,7 +225,12 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
       onOpenChange(false);
     },
   });
-  const saveErrors = save.error ? (save.error instanceof ApiError && save.error.errors?.length ? save.error.errors : [save.error.message]) : [];
+  const change = editingId ? columnChange(showStats ? data : undefined, save.error) : columnChange(undefined, null);
+  const breaking = change.breaks.length > 0;
+  // A refused breaking save is shown by the column note, not again as an error.
+  const refused = !!save.error && save.error instanceof ApiError && !!save.error.breaks?.length;
+  const saveErrors =
+    save.error && !refused ? (save.error instanceof ApiError && save.error.errors?.length ? save.error.errors : [save.error.message]) : [];
   // Wait for the preview of what is on screen: its warnings (the explosion guard) decide whether Save is allowed.
   const canSave = loaded && ready && !preview.loading && !preview.errors?.length && !guard && !save.isPending;
 
@@ -225,8 +240,10 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
     <>
       <p className="mr-auto min-w-0 truncate text-[12px] leading-4 text-secondary">{footerHint}</p>
       <Button onClick={() => onOpenChange(false)}>Cancel</Button>
-      <Button variant="primary" disabled={!canSave} onClick={() => save.mutate()} className="max-w-[60%]">
-        <span className="truncate">{save.isPending ? "Saving…" : trimmed ? `Save as "${trimmed}"` : "Save"}</span>
+      <Button variant="primary" disabled={!canSave} onClick={() => save.mutate(breaking)} className="max-w-[60%]">
+        <span className="truncate">
+          {save.isPending ? "Saving…" : breaking ? "Save anyway" : trimmed ? `Save as "${trimmed}"` : "Save"}
+        </span>
       </Button>
     </>
   );
@@ -370,6 +387,7 @@ function CombineDialog({ wid, onOpenChange, prefill }: CombineSheetProps) {
               }}
             />
           </div>
+          <ColumnChange change={change} />
           {saveErrors.length > 0 && (
             <ul role="alert" className="space-y-1 text-[13px] leading-[18px] text-red">
               {saveErrors.map((e) => (

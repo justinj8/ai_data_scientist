@@ -1,5 +1,6 @@
 // Plain-language descriptions of recipe parts, shared by the sheet and the data map's popover.
-import type { Agg, ColType, Condition, DatasetOut, Op, Scalar, Summarize } from "../../api/types";
+import { ApiError } from "../../api/client";
+import type { Agg, ColType, Condition, DatasetOut, Op, PreviewOut, Scalar, Summarize } from "../../api/types";
 
 /** How an operator reads after the column name ("region is West", "order_date is before 2025-01-01"). */
 export function opLabel(op: Op, type: ColType): string {
@@ -69,6 +70,13 @@ export function quotedList(names: string[]): string {
   return list(names.map((n) => `"${n}"`));
 }
 
+/** What Delete removes, and which datasets built on this one it leaves Broken (the sidebar's and the map's confirm). */
+export function deleteDescription(ds: Pick<DatasetOut, "id">, all: readonly DatasetOut[]): string {
+  const readers = all.filter((d) => d.recipe.inputs.some((i) => "dataset" in i.ref && i.ref.dataset === ds.id)).map((d) => d.name);
+  const base = "Its recipe and snapshots are removed. The tables it reads stay as they are.";
+  return readers.length ? `${base} ${quotedList(readers)} ${readers.length === 1 ? "reads" : "read"} it and will show as Broken.` : base;
+}
+
 /** A combined row's cell, the same in the sheet's preview and the map's strip: numbers to two decimals. */
 export function previewCell(v: unknown): string {
   if (v === null || v === undefined) return "";
@@ -110,4 +118,16 @@ export function refreshFailure(datasets: readonly DatasetOut[]): string | null {
     if (s) return `Couldn't refresh: ${s.error!.replace(/\.$/, "")}. Showing the snapshot from ${snapshotLabel(s.taken_at)}.`;
   }
   return null;
+}
+
+export type ColumnChangeInfo = { removed: string[]; added: string[]; breaks: string[] };
+
+/** The change from the preview, or from a save the server refused because it breaks datasets that read this one. */
+export function columnChange(preview: PreviewOut | undefined, saveError: unknown): ColumnChangeInfo {
+  const refused = saveError && saveError instanceof ApiError && saveError.status === 409 ? saveError.breaks : undefined;
+  return {
+    removed: preview?.removed_columns ?? (refused ? (saveError as ApiError).removedColumns ?? [] : []),
+    added: preview?.added_columns ?? [],
+    breaks: refused?.length ? refused : (preview?.breaks ?? []),
+  };
 }

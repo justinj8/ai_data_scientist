@@ -260,6 +260,10 @@ export type PreviewOut = {
   match: MatchStats | null;
   warnings: string[];
   estimated_rows: number;
+  /** Editing: output columns the edit drops or adds, and the datasets the drop leaves Broken. */
+  removed_columns?: string[];
+  added_columns?: string[];
+  breaks?: string[];
 };
 export type Suggestion = {
   left: string;

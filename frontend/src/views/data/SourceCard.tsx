@@ -6,7 +6,7 @@ import { Menu, type MenuItem } from "../../ui/Menu";
 import type { ChipTone } from "../combine/catalog";
 import { focusRing } from "../combine/controls";
 import { snapshotLabel } from "../combine/describe";
-import { useRenameFocus } from "../combine/rename";
+import { queryNameHint, useRenameFocus } from "../combine/rename";
 import { RenameField } from "../combine/RenameField";
 import { SourceChip } from "../combine/SourceChip";
 import { BOTTOM_PAD, CARD_W, cardFooter, cardKey, FOOTER_H, HEADER_H, MAX_COLUMNS, MORE_H, ROW_H, type Point } from "./layout";
@@ -90,6 +90,7 @@ export function SourceCard(props: SourceCardProps) {
         ref={renameField}
         name={card.name}
         className="h-6 text-[13px] font-semibold"
+        hint={queryNameHint}
         onDone={(next) => {
           setRenaming(false);
           if (next && next !== card.name) props.dataset?.onRename?.(next);
