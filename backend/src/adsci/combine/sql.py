@@ -145,21 +145,23 @@ def _empty(c: exp.Column, kind: str | None) -> exp.Expression:
     return exp.paren(exp.or_(exp.Is(this=c, expression=exp.Null()), blank))
 
 
-def _like_pattern(v: Any) -> str:
+def _like_pattern(v: Any, dialect: str) -> str:
     text = _text(v).this.lower()
-    for ch in (_LIKE_ESCAPE, "%", "_"):
+    # SQL Server also reads [...] as a set of characters; elsewhere [ is plain text
+    for ch in (_LIKE_ESCAPE, "%", "_", *(("[",) if dialect == "tsql" else ())):
         text = text.replace(ch, _LIKE_ESCAPE + ch)
     return f"%{text}%"
 
 
-def _condition(cond: Condition, quote_all: bool, col_types: dict[str, str] | None) -> exp.Expression:
+def _condition(cond: Condition, quote_all: bool, col_types: dict[str, str] | None,
+               dialect: str = "duckdb") -> exp.Expression:
     c = _col(cond.column, quote_all)
     op, value = cond.op, cond.value
     if op in {"is_empty", "not_empty"}:
         empty = _empty(c, (col_types or {}).get(cond.column))
         return empty if op == "is_empty" else exp.Not(this=empty)
     if op == "contains":
-        like = exp.Like(this=exp.Lower(this=c), expression=exp.Literal.string(_like_pattern(value)))
+        like = exp.Like(this=exp.Lower(this=c), expression=exp.Literal.string(_like_pattern(value, dialect)))
         return exp.Escape(this=like, expression=exp.Literal.string(_LIKE_ESCAPE))
     values = list(value) if isinstance(value, list | tuple) else [value]
     if op == "between" and len(values) != 2:
@@ -181,8 +183,9 @@ def _condition(cond: Condition, quote_all: bool, col_types: dict[str, str] | Non
     return _COMPARE[op](this=subject, expression=lits[0])
 
 
-def _where(filters: list[Condition], quote_all: bool, col_types: dict[str, str] | None) -> exp.Expression | None:
-    conds = [_condition(c, quote_all, col_types) for c in filters]
+def _where(filters: list[Condition], quote_all: bool, col_types: dict[str, str] | None,
+           dialect: str) -> exp.Expression | None:
+    conds = [_condition(c, quote_all, col_types, dialect) for c in filters]
     return exp.and_(*conds) if conds else None
 
 
@@ -215,7 +218,7 @@ def _alias(e: exp.Expression, name: str) -> exp.Alias:
 
 def _select(source: exp.Expression, inp: Input, dialect: str, quote_all: bool,
             col_types: dict[str, str] | None) -> exp.Select:
-    where = _where(inp.filter, quote_all, col_types)
+    where = _where(inp.filter, quote_all, col_types, dialect)
     s = inp.summarize
     if s is None:
         q = exp.select("*").from_(source)

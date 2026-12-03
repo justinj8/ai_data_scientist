@@ -98,6 +98,9 @@ def test_join_needs_two_inputs_and_a_key():
     with pytest.raises(ValidationError):
         Recipe(name="x" * 81, kind="stack", inputs=two)
     assert Recipe(name="ok", kind="stack", inputs=three).keep == "left"
+    assert Recipe(name="  orders + targets ", kind="stack", inputs=two).name == "orders + targets"  # names are trimmed
+    with pytest.raises(ValueError):
+        Recipe(name="   ", kind="stack", inputs=two)
 
 
 def test_ref_union_round_trips():

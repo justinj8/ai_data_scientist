@@ -7,15 +7,17 @@ import unicodedata
 
 from sqlglot import exp
 
+# SQL keywords, plus the functions called without parentheses (current_timestamp, session_user...): a column named
+# like one must be quoted, or it reads as the function.
 RESERVED = {
-    "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "between", "both", "by", "case",
-    "cast", "check", "collate", "column", "constraint", "create", "current_date", "current_time",
-    "current_user", "default", "delete", "desc", "distinct", "do", "drop", "else", "end", "except",
-    "false", "fetch", "for", "foreign", "from", "grant", "group", "having", "in", "insert", "intersect",
-    "into", "is", "join", "lateral", "leading", "like", "limit", "not", "null", "offset", "on", "only",
-    "or", "order", "primary", "references", "returning", "select", "some", "table", "then", "to",
-    "trailing", "true", "union", "unique", "update", "user", "using", "values", "when", "where",
-    "window", "with",
+    "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "between", "both", "by", "case", "cast",
+    "check", "collate", "column", "constraint", "create", "current_date", "current_role", "current_time",
+    "current_timestamp", "current_user", "default", "delete", "desc", "distinct", "do", "drop", "else", "end",
+    "except", "false", "fetch", "for", "foreign", "from", "grant", "group", "having", "in", "insert",
+    "intersect", "into", "is", "join", "lateral", "leading", "like", "limit", "localtime", "localtimestamp",
+    "not", "null", "offset", "on", "only", "or", "order", "primary", "references", "returning", "select",
+    "session_user", "some", "table", "then", "to", "trailing", "true", "union", "unique", "update", "user",
+    "using", "values", "when", "where", "window", "with",
 }
 
 

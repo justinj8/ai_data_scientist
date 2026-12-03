@@ -5,10 +5,10 @@ from __future__ import annotations
 import math
 import re
 from datetime import date, datetime
-from typing import Any, Literal, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from adsci.analytics.profile import semantic_type
 from adsci.data.identifiers import normalize_identifier
@@ -75,7 +75,7 @@ class KeyPair(_Model):
 
 
 class Recipe(_Model):
-    name: str = Field(min_length=1, max_length=80)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]  # " orders" is "orders"
     kind: Literal["join", "stack"]
     inputs: list[Input] = Field(min_length=2, max_length=8)
     keys: list[KeyPair] = []
@@ -266,6 +266,18 @@ def output_types(inp: Input, cols: dict[str, str]) -> dict[str, str]:
     if inp.summarize is None:
         return dict(cols)
     return _summarize_output("", inp.summarize, cols)[0]
+
+
+def columns_read(recipe: Recipe, i: int) -> set[str]:
+    """The columns of input ``i`` the recipe names: its filter, its summary, and (unsummarized) its join keys. A
+    column the input passes through without naming it isn't read: the view is rebuilt from what is there."""
+    inp = recipe.inputs[i]
+    out = {c.column for c in inp.filter}
+    if inp.summarize is not None:
+        out |= {k.column for k in inp.summarize.by} | {m.column for m in inp.summarize.measures if m.agg != "count"}
+    elif recipe.kind == "join" and i < 2:
+        out |= {p.left if i == 0 else p.right for p in recipe.keys}
+    return out
 
 
 def _reaches(catalog: Catalog, start: str, target: str) -> bool:

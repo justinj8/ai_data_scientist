@@ -492,3 +492,19 @@ def test_view_sql_hostile_names(duck):
     duck.execute(sql)
     assert duck.sql('SELECT * FROM combined."drop_table_x"').fetchall() == [(1, 2, 3)]
     assert duck.sql('SELECT * FROM combined."drop_table_x"').columns == ["we_ird", "v", "r_drop_table_y_v"]
+
+
+def test_niladic_function_column_names_are_quoted_in_pulls():
+    inp = Input(ref=T("events", "db"), filter=[Condition(column="current_timestamp", op="not_empty")],
+                summarize=Summarize(by=[GroupKey(column="localtimestamp")], measures=[Measure(column="session_user", agg="count")]))
+    sql = pull_sql("events", inp, "postgres", 10)
+    for name in ("current_timestamp", "localtimestamp"):
+        assert f'"{name}"' in sql
+
+
+def test_contains_escapes_brackets_on_sql_server_only():
+    inp = Input(ref=T("w", "db"), filter=[Condition(column="s", op="contains", value="a[b]")])
+    assert "'%a![b]%'" in pull_sql("w", inp, "tsql", 10)  # SQL Server reads [b] as a character class
+    assert "'%a[b]%'" in pull_sql("w", inp, "postgres", 10)
+    got = run_sqlite(["CREATE TABLE w (s TEXT)"], {"w": [("a[b]",), ("ab",)]}, pull_sql("w", inp, "sqlite", 100))
+    assert list(got["s"]) == ["a[b]"]
