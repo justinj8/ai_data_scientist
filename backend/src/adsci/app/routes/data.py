@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from adsci.app.public.guards import local_only
 from adsci.app.public.visitor import owned_workspace
 from adsci.app.sessions import FILES_SOURCE, Session
 from adsci.combine.source import COMBINED_SOURCE
@@ -99,7 +100,7 @@ def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dic
     return {"tables": reports}
 
 
-@router.post("/connections/test")
+@router.post("/connections/test", dependencies=[Depends(local_only)])
 def test_connection(request: Request, cfg: ConnectionConfig) -> dict[str, object]:
     try:
         src = SQLAlchemyDataSource("test", cfg, request.app.state.settings)
@@ -112,7 +113,7 @@ def test_connection(request: Request, cfg: ConnectionConfig) -> dict[str, object
     return {"ok": True, "error": None}
 
 
-@router.post("/workspaces/{wid}/connections", dependencies=[Depends(owned_workspace)])
+@router.post("/workspaces/{wid}/connections", dependencies=[Depends(owned_workspace), Depends(local_only)])
 def add_connection(request: Request, wid: str, body: NewConnection) -> dict[str, object]:
     s = _session(request, wid)
     if body.name in RESERVED_NAMES:
@@ -169,7 +170,7 @@ def delete_source(request: Request, wid: str, name: str, force: bool = False) ->
     return Response(status_code=204)
 
 
-@router.post("/workspaces/{wid}/sources/{name}/reconnect", dependencies=[Depends(owned_workspace)])
+@router.post("/workspaces/{wid}/sources/{name}/reconnect", dependencies=[Depends(owned_workspace), Depends(local_only)])
 def reconnect_source(request: Request, wid: str, name: str, body: Reconnect | None = None) -> dict[str, object]:
     s = _session(request, wid)
     try:

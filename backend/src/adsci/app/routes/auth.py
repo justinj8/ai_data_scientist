@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import html
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from adsci.app.public.guards import local_only
 from adsci.auth.chatgpt import SignInError
 from adsci.auth.grok import GrokSignInUnavailable
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(local_only)])
 
 
 def _page(title: str, message: str, ok: bool) -> HTMLResponse:

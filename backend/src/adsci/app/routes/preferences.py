@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, StrictBool
 
+from adsci.app.public.guards import local_only
 from adsci.briefing.runner import PREF_AI_BRIEFING
 
 router = APIRouter(prefix="/api/preferences")
@@ -26,10 +27,12 @@ def _read(store) -> Preferences:
 
 @router.get("")
 async def get_preferences(request: Request) -> Preferences:
+    if request.app.state.settings.public:
+        return Preferences(ai_briefing=False)  # a public server never calls a model
     return await asyncio.to_thread(_read, request.app.state.store)
 
 
-@router.patch("")
+@router.patch("", dependencies=[Depends(local_only)])
 async def patch_preferences(request: Request, body: PreferencesPatch) -> Preferences:
     store = request.app.state.store
 

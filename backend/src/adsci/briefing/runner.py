@@ -290,7 +290,7 @@ class BriefingRunner:
             findings = await asyncio.to_thread(plan_findings, frames)
             headline, subtitle = headline_for(findings, {(f.source, f.table): f.label for f in frames if f.label})
             worded_by, model_id = "template", None
-            if findings and await asyncio.to_thread(self.store.get_pref, PREF_AI_BRIEFING, True):
+            if findings and not self.settings.public and await asyncio.to_thread(self.store.get_pref, PREF_AI_BRIEFING, True):
                 resolved = await self._resolve(session.model_key)
                 if resolved is not None:
                     adapter, model = resolved
