@@ -35,4 +35,4 @@ Suggested resume bullets (fill in the numbers from `evals/results/results.md`; t
 - Added answer verification (numeric grounding plus an LLM critic with one revision round); reached __% accuracy
   on a 24-question ground-truth evaluation built from synthetic data with planted effects.
 - Enforced read-only data access (sqlglot SQL guard, read-only DB sessions, a token-protected kernel data bridge);
-  shipped with 463 backend tests, 181 frontend tests, CI and a one-command Docker Compose stack.
+  shipped with 706 backend tests, 304 frontend tests, CI and a one-command Docker Compose stack.
