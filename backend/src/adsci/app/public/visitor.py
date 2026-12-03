@@ -10,7 +10,7 @@ from starlette.requests import cookie_parser
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 VISITOR_COOKIE = "adsci_visitor"
-COOKIE_MAX_AGE_S = 365 * 24 * 3600
+COOKIE_MAX_AGE_S = 30 * 24 * 3600
 # The kernel's token-protected bridge and the health check have no visitor.
 _UNGATED_PREFIXES = ("/internal/", "/api/health")
 

@@ -36,7 +36,9 @@ def test_visitor_without_cookie_gets_new_id_and_workspace(public_client):
     a, _ = public_client
     r = a.get("/api/workspaces")
     assert VISITOR_COOKIE in r.headers["set-cookie"]
-    assert "HttpOnly" in r.headers["set-cookie"]
+    cookie = r.headers["set-cookie"]
+    for attr in ("HttpOnly", "Max-Age=2592000", "SameSite=Lax", "Path=/"):
+        assert attr in cookie
     assert len(r.json()["workspaces"]) == 1
     # The cookie is kept, so the same visitor sees the same workspace and gets no new cookie.
     r2 = a.get("/api/workspaces")
