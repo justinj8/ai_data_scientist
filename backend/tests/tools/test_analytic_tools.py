@@ -85,3 +85,44 @@ async def test_cpu_heavy_tools_run_off_the_event_loop(ctx, monkeypatch):
     await _run(ctx, "statistical_test", {"data": CUSTOMERS, "kind": "compare_groups", "value": "nps", "group": "plan"})
     await _run(ctx, "create_chart", {"data": CUSTOMERS, "kind": "bar", "x": "plan", "y": "nps", "agg": "mean", "title": "t"})
     assert seen == [False, False, False]
+
+
+EXPERIMENT = {"source": "files", "sql": "SELECT * FROM experiment"}
+
+
+def test_new_tools_registered():
+    from adsci.tools import registry_tools
+
+    assert {"ab_test", "cohort_retention", "what_if"} <= {t.name for t in registry_tools()}
+
+
+async def test_ab_test_tool(ctx):
+    out = await _run(ctx, "ab_test", {"data": EXPERIMENT, "variant_col": "variant", "metric_col": "converted"})
+    kinds = [b.type for b in out.ui]
+    assert kinds[0] == "metrics" and "table" in kinds and "chart" in kinds
+    assert out.data["metric_kind"] == "binary" and out.data["variants"]
+    assert "ab_test(" in out.code and "variant_col='variant'" in out.code
+
+
+async def test_cohort_tool(ctx):
+    out = await _run(ctx, "cohort_retention", {
+        "data": {"source": "files", "sql": "SELECT customer_id, order_date FROM orders"},
+        "entity_col": "customer_id", "date_col": "order_date"})
+    assert sum(b.type == "chart" for b in out.ui) == 2
+    assert out.data["cohorts"] and "cohort_retention(" in out.code
+
+
+async def test_what_if_tool(ctx):
+    out = await _run(ctx, "what_if", {
+        "data": CUSTOMERS, "target": "churned",
+        "changes": {"last_login_days": {"multiply": 0.5}}})
+    assert out.data["scenario_mean"] < out.data["baseline_mean"]
+    assert any(b.type == "metrics" for b in out.ui) and any(b.type == "text" for b in out.ui)
+    assert "Model prediction, not a causal estimate." in out.summary
+    assert "what_if(" in out.code
+
+
+async def test_what_if_tool_bad_change_is_error(ctx):
+    out = await default_registry().execute("what_if", {
+        "data": CUSTOMERS, "target": "churned", "changes": {"nope": {"set": 1}}}, ctx)
+    assert out.is_error and "Unknown feature" in out.summary

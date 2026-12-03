@@ -12,7 +12,15 @@ export type PlotlyFigure = { data: Record<string, unknown>[]; layout?: Record<st
 
 export type ColumnInfo = { name: string; dtype: string; nullable: boolean; original_name?: string | null };
 export type TableInfo = { name: string; columns: ColumnInfo[]; row_count?: number | null; original_name?: string | null };
-export type SourceInfo = { name: string; kind: "file" | "database"; dialect: string; tables: TableInfo[] };
+export type SourceOut = {
+  name: string;
+  kind: "file" | "database" | "combined";
+  dialect?: string;
+  status: "ok" | "unavailable";
+  error?: string | null;
+  tables: TableInfo[];
+};
+export type SourceInfo = SourceOut;
 export type LoadReport = { table: string; rows: number; warnings: string[] };
 
 export type Engine = "postgresql" | "mysql" | "sqlite" | "mssql" | "snowflake" | "bigquery";
@@ -92,6 +100,7 @@ export type AgentEvent =
       code?: string | null;
       language?: "sql" | "python" | null;
     }
+  | { type: "answer_start" }
   | { type: "answer"; text: string; revised: boolean }
   | { type: "verification"; status: "verified" | "warnings"; ungrounded: string[]; issues: string[]; notes: string[] }
   | { type: "usage"; usage: Usage; model_id: string }
@@ -116,6 +125,8 @@ export type Overview = {
   correlation: ChartBlock | null;
   columns: { name: string; semantic: string; missing_pct: number; n_unique: number }[];
   sampled: boolean;
+  /** The first rows (at most 200) as JSON-safe values. */
+  preview: { columns: string[]; rows: unknown[][] };
 };
 
 export type StepRecord = {
@@ -135,4 +146,155 @@ export type QuestionRecord = {
   steps: StepRecord[];
   answer: string;
   verification?: { status: "verified" | "warnings"; ungrounded: string[]; issues: string[]; notes: string[] } | null;
+};
+
+export type Workspace = {
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  model_key?: string | null;
+};
+
+export type FindingKind = "trend" | "seasonality" | "anomalies" | "group_difference" | "drivers" | "ab_test" | "data_quality";
+export type Finding = {
+  id: string;
+  kind: FindingKind;
+  label: string;
+  value: string;
+  title: string;
+  text: string;
+  metrics: Record<string, boolean | number | string | unknown[]>;
+  evidence: Record<string, unknown>;
+  chart: PlotlyFigure | null;
+  importance: number;
+  source: string;
+  table: string;
+  method: string;
+};
+export type Briefing = {
+  fingerprint: string;
+  created_at: string;
+  headline: string;
+  subtitle: string;
+  findings: Finding[];
+  worded_by: "template" | "model";
+  model_id?: string | null;
+};
+export type BriefingStatus = {
+  state: "empty" | "running" | "ready" | "error";
+  briefing: Briefing | null;
+  error: string | null;
+};
+export type Preferences = { ai_briefing: boolean };
+
+export type AnswerStartEvent = Extract<AgentEvent, { type: "answer_start" }>;
+
+// Combined datasets (adsci.combine). Recipes forbid unknown keys on the server: never send extra fields.
+export type ColType = "number" | "text" | "date" | "bool";
+export type Bucket = "day" | "week" | "month" | "quarter" | "year";
+export type Agg = "sum" | "mean" | "count" | "min" | "max";
+export type Op =
+  | "="
+  | "!="
+  | ">"
+  | ">="
+  | "<"
+  | "<="
+  | "between"
+  | "in"
+  | "contains"
+  | "is_empty"
+  | "not_empty";
+export type Scalar = string | number | boolean | null;
+export type Ref = { source: string; table: string } | { dataset: string };
+export type Condition = { column: string; op: Op; value?: Scalar | Scalar[] };
+export type GroupKey = { column: string; bucket?: Bucket | null };
+export type Measure = { column: string; agg: Agg };
+export type Summarize = { by: GroupKey[]; measures: Measure[] };
+export type RecipeInput = { ref: Ref; filter: Condition[]; summarize: Summarize | null };
+export type KeyPair = { left: string; right: string };
+export type Recipe = {
+  name: string;
+  kind: "join" | "stack";
+  inputs: RecipeInput[];
+  keys: KeyPair[];
+  keep: "matches" | "left" | "all";
+  normalize: boolean;
+};
+
+export type SnapshotInfo = {
+  key: string;
+  source: string;
+  table: string;
+  taken_at: string;
+  rows: number;
+  truncated: boolean;
+  total_rows: number | null;
+  error?: string | null;
+};
+export type DatasetStatus = "ok" | "partial" | "broken";
+export type DatasetOut = {
+  id: string;
+  name: string;
+  /** Its view's name: the table in the `combined` source. */
+  slug: string;
+  recipe: Recipe;
+  status: DatasetStatus;
+  problem?: string | null;
+  rows: number | null;
+  snapshots: SnapshotInfo[];
+  updated_at: string;
+};
+export type MatchStats = {
+  left_matched: number;
+  left_total: number;
+  right_matched: number;
+  right_total: number;
+  max_fanout: number;
+};
+export type PreviewOut = {
+  columns: string[];
+  rows: unknown[][];
+  row_count: number;
+  match: MatchStats | null;
+  warnings: string[];
+  estimated_rows: number;
+  /** Editing: output columns the edit drops or adds, and the datasets the drop leaves Broken. */
+  removed_columns?: string[];
+  added_columns?: string[];
+  breaks?: string[];
+};
+export type Suggestion = {
+  left: string;
+  right: string;
+  score: number;
+  overlap: number;
+  left_bucket?: Bucket | null;
+  right_bucket?: Bucket | null; // exactly one bucket is set for a date-grain pair
+  reason: string;
+};
+export type SummarizeHint = { side: "left" | "right"; by: GroupKey[]; measures: Measure[]; reason: string };
+export type SuggestOut = { suggestions: Suggestion[]; summarize: SummarizeHint | null };
+
+export type MapColumn = { name: string; type: ColType; key_like: boolean };
+export type MapCard = {
+  source: string;
+  kind: "file" | "database" | "combined";
+  dialect: string;
+  table: string;
+  name: string;
+  rows: number | null;
+  columns: MapColumn[];
+  snapshot?: SnapshotInfo | null;
+  dataset_id?: string | null;
+  status: "ok" | "partial" | "broken" | "unavailable";
+  problem?: string | null;
+};
+export type MapEndpoint = { source: string; table: string; column?: string | null; key?: string | null };
+export type MapLink = { dataset_id: string; from: MapEndpoint; to: MapEndpoint; kind: "input" | "key" };
+export type DataMap = {
+  cards: MapCard[];
+  links: MapLink[];
+  layout: { positions: Record<string, [number, number]> };
 };

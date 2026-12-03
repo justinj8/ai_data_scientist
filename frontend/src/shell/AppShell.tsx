@@ -1,0 +1,172 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { motion } from "motion/react";
+import { Suspense, useEffect, useState } from "react";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { isMac, isPaletteShortcut, openPalette } from "../palette/openPalette";
+import { PaletteHost } from "../palette/PaletteHost";
+import { useWorkspaceStore, useWorkspaceStoreApi, type View } from "../state/workspaces";
+import { lazyRetry } from "../ui/lazyRetry";
+import { fadeSlide, useReducedMotionSafe } from "../ui/motion";
+import { Shimmer } from "../ui/Shimmer";
+import { Sidebar } from "./Sidebar";
+import { Toolbar } from "./Toolbar";
+import { DEFAULT_VIEWS, PANEL_ID, tabId, VIEW_ORDER, type ViewComponents } from "./views";
+
+// Overlays load the first time they are needed, then stay mounted so their open/close animations and focus
+// hand-back behave as before. (The palette's lazy loading lives in PaletteHost.)
+const OVERLAY_FAILED = "fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-card bg-raised px-4 py-3 shadow-float";
+const SettingsDialog = lazyRetry<{ open: boolean; onClose: () => void }>(() => import("../features/settings/SettingsDialog").then((m) => ({ default: m.SettingsDialog })), {
+  message: "Couldn't load settings.",
+  className: OVERLAY_FAILED,
+});
+const TableInspector = lazyRetry<{ wid: string }>(() => import("../inspector/TableInspector").then((m) => ({ default: m.TableInspector })), {
+  message: "Couldn't load the table inspector.",
+  className: OVERLAY_FAILED,
+});
+
+export type { ViewComponents, ViewProps } from "./views";
+
+export const NARROW_QUERY = "(max-width: 899px)";
+
+/** Inputs, text areas, selects and editable regions keep ⌘/Ctrl+number for themselves. */
+function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])") !== null;
+}
+
+function ViewFallback() {
+  return (
+    <div className="space-y-6 pt-10" aria-hidden="true">
+      <Shimmer className="h-9 w-2/3 max-w-[480px]" />
+      <Shimmer className="h-4 w-1/2 max-w-[360px]" />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Shimmer className="h-36 rounded-card" />
+        <Shimmer className="h-36 rounded-card" />
+        <Shimmer className="h-36 rounded-card" />
+      </div>
+    </div>
+  );
+}
+
+/** The Mac-app frame: a 212 px sidebar beside a glowing canvas that hosts the active view. */
+export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) {
+  const store = useWorkspaceStoreApi();
+  const wid = useWorkspaceStore((s) => s.activeId);
+  const view = useWorkspaceStore((s) => (s.activeId ? s.workspaces[s.activeId]?.view : undefined) ?? "briefing");
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const inspecting = useWorkspaceStore((s) => (s.activeId ? s.workspaces[s.activeId]?.inspector != null : false));
+  const [inspectorLoaded, setInspectorLoaded] = useState(false);
+  const { transition } = useReducedMotionSafe();
+  const mac = isMac();
+
+  const setView = (v: View) => {
+    if (wid) store.dispatch(wid, { type: "view", view: v });
+  };
+
+  // ⌘1–⌘4 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isPaletteShortcut(e, mac)) {
+        e.preventDefault();
+        openPalette();
+        return;
+      }
+      const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (!mod || e.altKey || e.shiftKey || isEditable(e.target)) return;
+      const i = VIEW_ORDER.findIndex((_, n) => e.key === String(n + 1));
+      const id = store.getState().activeId;
+      if (i < 0 || !id) return;
+      e.preventDefault();
+      store.dispatch(id, { type: "view", view: VIEW_ORDER[i] });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [store, mac]);
+
+  // Crossing the 900 px line closes the overlay (adjusted during render, not in an effect).
+  const [wasNarrow, setWasNarrow] = useState(narrow);
+  if (wasNarrow !== narrow) {
+    setWasNarrow(narrow);
+    setSidebarOpen(false);
+  }
+
+  // First use mounts an overlay (adjusted during render, not in an effect); it stays mounted afterwards.
+  if (settingsOpen && !settingsLoaded) setSettingsLoaded(true);
+  if (inspecting && !inspectorLoaded) setInspectorLoaded(true);
+
+  const Current = views[view];
+  const ask = view === "ask";
+  // The Data map is its own scrolling canvas, edge to edge.
+  const map = view === "data";
+
+  return (
+    <div className={`grid h-full bg-bg ${narrow ? "grid-cols-1" : "grid-cols-[212px_1fr]"}`}>
+      {!narrow && <Sidebar />}
+      {narrow && (
+        <Dialog.Root open={sidebarOpen} onOpenChange={setSidebarOpen}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-40 bg-[var(--backdrop)]" style={{ animation: "ui-fade-in 200ms ease-out" }} />
+            <Dialog.Content
+              aria-describedby={undefined}
+              className="shadow-float fixed inset-y-0 left-0 z-50 w-[260px] max-w-[85vw] bg-bg outline-none"
+              style={{ animation: "ui-slide-in-left 220ms cubic-bezier(0.2, 0.9, 0.3, 1)" }}
+            >
+              <Dialog.Title className="sr-only">Sidebar</Dialog.Title>
+              <Sidebar onNavigate={() => setSidebarOpen(false)} />
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
+
+      {/* The Ask canvas is plain surface; the others glow. */}
+      <main className="flex min-h-0 min-w-0 flex-col" style={{ background: ask ? "var(--surface)" : "var(--glow)" }}>
+        <Toolbar
+          wid={wid}
+          view={view}
+          onView={setView}
+          shortcutKey={mac ? "Meta" : "Control"}
+          narrow={narrow}
+          onShowSidebar={() => setSidebarOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+        <div className={`min-h-0 flex-1 ${map ? "overflow-hidden" : "overflow-y-auto"}`}>
+          <div
+            role="tabpanel"
+            id={PANEL_ID}
+            aria-labelledby={tabId(view)}
+            // Ask fills the canvas height so its composer can float at the bottom; the map fills it edge to edge;
+            // the others pad below.
+            className={
+              map ? "h-full" : `mx-auto box-content max-w-[1040px] px-5 sm:px-10 ${ask ? "flex min-h-full flex-col" : "pb-16"}`
+            }
+          >
+            <Suspense fallback={<ViewFallback />}>
+              {wid && (
+                <motion.div
+                  key={`${wid}:${view}`}
+                  variants={fadeSlide}
+                  initial="hidden"
+                  animate="visible"
+                  transition={transition}
+                  className={ask ? "flex flex-1 flex-col" : map ? "h-full" : undefined}
+                >
+                  <Current wid={wid} openSettings={() => setSettingsOpen(true)} />
+                </motion.div>
+              )}
+            </Suspense>
+          </div>
+        </div>
+      </main>
+
+      {/* Overlays whichever view is showing. */}
+      <Suspense fallback={null}>{wid && inspectorLoaded && <TableInspector wid={wid} />}</Suspense>
+      <Suspense fallback={null}>
+        {settingsLoaded && <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />}
+      </Suspense>
+      {wid && <PaletteHost wid={wid} onOpenSettings={() => setSettingsOpen(true)} />}
+    </div>
+  );
+}

@@ -52,8 +52,8 @@ async def test_stdout_is_capped(kernel):
 async def test_sql_helper_roundtrip(live_app, tmp_path):
     app, base = live_app
     async with httpx.AsyncClient(base_url=base) as c:
-        sid = (await c.post("/api/sessions")).json()["session_id"]
-        assert (await c.post(f"/api/sessions/{sid}/samples/retail")).status_code == 200
+        sid = (await c.post("/api/workspaces")).json()["id"]
+        assert (await c.post(f"/api/workspaces/{sid}/samples/retail")).status_code == 200
     session = app.state.sessions.get(sid)
     k = KernelSession(sid, tmp_path / "k", internal_url=base, token=session.internal_token)
     await k.start()
@@ -72,7 +72,7 @@ async def test_sql_helper_roundtrip(live_app, tmp_path):
 async def test_internal_sql_rejects_bad_token(live_app):
     app, base = live_app
     async with httpx.AsyncClient(base_url=base) as c:
-        sid = (await c.post("/api/sessions")).json()["session_id"]
+        sid = (await c.post("/api/workspaces")).json()["id"]
         r = await c.post(f"/internal/sessions/{sid}/sql", json={"query": "select 1", "source": "files"},
                          headers={"X-ADSCI-Token": "wrong"})
     assert r.status_code == 403

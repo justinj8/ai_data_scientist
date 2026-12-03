@@ -38,7 +38,7 @@ class DataRef(BaseModel):
 @runtime_checkable
 class DataSource(Protocol):
     name: str
-    kind: Literal["file", "database"]
+    kind: Literal["file", "database", "combined"]
     dialect: str  # sqlglot dialect name
 
     def schema(self) -> list[TableInfo]: ...

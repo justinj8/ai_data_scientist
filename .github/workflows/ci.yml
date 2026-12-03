@@ -40,6 +40,7 @@ jobs:
       - run: npx tsc -b
       - run: npx vitest run
       - run: npm run build
+      - run: npm run size
 
   docker:
     runs-on: ubuntu-latest

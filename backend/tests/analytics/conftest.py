@@ -20,3 +20,8 @@ def orders():
 @pytest.fixture(scope="session")
 def truth():
     return json.loads((SAMPLE / "ground_truth.json").read_text())
+
+
+@pytest.fixture(scope="session")
+def experiment():
+    return pd.read_csv(SAMPLE / "experiment.csv")

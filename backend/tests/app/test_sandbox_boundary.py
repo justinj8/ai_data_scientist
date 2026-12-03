@@ -64,3 +64,26 @@ def test_forwarded_for_header_cannot_spoof_the_client_address(tmp_path):
     finally:
         server.should_exit = True
         t.join(timeout=10)
+
+
+def test_internal_sql_never_builds_a_session_for_an_unauthenticated_call(tmp_path):
+    settings = Settings(data_dir=tmp_path / "data", secret_key_file=tmp_path / "k",
+                        allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    app = create_app(settings)
+    with TestClient(app) as c:
+        wid = c.post("/api/workspaces", json={"name": "Cold"}).json()["id"]
+        mgr = app.state.sessions
+        mgr.close(wid)  # not in the cache, as after a restart
+        built = []
+        real_build = mgr._build
+        mgr._build = lambda row: built.append(row.id) or real_build(row)
+        r = c.post(f"/internal/sessions/{wid}/sql", json={"query": "select 1"}, headers={"x-adsci-token": "guess"})
+        assert r.status_code == 404
+        assert built == [] and wid not in mgr._sessions
+        s = mgr.get(wid)  # a live session: a wrong token is refused, the right one works
+        bad = c.post(f"/internal/sessions/{wid}/sql", json={"query": "select 1"}, headers={"x-adsci-token": "guess"})
+        assert bad.status_code == 403
+        s.files  # noqa: B018 - opens the workspace's files source
+        ok = c.post(f"/internal/sessions/{wid}/sql", json={"query": "select 1 as a"},
+                    headers={"x-adsci-token": s.internal_token})
+        assert ok.status_code == 200

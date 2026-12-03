@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 import time
 from collections.abc import AsyncIterator
@@ -11,6 +12,7 @@ from pydantic import BaseModel
 
 from adsci.agent.events import (
     AnswerEvent,
+    AnswerStartEvent,
     DoneEvent,
     ErrorEvent,
     ModelEvent,
@@ -53,6 +55,7 @@ class StepRecord(BaseModel):
     purpose: str | None = None
     code: str | None = None
     language: str | None = None
+    source: str | None = None  # the data source a SQL step ran against
     blocks: list = []
     is_error: bool = False
 
@@ -99,8 +102,7 @@ class Orchestrator:
         run.record = QuestionRecord(id=qid, question=question, model_id=model.id)
         ctx = ToolContext(session=session, settings=self.settings)
         tools = self.registry.specs()
-        system = build_system_prompt(session, tools)
-        ctx.notebook.add_markdown(f"## {question}")
+        system = await asyncio.to_thread(build_system_prompt, session, tools)  # reads schemas: blocking
         try:
             async for event in self._loop(run, ctx, adapter, model, system, tools, self.settings.max_agent_steps):
                 yield event
@@ -130,7 +132,6 @@ class Orchestrator:
         yield UsageEvent(usage=run.usage, model_id=model.id)
         run.record.answer = run.answer
         run.record.verification = result
-        ctx.notebook.add_markdown(run.answer)
         session.history = run.messages
         session.questions.append(run.record)
         session.model_id = model.id
@@ -184,6 +185,7 @@ class Orchestrator:
                                      user_action="retry")
                     return
                 run.answer = text
+                yield AnswerStartEvent()
                 return
             if run.steps >= max_steps:
                 run.answer = (text + "\n\n" if text else "") + (
@@ -224,6 +226,7 @@ class Orchestrator:
                                       duration_s=round(time.monotonic() - t0, 3), code=out.code, language=out.language)
                 run.record.steps.append(StepRecord(step_id=step_id, tool=c.name, purpose=args.get("purpose"),
                                                    code=out.code, language=out.language,
+                                                   source=args.get("source") if c.name == "run_sql" else None,
                                                    blocks=[b.model_dump() for b in out.ui], is_error=out.is_error))
                 results.append(ToolResultPart(tool_call_id=c.id, content=out.summary, is_error=out.is_error))
             parts: list = list(results)

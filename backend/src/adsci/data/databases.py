@@ -175,6 +175,10 @@ class SQLAlchemyDataSource:
         self._schema_cache: list[TableInfo] | None = None
         self._lock = threading.Lock()
 
+    def scrub(self, message: str) -> str:
+        """``message`` with this connection's secrets (passwords, keys, URL) masked, safe to show or store."""
+        return _scrub(message, self.cfg.secrets())
+
     def test_connection(self) -> None:
         try:
             with self.engine.connect() as c:

@@ -21,6 +21,8 @@ _NUMBER = re.compile(r"^[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$")
 _HAS_DIGIT = re.compile(r"\d")
 _META_COLUMNS = "_adsci_columns"
 _META_TABLES = "_adsci_tables"
+FRAME = "_adsci_frame"  # the name a DataFrame passed to FileDataSource.execute is registered under
+INTERNAL_SCHEMAS = ("snap", "combined")  # snapshots of database tables, and combined-dataset views
 
 
 _DATEISH = re.compile(
@@ -178,11 +180,51 @@ class FileDataSource:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         # No file or network access from SQL: uploads are loaded through pandas, so queries never need it.
         self._con = duckdb.connect(str(self.db_path), config={"enable_external_access": False})
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # re-entrant: callers may hold ``lock`` across several ``execute`` calls
         self._con.execute(
             f"CREATE TABLE IF NOT EXISTS {_META_COLUMNS} (table_name TEXT, column_name TEXT, original_name TEXT)"
         )
         self._con.execute(f"CREATE TABLE IF NOT EXISTS {_META_TABLES} (table_name TEXT, original_name TEXT)")
+        self.ensure_schemas()
+
+    # -- shared connection access (snapshots and combined datasets live in the same DuckDB file) --------------
+
+    @property
+    def lock(self) -> threading.RLock:
+        """Hold this around a sequence of ``execute`` calls that must not interleave with other writers."""
+        return self._lock
+
+    def ensure_schemas(self) -> None:
+        with self._lock:
+            for schema in INTERNAL_SCHEMAS:
+                self._con.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+
+    def execute(self, sql: str, params: list | None = None, *, frame: pd.DataFrame | None = None) -> list[tuple]:
+        """Run trusted, internally built SQL (unguarded) and return all rows. ``frame``, when given, is readable
+        as the table ``_adsci_frame`` for the duration of the statement."""
+        with self._lock:
+            if frame is None:
+                return self._con.execute(sql, params).fetchall()
+            self._con.register(FRAME, frame)
+            try:
+                return self._con.execute(sql, params).fetchall()
+            finally:
+                self._con.unregister(FRAME)
+
+    def fetch_df(self, sql: str, params: list | None = None) -> pd.DataFrame:
+        """Run trusted, internally built SQL (unguarded) and return the result as a DataFrame."""
+        with self._lock:
+            return self._con.execute(sql, params).df()
+
+    def cursor(self) -> duckdb.DuckDBPyConnection:
+        """A separate connection to the same database (same settings: no file or network access)."""
+        with self._lock:
+            return self._con.cursor()
+
+    def checkpoint(self) -> None:
+        """Flush the write-ahead log into the database file so it can be copied safely."""
+        with self._lock:
+            self._con.execute("CHECKPOINT")
 
     def add_file(self, path: Path) -> list[LoadReport]:
         path = Path(path)
@@ -226,7 +268,8 @@ class FileDataSource:
         with self._lock:
             cols = self._con.execute(
                 "SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns "
-                "WHERE table_schema = 'main' AND table_name NOT LIKE '\\_adsci%' ESCAPE '\\' "
+                "WHERE table_catalog = current_database() AND table_schema = 'main' "
+                "AND table_name NOT LIKE '\\_adsci%' ESCAPE '\\' "
                 "ORDER BY table_name, ordinal_position"
             ).fetchall()
             originals = {
@@ -240,7 +283,7 @@ class FileDataSource:
                     ColumnInfo(name=c, dtype=dtype, nullable=nullable == "YES", original_name=originals.get((t, c)))
                 )
             for t, info in tables.items():
-                info.row_count = self._con.execute(f'SELECT count(*) FROM "{t}"').fetchone()[0]
+                info.row_count = self._con.execute(f'SELECT count(*) FROM "{t}"').fetchall()[0][0]  # fetchall: an unfinished result blocks register()
         return list(tables.values())
 
     def query(self, sql: str, limit: int | None = None) -> pd.DataFrame:

@@ -1,27 +1,48 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-type Theme = "light" | "dark";
-const KEY = "adsci-theme";
+export type Theme = "system" | "light" | "dark";
+export const THEME_KEY = "adsci.theme";
 
-function initial(): Theme {
+function read(): Theme {
   try {
-    const saved = localStorage.getItem(KEY);
-    if (saved === "light" || saved === "dark") return saved;
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === "light" || saved === "dark" || saved === "system") return saved;
   } catch {
     /* storage unavailable */
   }
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return "system";
+}
+
+function apply(theme: Theme) {
+  const root = document.documentElement;
+  if (theme === "system") delete root.dataset.theme;
+  else root.dataset.theme = theme;
+}
+
+function systemDark(): boolean {
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
 }
 
 export function useTheme() {
-  const [theme, setTheme] = useState<Theme>(initial);
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+  const [theme, setThemeState] = useState<Theme>(read);
+
+  useEffect(() => apply(theme), [theme]);
+
+  const setTheme = useCallback((next: Theme) => {
+    apply(next);
+    setThemeState(next);
     try {
-      localStorage.setItem(KEY, theme);
+      localStorage.setItem(THEME_KEY, next);
     } catch {
       /* storage unavailable */
     }
-  }, [theme]);
-  return { theme, toggle: () => setTheme((t) => (t === "dark" ? "light" : "dark")) };
+  }, []);
+
+  /** Compatibility for v1 call sites: flips the effective appearance. */
+  const toggle = useCallback(() => {
+    const dark = theme === "dark" || (theme === "system" && systemDark());
+    setTheme(dark ? "light" : "dark");
+  }, [theme, setTheme]);
+
+  return { theme, setTheme, toggle };
 }

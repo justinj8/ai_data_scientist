@@ -20,9 +20,9 @@ def parse_sse(text):
 
 
 def _session_with_data(client):
-    sid = client.post("/api/sessions").json()["session_id"]
+    sid = client.post("/api/workspaces").json()["id"]
     with open(SAMPLE / "customers.csv", "rb") as f:
-        client.post(f"/api/sessions/{sid}/files", files={"file": ("customers.csv", f, "text/csv")})
+        client.post(f"/api/workspaces/{sid}/files", files={"file": ("customers.csv", f, "text/csv")})
     return sid
 
 
@@ -41,7 +41,7 @@ def test_ask_streams_agent_events(client):
         return fake, MODEL
 
     client.app.state.models.resolve = resolve
-    r = client.post(f"/api/sessions/{sid}/ask", json={"question": "How many customers?", "model": "sonnet"})
+    r = client.post(f"/api/workspaces/{sid}/ask", json={"question": "How many customers?", "model": "sonnet"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
     events = parse_sse(r.text)
     assert events[0]["type"] == "model" and events[-1]["type"] == "done"
@@ -57,14 +57,14 @@ def test_ask_without_credentials_streams_error(client):
         raise AuthError("No Anthropic credentials. Add an API key in Settings.", "anthropic")
 
     client.app.state.models.resolve = resolve
-    events = parse_sse(client.post(f"/api/sessions/{sid}/ask", json={"question": "q"}).text)
+    events = parse_sse(client.post(f"/api/workspaces/{sid}/ask", json={"question": "q"}).text)
     assert events == [{"type": "error", "message": "No Anthropic credentials. Add an API key in Settings.",
                        "user_action": "update_credentials"}]
 
 
 def test_ask_rejects_empty_question(client):
-    sid = client.post("/api/sessions").json()["session_id"]
-    assert client.post(f"/api/sessions/{sid}/ask", json={"question": "  "}).status_code == 422
+    sid = client.post("/api/workspaces").json()["id"]
+    assert client.post(f"/api/workspaces/{sid}/ask", json={"question": "  "}).status_code == 422
 
 
 def test_unexpected_exception_becomes_error_event(client):
@@ -81,5 +81,27 @@ def test_unexpected_exception_becomes_error_event(client):
         return Broken(), MODEL
 
     client.app.state.models.resolve = resolve
-    events = parse_sse(client.post(f"/api/sessions/{sid}/ask", json={"question": "q"}).text)
+    events = parse_sse(client.post(f"/api/workspaces/{sid}/ask", json={"question": "q"}).text)
     assert events[-1]["type"] == "error" and events[-1]["user_action"] == "retry"
+
+
+def test_failed_save_on_done_ends_with_an_error_the_ui_understands(client, caplog):
+    sid = _session_with_data(client)
+
+    async def resolve(key):
+        return FakeAdapter(lambda messages: [TextDelta(text="Done."), TurnEnd(stop_reason="end_turn", usage=U)]), MODEL
+
+    client.app.state.models.resolve = resolve
+    mgr = client.app.state.sessions
+
+    def broken_save(s, record):
+        raise OSError("disk full")
+
+    mgr.save_question = broken_save
+    events = parse_sse(client.post(f"/api/workspaces/{sid}/ask", json={"question": "How many?"}).text)
+    kinds = [e["type"] for e in events]
+    assert "answer" in kinds and "done" not in kinds
+    assert events[-1]["type"] == "error"
+    assert events[-1]["message"].startswith("Your answer is shown but couldn't be saved.")
+    assert "disk full" in caplog.text
+    assert not mgr.get(sid).lock.locked()

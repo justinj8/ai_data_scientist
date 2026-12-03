@@ -3,11 +3,13 @@ checks and permutation importance."""
 
 from __future__ import annotations
 
-from typing import Literal
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
 from pydantic import BaseModel
+from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
@@ -70,7 +72,9 @@ def _infer_task(y: pd.Series) -> Task:
     return "regression"
 
 
-def _select_features(df: pd.DataFrame, target: str, features: list[str] | None) -> tuple[list[str], list[tuple[str, str]]]:
+def _select_features(
+    df: pd.DataFrame, target: str, features: list[str] | None, keep_anyway: frozenset[str] = frozenset()
+) -> tuple[list[str], list[tuple[str, str]]]:
     candidates = [c for c in (features or df.columns) if c != target]
     keep: list[str] = []
     dropped: list[tuple[str, str]] = []
@@ -87,7 +91,7 @@ def _select_features(df: pd.DataFrame, target: str, features: list[str] | None) 
         elif sem == "text" or (sem == "categorical" and s.nunique() > MAX_CATEGORIES):
             dropped.append((c, f"high-cardinality text (> {MAX_CATEGORIES} categories)"))
         else:
-            if y_num is not None and sem in ("numeric", "boolean"):
+            if c not in keep_anyway and y_num is not None and sem in ("numeric", "boolean"):
                 r = _as_numeric(s).corr(y_num)
                 if pd.notna(r) and abs(r) > 0.95:
                     dropped.append((c, f"possible target leakage (r={r:.2f})"))
@@ -133,13 +137,36 @@ def _test_metrics(task: Task, model, X, y, binary: bool) -> dict[str, float]:
     return {"roc_auc": float(auc), "f1": float(f1), "accuracy": float(accuracy_score(y, pred))}
 
 
-def train_and_evaluate(
+@dataclass
+class FittedModel:
+    """The best model (refit on every usable row when refit_all=True), plus what is needed to predict with it."""
+
+    pipeline: Pipeline
+    task: Task
+    features: list[str]
+    model_name: str
+    positive_class: Any = None
+    detail: dict[str, Any] = field(default_factory=dict, repr=False)
+
+
+def prepare_X(df: pd.DataFrame, features: list[str]) -> pd.DataFrame:
+    """Feature frame as the models see it (booleans as floats)."""
+    X = df[features].copy()
+    for c in X.columns:
+        if pd.api.types.is_bool_dtype(X[c]):
+            X[c] = X[c].astype(float)
+    return X
+
+
+def fit_best(
     df: pd.DataFrame,
     target: str,
     features: list[str] | None = None,
     task: Task | None = None,
     seed: int = 0,
-) -> ModelReport:
+    keep_anyway: frozenset[str] = frozenset(),
+    refit_all: bool = False,
+) -> FittedModel:
     if target not in df.columns:
         raise ValueError(f"Target column '{target}' not found.")
     warns: list[str] = []
@@ -149,13 +176,10 @@ def train_and_evaluate(
         warns.append(f"Trained on a random sample of {MAX_ROWS:,} rows.")
     y = data[target]
     task = task or _infer_task(y)
-    used, dropped = _select_features(data, target, features)
+    used, dropped = _select_features(data, target, features, keep_anyway)
     if not used:
         raise ValueError("No usable features remain after dropping identifiers, constants and leakage.")
-    X = data[used].copy()
-    for c in X.columns:
-        if pd.api.types.is_bool_dtype(X[c]):
-            X[c] = X[c].astype(float)
+    X = prepare_X(data, used)
 
     balance = None
     binary = False
@@ -224,12 +248,39 @@ def train_and_evaluate(
 
     best = max((r for r in results if r.name != "baseline"), key=lambda r: r.cv_mean[primary])
     baseline = next(r for r in results if r.name == "baseline").test
+
+    if refit_all:
+        # Fresh clones: refitting the originals would mutate the pipelines train_and_evaluate still uses.
+        final = Pipeline([("pre", clone(_preprocessor(X, used))), ("model", clone(estimators[best.name]))])
+        final.fit(X, y)
+    else:
+        final = fitted[best.name]
+    return FittedModel(
+        pipeline=final, task=task, features=used, model_name=best.name,
+        positive_class=final.classes_[1] if binary else None,
+        detail=dict(
+            fitted=fitted, results=results, best=best, baseline=baseline, primary=primary, scoring=scoring,
+            X_tr=X_tr, X_te=X_te, y_te=y_te, dropped=dropped, balance=balance, warns=warns,
+        ),
+    )
+
+
+def train_and_evaluate(
+    df: pd.DataFrame,
+    target: str,
+    features: list[str] | None = None,
+    task: Task | None = None,
+    seed: int = 0,
+) -> ModelReport:
+    fm = fit_best(df, target, features, task, seed)
+    d = fm.detail
+    best, baseline, primary, warns = d["best"], d["baseline"], d["primary"], d["warns"]
+    used, X_te, y_te = fm.features, d["X_te"], d["y_te"]
     if best.test[primary] <= baseline[primary] + 0.01:
         warns.append("The best model barely beats the baseline; these features carry little predictive signal.")
 
-    scorer = scoring[primary]
     perm = permutation_importance(
-        fitted[best.name], X_te, y_te, n_repeats=10, random_state=seed, scoring=scorer
+        d["fitted"][best.name], X_te, y_te, n_repeats=10, random_state=seed, scoring=d["scoring"][primary]
     )
     importances = sorted(
         (
@@ -239,7 +290,7 @@ def train_and_evaluate(
         key=lambda i: -i.importance,
     )
     return ModelReport(
-        task=task, target=target, primary_metric=primary, n_train=len(X_tr), n_test=len(X_te),
-        features_used=used, baseline=baseline, models=results, best_model=best.name,
-        importances=importances, dropped_features=dropped, class_balance=balance, warnings=warns,
+        task=fm.task, target=target, primary_metric=primary, n_train=len(d["X_tr"]), n_test=len(X_te),
+        features_used=used, baseline=baseline, models=d["results"], best_model=best.name,
+        importances=importances, dropped_features=d["dropped"], class_balance=d["balance"], warnings=warns,
     )

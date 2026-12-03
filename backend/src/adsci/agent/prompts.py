@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from adsci.combine.source import COMBINED_SOURCE
 from adsci.llm.types import ToolSpec
 
 SCHEMA_BUDGET = 12_000
@@ -22,10 +23,12 @@ and confidence interval, and mention failed assumptions or small samples.
 similar records, segment.
 - Questions that span several data sources: load each side with sql(query, source=...) inside \
 run_python and join them in pandas.
+- When a combined dataset already joins the tables a question needs, query it (source "combined") instead of joining in Python.
 - If a tool returns an error, read it, fix the query or code, and try again.
 - Charts help: create one when it makes the answer clearer.
 
 Standards for the final answer:
+- Start every final answer with a one-sentence headline in bold on its own line (for example: **The West, by about 11%.**), then the explanation.
 - Only state numbers that appear in your tool results. Round sensibly and keep units.
 - Observational data shows association, not causation: never say one variable causes, drives or \
 leads to another unless the data comes from an experiment.
@@ -34,8 +37,26 @@ leads to another unless the data comes from an experiment.
 questions. Use short Markdown sections and bullet points. Do not repeat tables the user already sees."""
 
 
+KERNEL_NOTE = (
+    "Note: the Python kernel was restarted since earlier questions; variables from earlier steps "
+    "no longer exist, so re-create anything you need."
+)
+
+
+def _datasets(session) -> dict[str, str]:
+    """View name -> "<name>: <recipe summary>; snapshot <time>" for the session's combined datasets."""
+    svc = getattr(session, "combine", None)
+    if svc is None or COMBINED_SOURCE not in session.sources:
+        return {}
+    try:
+        return svc.describe()
+    except Exception:  # noqa: BLE001 - the tables are still listed without their recipes
+        return {}
+
+
 def schema_section(session) -> str:
     lines: list[str] = []
+    described = _datasets(session)
     for name, src in session.sources.items():
         try:
             tables = src.schema()
@@ -48,15 +69,22 @@ def schema_section(session) -> str:
             orig = f" (from {t.original_name})" if t.original_name else ""
             cols = ", ".join(f"{c.name} {c.dtype}" for c in t.columns)
             lines.append(f"- {t.name}{orig}{rows}: {cols}")
+            if name == COMBINED_SOURCE and t.name in described:
+                lines.append(f"  {described[t.name]}")
     text = "\n".join(lines)
     if len(text) > SCHEMA_BUDGET:
         compact = []
         for name, src in session.sources.items():
             compact.append(f"\nSource `{name}` ({src.dialect}) tables: " + ", ".join(t.name for t in src.schema()))
+            if name == COMBINED_SOURCE:
+                compact += [f"- {view}: {line}" for view, line in described.items()]
         text = "\n".join(compact) + "\n(Schemas are large; query information_schema or run a LIMIT 5 query for columns.)"
     return text or "\n(No data sources are connected yet. Ask the user to upload a file or connect a database.)"
 
 
 def build_system_prompt(session, tools: list[ToolSpec]) -> str:
     tool_lines = "\n".join(f"- {t.name}: {t.description}" for t in tools)
-    return f"{ROLE}\n\n{RULES}\n\nTools:\n{tool_lines}\n\nData sources:{schema_section(session)}"
+    prompt = f"{ROLE}\n\n{RULES}\n\nTools:\n{tool_lines}\n\nData sources:{schema_section(session)}"
+    if session.kernel_is_new:
+        prompt += f"\n\n{KERNEL_NOTE}"
+    return prompt

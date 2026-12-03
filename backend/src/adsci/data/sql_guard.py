@@ -81,7 +81,8 @@ def guard_sql(sql: str, dialect: str, limit: int) -> str:
             raise UnsafeSQLError(
                 f"'{node.name}' looks like a file path; queries may only read loaded tables, not files."
             )
-        if isinstance(node, exp.Func):
+        # AND / OR / XOR subclass Func in sqlglot, but they are operators: their operands aren't function arguments.
+        if isinstance(node, exp.Func) and not isinstance(node, exp.Connector):
             name = _function_name(node)
             if (
                 name in _FORBIDDEN_FUNC_EXACT

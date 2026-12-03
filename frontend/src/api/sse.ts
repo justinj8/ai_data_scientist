@@ -27,15 +27,16 @@ export class SSEParser {
 
 /** POST a question and stream the agent's events until the response ends. */
 export async function streamAsk(
-  sessionId: string,
-  body: { question: string; model?: string | null },
+  workspaceId: string,
+  question: string,
+  model: string | null | undefined,
+  signal: AbortSignal | undefined,
   onEvent: (e: AgentEvent) => void,
-  signal?: AbortSignal,
 ): Promise<void> {
-  const res = await fetch(`/api/sessions/${sessionId}/ask`, {
+  const res = await fetch(`/api/workspaces/${workspaceId}/ask`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ question, model: model ?? null }),
     signal,
   });
   if (!res.ok || !res.body) {

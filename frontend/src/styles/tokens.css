@@ -1,0 +1,183 @@
+/* Design tokens. Light is the default; dark applies via data-theme="dark" or,
+   when the user follows the system, prefers-color-scheme. */
+:root {
+  color-scheme: light;
+  --bg: #f5f5f7;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --label: #1d1d1f;
+  --secondary: #6e6e73;
+  --tertiary: #86868b;
+  --separator: rgba(0, 0, 0, 0.08);
+  --fill: rgba(0, 0, 0, 0.05);
+  --accent: #0071e3;
+  --chart-2: #5856d6;
+  --chart-3: #30b0c7;
+  --chart-4: #ff9500;
+  --chart-5: #af52de;
+  --chart-6: #34c759;
+  --chart-7: #ff2d55;
+  --chart-8: #8e8e93;
+  --green: #1d8a3a;
+  --green-fill: #34c759;
+  --green-tint: rgba(52, 199, 89, 0.16);
+  --orange: #c35d00;
+  --red: #d70015;
+  --purple: #5e5ce6; /* combined datasets; the same in dark mode */
+  --map-link: #c7c7cc; /* the data map's dashed dataset-input lines */
+  /* source chips: files green, databases blue, combined datasets purple */
+  --tint-file: #e6f4ea;
+  --tint-database: #e8f0fe;
+  --tint-combined: #f1ecff;
+  --glow: radial-gradient(1100px 480px at 50% -12%, #edf3ff, #fff 62%);
+  --material: rgba(246, 246, 248, 0.72);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);
+  --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
+  --backdrop: rgba(0, 0, 0, 0.28);
+  --r-sheet: 18px;
+  --r-card: 14px;
+  --r-control: 10px;
+  --hairline: 0.5px;
+  --font-system: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
+  --font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* SYNC: the dark token values below are duplicated in the prefers-color-scheme block; edit both. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #1c1c1e;
+  --raised: #2c2c2e;
+  --label: #f5f5f7;
+  --secondary: #a1a1a6;
+  --tertiary: rgba(235, 235, 245, 0.38);
+  --separator: rgba(84, 84, 88, 0.55);
+  --fill: rgba(120, 120, 128, 0.24);
+  --accent: #0a84ff;
+  --chart-2: #5e5ce6;
+  --chart-3: #40c8e0;
+  --chart-4: #ff9f0a;
+  --chart-5: #bf5af2;
+  --chart-6: #30d158;
+  --chart-7: #ff375f;
+  --chart-8: #98989d;
+  --green: #32d74b;
+  --green-fill: #30d158;
+  --green-tint: rgba(50, 215, 75, 0.2);
+  --map-link: #48484a;
+  --tint-file: rgba(50, 215, 75, 0.2);
+  --tint-database: rgba(10, 132, 255, 0.22);
+  --tint-combined: rgba(94, 92, 230, 0.3);
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --glow: radial-gradient(1100px 480px at 50% -12%, rgba(10, 132, 255, 0.14), #000 62%);
+  --material: rgba(30, 30, 32, 0.66);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.4);
+  --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --backdrop: rgba(0, 0, 0, 0.5);
+}
+
+/* SYNC: mirrors :root[data-theme="dark"] above. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #000000;
+    --surface: #1c1c1e;
+    --raised: #2c2c2e;
+    --label: #f5f5f7;
+    --secondary: #a1a1a6;
+    --tertiary: rgba(235, 235, 245, 0.38);
+    --separator: rgba(84, 84, 88, 0.55);
+    --fill: rgba(120, 120, 128, 0.24);
+    --accent: #0a84ff;
+    --chart-2: #5e5ce6;
+    --chart-3: #40c8e0;
+    --chart-4: #ff9f0a;
+    --chart-5: #bf5af2;
+    --chart-6: #30d158;
+    --chart-7: #ff375f;
+    --chart-8: #98989d;
+    --green: #32d74b;
+    --green-fill: #30d158;
+  --green-tint: rgba(50, 215, 75, 0.2);
+    --map-link: #48484a;
+    --tint-file: rgba(50, 215, 75, 0.2);
+    --tint-database: rgba(10, 132, 255, 0.22);
+    --tint-combined: rgba(94, 92, 230, 0.3);
+    --orange: #ff9f0a;
+    --red: #ff453a;
+    --glow: radial-gradient(1100px 480px at 50% -12%, rgba(10, 132, 255, 0.14), #000 62%);
+    --material: rgba(30, 30, 32, 0.66);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.4);
+    --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
+    --backdrop: rgba(0, 0, 0, 0.5);
+  }
+}
+
+/* v1 names kept as aliases until the old components are replaced. */
+:root {
+  --sunken: var(--fill);
+  --ink: var(--label);
+  --ink-3: var(--tertiary);
+  --rule: var(--separator);
+  --bad: var(--red);
+  --bad-soft: color-mix(in srgb, var(--red) 14%, transparent);
+}
+
+/* Materials and hairlines */
+.material {
+  background: var(--material);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  backdrop-filter: blur(30px) saturate(180%);
+}
+.hairline {
+  box-shadow: 0 0 0 var(--hairline) var(--separator);
+}
+
+/* Type scale: size / line-height */
+.t-display { font-size: 34px; line-height: 41px; font-weight: 700; letter-spacing: -0.02em; }
+.t-title { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.t-headline { font-size: 17px; line-height: 22px; font-weight: 600; }
+.t-body { font-size: 15px; line-height: 22px; }
+.t-callout { font-size: 14px; line-height: 19px; }
+.t-caption { font-size: 12px; line-height: 16px; }
+.tabular, .t-display, .t-title, .t-headline, .t-body, .t-callout, .t-caption {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes ui-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@keyframes ui-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes ui-sheet-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes ui-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes ui-slide-in-left {
+  from { opacity: 0.6; transform: translateX(-24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes ui-caret {
+  to { opacity: 0; }
+}
+@keyframes ui-pop-in {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

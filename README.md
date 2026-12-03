@@ -4,6 +4,8 @@ Ask questions about your data in plain English. An agent plans the analysis, run
 and machine-learning models, **checks every number in its answer against the results**, and shows each step's
 code so you can verify it.
 
+See [Screenshots](#screenshots) below, and [docs/demo-script.md](docs/demo-script.md) for a walkthrough.
+
 ## What it does
 
 - **Bring your data:** upload CSV or Excel files (each sheet becomes a table), or connect live databases:
@@ -22,8 +24,29 @@ code so you can verify it.
   | `forecast` | Time-series forecasting | Seasonality detection, ETS vs SARIMA chosen by rolling-origin backtest against a seasonal-naive baseline, 95% intervals |
   | `detect_anomalies` | Unusual days or rows | STL residual robust z-scores, or Isolation Forest with contributing features |
   | `segment` | Customer/record segments | k-means with k chosen by silhouette, profiles of what distinguishes each segment |
+  | `ab_test` | Experiment readout | Sample ratio mismatch check, power and minimum detectable effect, lift with a confidence interval |
+  | `cohort_retention` | Retention by signup cohort | Cohort matrix and retention curves |
+  | `what_if` | Scenario on a fitted model | Reports a model prediction, not a causal estimate |
   | `run_sql`, `run_python`, `create_chart` | Anything else | Read-only SQL guard; a stateful Jupyter kernel |
 
+- **Combine data:** join, stack or summarize tables from any mix of sources (a database table and an uploaded
+  sheet, say) into one saved dataset. It shows up under Data like any other table and works in the briefing, Ask,
+  the Board, the inspector, the palette and notebook exports. See [Combine data](#combine-data).
+- **A briefing when you load data:** the app profiles your largest tables (up to 4) and writes a short list of
+  findings; each finding has a chart except the data-quality summary. The numbers in a finding are computed in
+  code, not by a model. If a model is configured, it can
+  reword the findings, and its wording is checked against the computed numbers. With no API key you still get
+  the full briefing in plain template wording.
+- **Streaming Ask:** answers stream in as they are written. Each answer leads with a headline, and a
+  **How I got this** section shows the plan, the SQL or Python, and the tool results behind it.
+- **A Board you keep:** pin charts, tables and findings, drag to reorder (or use the keyboard), and export the
+  board as a notebook or a Markdown report.
+- **Saved workspaces:** each workspace keeps its data sources, briefing, chat history and board in a local SQLite
+  store, so they come back after a restart. Database passwords are stored encrypted.
+- **More analyses:** an A/B test readout (sample ratio mismatch check, power, minimum detectable effect),
+  cohort retention, and what-if scenarios. A what-if result is a model prediction, not a causal estimate.
+- **Mac-style interface:** a ⌘K command palette, a table inspector with virtualized tables, toasts, and light
+  and dark themes that follow your system.
 - **Verified answers:** every number in an answer must appear in a tool result (at the precision shown), and a
   reviewer pass checks for causal over-reach, ignored assumptions and small samples. Problems trigger one revision;
   the answer is stamped *Verified* or *Needs review*.
@@ -38,9 +61,15 @@ Requires Docker.
 docker compose up --build
 ```
 
-Open http://127.0.0.1:8000, add a key (or sign in with ChatGPT) under **Settings**, then click **Load sample data**
-and try a suggested question. A demo Postgres database with the same data runs alongside: connect to it from the
+Open http://127.0.0.1:8000 and click **Load sample data**. The briefing appears with no key needed; the first
+briefing in a fresh container can take about 30 seconds. To use Ask,
+add a key (or sign in with ChatGPT) under **Settings**, then try a suggested question. Workspaces are saved in
+the `adsci-data` volume, so they survive `docker compose restart app`. A demo Postgres database with the same data runs alongside: connect to it from the
 app with host `postgres`, port `5432`, database `retail`, user `analyst`, password `analyst` (read-only).
+
+If you ran v1 before, its demo Postgres volume has no `experiment` table. Recreate it once with
+`docker compose up -d --force-recreate --renew-anon-volumes postgres` (or `docker compose down -v`, which also
+deletes your saved workspaces).
 
 Keys can also go in a `.env` file (copy `.env.example`).
 
@@ -48,19 +77,26 @@ Keys can also go in a `.env` file (copy `.env.example`).
 
 ```mermaid
 flowchart LR
-  UI["React dashboard<br/>data panel · analysis log · board"] -- "question (SSE stream back)" --> API[FastAPI]
+  UI["React app<br/>briefing · ask · board"] -- "question (SSE stream back)" --> API["FastAPI<br/>/api/workspaces"]
+  API <--> Store["SQLite workspace store"]
+  API --> Brief["Briefing<br/>facts in code · optional AI wording"]
   API --> Orch["Agent loop<br/>plan → tool calls → answer"]
   Orch <--> LLM["Provider adapters<br/>Anthropic · OpenAI · xAI"]
-  Orch --> Tools["Tool registry<br/>profile · stats · model · forecast · anomalies · segment · SQL · Python · chart"]
+  Orch --> Tools["Tool registry<br/>profile · stats · model · forecast · anomalies · segment · A/B · cohorts · what-if · SQL · Python · chart"]
   Tools --> Data["Data sources<br/>DuckDB (files) · SQLAlchemy (6 databases)"]
   Tools --> Kernel["Jupyter kernel per session"]
   Kernel -- "sql() over localhost, token-protected" --> API
   Orch --> Verify["Verifier<br/>numeric grounding + critic"]
 ```
 
+- **Briefing** (`backend/src/adsci/briefing/`): findings and their numbers are computed in code. If a model is
+  configured and "Write briefing with AI" is on in Settings, it rewrites the wording, and each rewrite is checked
+  against the computed numbers; a rewrite that fails the check falls back to the template text.
+- **Workspaces** (`backend/src/adsci/app/store.py`): a SQLite store holds each workspace's sources, briefing,
+  chat history and board. Database passwords are encrypted with the same key as other credentials.
 - **Agent loop** (`backend/src/adsci/agent/orchestrator.py`): a hand-written tool-use loop over a
   provider-neutral message format, so the same conversation can continue on a different model. It streams
-  `plan`, `step_start`, `step_output`, `answer`, `verification` and `usage` events to the UI. Steps are capped
+  `plan`, `step_start`, `step_output`, `answer_start`, `answer`, `verification` and `usage` events to the UI. Steps are capped
   (12 by default), and tool errors go back to the model so it can fix its own SQL or code.
 - **Provider adapters** (`backend/src/adsci/llm/`): Anthropic Messages API and the OpenAI-compatible Responses
   API (OpenAI and xAI). Claude's thinking blocks and OpenAI's encrypted reasoning items are replayed unchanged
@@ -79,6 +115,41 @@ flowchart LR
   have side effects (`OPENQUERY`, `EXTERNAL_QUERY`, `query_to_xml`, `SYSTEM$…`, `pg_terminate_backend`, …), but
   a parser can't know every vendor function. A read-only login is the real guarantee, especially on SQL Server,
   which has no read-only session mode.
+
+## Combine data
+
+A combined dataset is a saved table built from two or more others. Join rows on key columns, stack same-shaped
+tables (a 2024 sheet and a 2025 sheet), or summarize the finer side first when the two sides are at different
+levels of detail. A combined dataset can feed another one, so three or more sources work.
+
+There are two ways in, and both create and edit the same datasets:
+
+- **Data tab (the map):** every source and table is a card. Drag a column onto a column in another card to join
+  them, or drag a card onto a card to stack them. A popover shows the suggested match and a live preview.
+- **Combine sheet:** pick tables from the command palette, the sidebar or the inspector's **Combine with…**,
+  review the suggested matches and the live preview, then save.
+
+Before you save, you see how many rows matched on each side, duplicate-key fan-out (with an offer to summarize
+first, for example orders per month and region) and type mismatches. Suggestions come from column names,
+compatible types and real value overlap. Each input can also be narrowed with row filters (conditions joined with
+AND); filters on database tables run in the database.
+
+Database tables are copied into the workspace as snapshots, so combined datasets are fast, work offline and
+survive restarts. Each card and dataset shows its snapshot time, and **Refresh** pulls the tables again. A snapshot
+is capped at 200,000 rows (counted after summarizing); a dataset built from a capped pull is marked **Partial**.
+Removing a source that datasets use asks first ("Used by ..."); if you go ahead, those datasets show as
+**Broken** until you edit them. Click any card to see its raw rows in the inspector.
+
+## Screenshots
+
+<!-- Screenshots are added by the maintainer; these files do not exist yet. -->
+
+| | |
+|---|---|
+| ![Briefing](docs/screenshots/v2-briefing.png) | ![Ask](docs/screenshots/v2-ask.png) |
+| Briefing: findings computed from the data | Ask: a streamed answer with "How I got this" |
+| ![Board](docs/screenshots/v2-board.png) | ![Dark theme](docs/screenshots/v2-dark.png) |
+| Board: pinned results, reorderable and exportable | Dark theme |
 
 ## Models and credentials
 
@@ -112,7 +183,7 @@ uv run --project backend adsci                            # API on :8000
 npm --prefix frontend install && npm --prefix frontend run dev   # UI on :5173
 ```
 
-Tests: `cd backend && uv run pytest` (about 250 tests; set `ADSCI_TEST_PG_URL` to include the live Postgres test) and
+Tests: `cd backend && uv run pytest` (463 tests, 1 skipped; set `ADSCI_TEST_PG_URL` to include the live Postgres test) and
 `cd frontend && npx vitest run`.
 
 ```
@@ -136,7 +207,22 @@ evals/        evaluation questions and results
   hardened sandbox: it has network access. When you run natively (`uv run adsci`) it runs as your user and can
   read anything you can, including the app's credential store, so prefer Docker for anything but development.
   For a public deployment, run each session's kernel in its own container or a service like E2B.
-- Built for a single local user: no accounts, and sessions live in memory.
+- Built for a single local user: no accounts or sign-in.
+- **Python kernel variables are not restored after a restart.** Workspaces, data, briefings, chats and the board
+  come back, but a variable you created in a Python step is gone until you re-run that step. The agent is told
+  when its kernel is new.
+- **Database connections reopen from saved settings.** If a password has changed since, the source shows as
+  "Unavailable" until you use **Reconnect**.
+- **AI wording is checked for numbers only.** The check confirms that every number in the reworded text matches a
+  computed value. It does not judge whether the sentence around the number is a fair reading.
+- **Very large tables are briefed from their first 200,000 rows.** Findings say so when this applies.
+- **What-if results are model predictions, not causal estimates.** Their interval reflects row sampling
+  (a bootstrap over rows) only, not the uncertainty of the model itself.
+- **The briefing covers at most the 4 largest tables.** Ask about any other table directly.
+- **Combined data is as fresh as its last Refresh.** Database tables are snapshots, not live views.
+- **Database inputs to a combined dataset are capped at 200,000 rows** (or rows after summarizing). Larger ones are
+  marked Partial.
+- **Matching is exact**, after optional case and whitespace normalization. There is no fuzzy matching.
 
 ## License
 
