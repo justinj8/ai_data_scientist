@@ -119,7 +119,10 @@ const titles = () => screen.getAllByRole("article").map((a) => a.getAttribute("a
 test("empty board invites pinning", async () => {
   server = [];
   renderBoard();
-  expect(await screen.findByText("Pin answers and findings to build your board.")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Nothing pinned yet" })).toBeInTheDocument();
+  for (const name of ["Open Briefing", "Open Dashboard", "Ask a question"]) {
+    expect(screen.getByRole("button", { name })).toBeInTheDocument();
+  }
 });
 
 test("cards render in board order with their blocks and notes", async () => {

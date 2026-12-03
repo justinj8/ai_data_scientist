@@ -178,7 +178,7 @@ function Empty({ wid, onAsk }: { wid: string; onAsk: (question: string) => void 
   const starters = starterQuestions(sources);
   return (
     <div className="pt-[12vh] text-center">
-      <h2 className="text-[22px] leading-[28px] font-semibold tracking-[-0.02em] text-label">Ask a question about your data</h2>
+      <h2 className="t-title text-label">Ask a question about your data</h2>
       <p className="mx-auto mt-1.5 max-w-[460px] text-[15px] leading-[22px] text-pretty text-secondary">
         Each answer shows the SQL and Python behind it, and every number is checked against your data.
       </p>

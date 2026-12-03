@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Ellipsis, Pencil, RefreshCw, SquarePen, Trash2 } from "lucide-react";
+import { Combine, Ellipsis, Pencil, RefreshCw, SquarePen, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api/client";
 import type { DatasetOut, DatasetStatus } from "../api/types";
@@ -91,7 +91,10 @@ export function CombinedSection({
 
   return (
     <div>
-      <div className="flex h-[22px] items-center pl-2.5 text-[12px] leading-4 text-secondary">Combined</div>
+      <div className="flex h-[22px] items-center gap-1.5 pl-2.5 text-[12px] leading-4 font-medium text-secondary">
+        <Combine aria-hidden="true" size={12} strokeWidth={2} className="shrink-0 text-purple" />
+        Combined
+      </div>
       {list.map((ds) => {
         const badge = BADGE[ds.status];
         // A failed refresh kept the old snapshot: a quiet note on the row, the reason on hover (not an alert).

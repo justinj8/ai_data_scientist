@@ -45,7 +45,7 @@ export function ModelPicker({
       <Select.Root value={value} onValueChange={onChange}>
         <Select.Trigger
           aria-label="Model"
-          className="inline-flex h-7 max-w-[15rem] items-center gap-1 rounded-control px-2 text-[13px] text-secondary outline-none transition-colors duration-150 hover:bg-fill hover:text-label data-[state=open]:bg-fill data-[state=open]:text-label"
+          className="inline-flex h-7 max-w-[15rem] items-center max-[560px]:max-w-[6.5rem] gap-1 rounded-control px-2 text-[13px] text-secondary outline-none focus-visible:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_30%,transparent)] transition-colors duration-150 hover:bg-fill hover:text-label data-[state=open]:bg-fill data-[state=open]:text-label"
         >
           <span className="truncate">
             <Select.Value placeholder="Choose a model" />

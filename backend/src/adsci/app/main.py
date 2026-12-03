@@ -113,8 +113,15 @@ def _mount_frontend(app: FastAPI, dist) -> None:
             raise HTTPException(status_code=404)
         target = (root / path).resolve()
         if path and target.is_relative_to(root) and target.is_file():
-            return FileResponse(target)
-        return FileResponse(root / "index.html")
+            # Files under assets/ carry a content hash in their name, so a copy never goes stale.
+            hashed = target.is_relative_to(root / "assets")
+            return FileResponse(target, headers={"Cache-Control": _IMMUTABLE if hashed else _REVALIDATE})
+        # The page names the current assets: check it on every visit, so an upgrade shows at once.
+        return FileResponse(root / "index.html", headers={"Cache-Control": _REVALIDATE})
+
+
+_IMMUTABLE = "public, max-age=31536000, immutable"
+_REVALIDATE = "no-cache"
 
 
 def server_config(app: FastAPI, settings: Settings):

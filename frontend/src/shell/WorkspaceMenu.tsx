@@ -8,8 +8,8 @@ import { Button } from "../ui/Button";
 import { Menu } from "../ui/Menu";
 import { Sheet } from "../ui/Sheet";
 import { usePatchWorkspace, WORKSPACES_KEY } from "./workspaceQueries";
+import { BrandMark } from "../ui/BrandMark";
 
-const SQUARE = "size-5 shrink-0 rounded-[6px] bg-[linear-gradient(135deg,#0a84ff,#5e5ce6)]";
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
 export function WorkspaceMenu({ workspace }: { workspace: Workspace | undefined }) {
@@ -96,7 +96,7 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace | undefined 
     <div className="px-0.5">
       {renaming && workspace ? (
         <div className="flex items-center gap-2 px-2 py-1">
-          <span aria-hidden="true" className={SQUARE} />
+          <BrandMark size={22} />
           <RenameField
             initial={name}
             onDone={(next) => {
@@ -133,7 +133,7 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace | undefined 
             aria-label={`Workspace menu, ${name}`}
             className="flex w-full min-w-0 items-center gap-2 rounded-[7px] px-2 py-1 text-left font-semibold text-label transition-colors duration-100 hover:bg-black/[0.035] data-[state=open]:bg-black/6 dark:hover:bg-white/[0.06] dark:data-[state=open]:bg-white/10"
           >
-            <span aria-hidden="true" className={SQUARE} />
+            <BrandMark size={22} />
             <span className="min-w-0 flex-1 truncate">{name || " "}</span>
             <ChevronDown size={14} strokeWidth={1.75} className="shrink-0 text-tertiary" />
           </button>

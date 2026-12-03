@@ -66,10 +66,13 @@ body {
   background: var(--glow);
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  /* No border-radius here: the outline follows each element's own corners. */
+/* In the base layer so a component can replace it (focus-visible:outline-none plus its own ring). */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    /* No border-radius here: the outline follows each element's own corners. */
+  }
 }
 
 .prose-answer h1,

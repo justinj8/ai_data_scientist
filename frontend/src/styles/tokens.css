@@ -40,13 +40,19 @@
   --hairline: 0.5px;
   --font-system: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
   --font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  /* Titles and figures: a tight grotesk with tabular numerals. Body text stays the system face. */
+  --font-display: "Instrument Sans Variable", -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+  /* Card edge: a hairline, a soft drop and (in dark mode) a lit top edge, so cards read as raised panes. */
+  --card-edge: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.03), 0 10px 28px -14px rgba(15, 23, 42, 0.16);
+  --card-fill: color-mix(in srgb, var(--surface) 82%, transparent);
+  --card-fill-hover: var(--surface);
 }
 
 /* SYNC: the dark token values below are duplicated in the prefers-color-scheme block; edit both. */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #000000;
-  --surface: #1c1c1e;
+  --surface: #18181a;
   --raised: #2c2c2e;
   --label: #f5f5f7;
   --secondary: #a1a1a6;
@@ -75,6 +81,9 @@
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.4);
   --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
   --backdrop: rgba(0, 0, 0, 0.5);
+  --card-edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.09), 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 12px 32px -16px rgba(0, 0, 0, 0.8);
+  --card-fill: color-mix(in srgb, var(--surface) 72%, transparent);
+  --card-fill-hover: color-mix(in srgb, var(--raised) 70%, transparent);
 }
 
 /* SYNC: mirrors :root[data-theme="dark"] above. */
@@ -82,7 +91,7 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
     --bg: #000000;
-    --surface: #1c1c1e;
+    --surface: #18181a;
     --raised: #2c2c2e;
     --label: #f5f5f7;
     --secondary: #a1a1a6;
@@ -111,6 +120,9 @@
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.4);
     --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
     --backdrop: rgba(0, 0, 0, 0.5);
+    --card-edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.09), 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 12px 32px -16px rgba(0, 0, 0, 0.8);
+    --card-fill: color-mix(in srgb, var(--surface) 72%, transparent);
+    --card-fill-hover: color-mix(in srgb, var(--raised) 70%, transparent);
   }
 }
 
@@ -134,15 +146,31 @@
   box-shadow: 0 0 0 var(--hairline) var(--separator);
 }
 
-/* Type scale: size / line-height */
-.t-display { font-size: 34px; line-height: 41px; font-weight: 700; letter-spacing: -0.02em; }
-.t-title { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
-.t-headline { font-size: 17px; line-height: 22px; font-weight: 600; }
-.t-body { font-size: 15px; line-height: 22px; }
-.t-callout { font-size: 14px; line-height: 19px; }
-.t-caption { font-size: 12px; line-height: 16px; }
-.tabular, .t-display, .t-title, .t-headline, .t-body, .t-callout, .t-caption {
-  font-variant-numeric: tabular-nums;
+/* In the components layer so a utility class (a size, a colour) can adjust them. */
+@layer components {
+  /* Type scale: size / line-height. Display and title use the display face; the rest the system face. */
+  .t-display { font-family: var(--font-display); font-size: 40px; line-height: 44px; font-weight: 600; letter-spacing: -0.03em; font-stretch: 94%; }
+  .t-title { font-family: var(--font-display); font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -0.02em; font-stretch: 96%; }
+  .t-headline { font-size: 17px; line-height: 22px; font-weight: 600; }
+  .t-body { font-size: 15px; line-height: 22px; }
+  .t-callout { font-size: 14px; line-height: 19px; }
+  .t-caption { font-size: 12px; line-height: 16px; }
+  /* A headline number: the display face, tight, with figures that line up. */
+  .t-figure { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.025em; font-stretch: 92%; font-variant-numeric: tabular-nums; }
+  /* A card or section heading in the display face. */
+  .t-heading { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.01em; }
+
+  /* The shared raised pane (finding cards, dashboard cards). */
+  .card-surface {
+    background: var(--card-fill);
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
+    box-shadow: var(--card-edge);
+  }
+
+  .tabular, .t-display, .t-title, .t-headline, .t-body, .t-callout, .t-caption {
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 @keyframes ui-shimmer {

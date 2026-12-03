@@ -11,7 +11,6 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, type SortingStrategy } from "@dnd-kit/sortable";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pin } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { api } from "../../api/client";
@@ -239,19 +238,48 @@ export default function BoardView({ wid }: ViewProps) {
 
 function Empty({ wid }: { wid: string }) {
   const store = useWorkspaceStoreApi();
+  const go = (view: "briefing" | "dashboard" | "ask") => store.dispatch(wid, { type: "view", view });
   return (
-    <div className="flex flex-col items-center px-4 pt-[12vh] text-center">
-      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-fill text-secondary" aria-hidden="true">
-        <Pin size={20} strokeWidth={1.75} />
-      </span>
-      <p className="t-body mt-4 mb-0 max-w-[340px] text-pretty text-secondary">Pin answers and findings to build your board.</p>
-      <div className="mt-4 flex gap-2">
-        <Button size="sm" variant="plain" onClick={() => store.dispatch(wid, { type: "view", view: "briefing" })}>
+    <div className="flex flex-col items-center px-4 pt-[9vh] text-center">
+      <BoardSketch />
+      <h2 className="t-heading mt-7 mb-0 text-[20px] leading-[26px] text-label">Nothing pinned yet</h2>
+      <p className="t-body mt-1.5 mb-0 max-w-[380px] text-pretty text-secondary">
+        Pin a finding, a dashboard chart or an answer, and it lands here to arrange and export.
+      </p>
+      <div className="mt-5 flex flex-wrap justify-center gap-2">
+        <Button size="sm" variant="secondary" onClick={() => go("briefing")}>
           Open Briefing
         </Button>
-        <Button size="sm" variant="plain" onClick={() => store.dispatch(wid, { type: "view", view: "ask" })}>
+        <Button size="sm" variant="secondary" onClick={() => go("dashboard")}>
+          Open Dashboard
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => go("ask")}>
           Ask a question
         </Button>
+      </div>
+    </div>
+  );
+}
+
+/** A faint drawing of a board: a number tile, a line chart and a bar chart, in dashed outline. */
+function BoardSketch() {
+  const tile = "rounded-[12px] border border-dashed border-[color-mix(in_srgb,var(--tertiary)_55%,transparent)]";
+  return (
+    <div aria-hidden="true" className="grid w-[300px] grid-cols-[1fr_1.4fr] grid-rows-[64px_64px] gap-2.5 text-tertiary">
+      <div className={`${tile} flex flex-col items-start justify-end p-2.5`}>
+        <span className="h-1.5 w-8 rounded-full bg-current opacity-40" />
+        <span className="mt-1.5 h-3 w-14 rounded-full bg-current opacity-60" />
+      </div>
+      <div className={`${tile} row-span-2 flex items-end p-3`}>
+        <svg viewBox="0 0 100 60" className="h-full w-full" fill="none">
+          <path d="M2 50 22 38 40 44 60 20 80 26 98 8" stroke="var(--accent)" strokeOpacity="0.55" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M2 50 22 38 40 44 60 20 80 26 98 8V60H2Z" fill="var(--accent)" fillOpacity="0.08" />
+        </svg>
+      </div>
+      <div className={`${tile} flex items-end gap-1.5 p-2.5`}>
+        {[55, 80, 40, 65].map((h, i) => (
+          <span key={i} className="w-full rounded-[3px] bg-current opacity-45" style={{ height: `${h}%` }} />
+        ))}
       </div>
     </div>
   );

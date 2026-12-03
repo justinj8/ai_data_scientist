@@ -213,7 +213,7 @@ function BoardBlock({ block }: { block: UIBlock }) {
           {block.items.map((m, i) => (
             <div key={`${m.label}-${i}`} className="min-w-0">
               <dt className="text-[12px] leading-4 text-tertiary">{m.label}</dt>
-              <dd className="m-0 text-[20px] leading-6 font-semibold tracking-[-0.02em] text-label tabular-nums">{m.value}</dd>
+              <dd className="t-figure m-0 text-[22px] leading-6 text-label">{m.value}</dd>
               {m.detail && <dd className="m-0 text-[12px] leading-4 text-secondary">{m.detail}</dd>}
             </div>
           ))}

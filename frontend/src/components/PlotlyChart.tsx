@@ -5,6 +5,9 @@ import { Button } from "../ui/Button";
 import { Shimmer } from "../ui/Shimmer";
 import { colorway, cssVar, recolor } from "./chartTheme";
 
+const UI_FONT = "-apple-system, BlinkMacSystemFont, SF Pro Text, Inter, sans-serif";
+const DISPLAY_FONT = "Instrument Sans Variable, -apple-system, BlinkMacSystemFont, sans-serif";
+
 type PlotlyApi = (typeof import("plotly.js-dist-min"))["default"];
 
 let plotly: Promise<PlotlyApi> | undefined;
@@ -72,7 +75,14 @@ export function PlotlyChart({
         autosize: true,
         paper_bgcolor: "rgba(0,0,0,0)",
         plot_bgcolor: "rgba(0,0,0,0)",
-        font: { family: "-apple-system, BlinkMacSystemFont, SF Pro Text, Inter, sans-serif", size: 12, color: secondary },
+        font: { family: UI_FONT, size: 12, color: secondary },
+        // Hover cards match the app's raised panes rather than Plotly's coloured boxes.
+        hoverlabel: {
+          bgcolor: cssVar("--raised"),
+          bordercolor: grid,
+          font: { family: UI_FONT, size: 12, color: cssVar("--label") },
+          ...((figure.layout?.hoverlabel as object) ?? {}),
+        },
         colorway: colors,
         margin: { l: 56, r: 16, t: 44, b: 48, ...((figure.layout?.margin as object) ?? {}) },
         // automargin grows the margins to fit tick and axis labels, so category names are never clipped.
@@ -80,7 +90,7 @@ export function PlotlyChart({
         yaxis: { gridcolor: grid, zerolinecolor: grid, ...((figure.layout?.yaxis as object) ?? {}), automargin: true },
         legend: { orientation: "h", y: -0.2, ...((figure.layout?.legend as object) ?? {}) },
         title: figure.layout?.title
-          ? { ...(figure.layout.title as object), font: { size: 13, color: cssVar("--label") }, x: 0, xanchor: "left" }
+          ? { ...(figure.layout.title as object), font: { family: DISPLAY_FONT, size: 14, color: cssVar("--label") }, x: 0, xanchor: "left" }
           : undefined,
       };
       Promise.resolve(

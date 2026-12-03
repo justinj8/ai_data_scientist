@@ -21,6 +21,8 @@ export const OTHER_KEY = "__other__";
 const SERIES = ["var(--accent)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--chart-6)", "var(--chart-7)", "var(--chart-8)"];
 const HOVER = { bgcolor: "var(--raised)", bordercolor: "var(--separator)", font: { color: "var(--label)", size: 12 } };
 const BAR_ROW = 30;
+/** Vertical, from clear at the baseline (0) to a light accent wash under the line (1). */
+const AREA_GRADIENT = { type: "vertical", colorscale: [[0, "var(--accent)@0"], [1, "var(--accent)@0.26"]] };
 
 /** Pixel height for a horizontal bar chart of ``n`` bars. */
 export function barHeight(n: number): number {
@@ -55,7 +57,8 @@ export function trendFigure(
       x: xs.slice(0, cut),
       y: ys.slice(0, cut),
       customdata: text.slice(0, cut),
-      ...(single ? { fill: "tozeroy", fillcolor: "var(--accent)@0.10" } : {}),
+      // One series gets an area that fades from the line down to the baseline.
+      ...(single ? { fill: "tozeroy", fillcolor: "var(--accent)@0.10", fillgradient: AREA_GRADIENT } : {}),
     });
     if (cut < xs.length) {
       data.push({
@@ -137,7 +140,7 @@ export function breakdownFigure(b: DashBreakdown, format: DashFormat, agg: DashA
     ],
     layout: {
       margin: { t: 4, r: 48, b: 4, l: 8 },
-      bargap: 0.28,
+      bargap: 0.4,
       hoverlabel: HOVER,
       xaxis: { visible: false, fixedrange: true, rangemode: "tozero" },
       // Category labels such as "2025-10" or "1" would otherwise make Plotly guess a date or number axis.

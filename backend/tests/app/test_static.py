@@ -16,6 +16,10 @@ def test_serves_built_frontend_with_spa_fallback(tmp_path):
         assert c.get("/assets/app.js").text == "console.log(1)"
         assert c.get("/api/health").json() == {"status": "ok"}
         assert c.get("/api/nope").status_code == 404  # API 404s are not swallowed by the SPA
+        # The page is checked on every visit (so an upgrade shows at once); hashed assets are kept for good.
+        assert c.get("/").headers["cache-control"] == "no-cache"
+        assert c.get("/some/client/route").headers["cache-control"] == "no-cache"
+        assert c.get("/assets/app.js").headers["cache-control"] == "public, max-age=31536000, immutable"
 
 
 def test_no_static_dir_means_api_only(tmp_path):

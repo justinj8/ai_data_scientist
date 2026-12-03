@@ -1,8 +1,10 @@
 import { PanelLeft, Settings } from "lucide-react";
-import { useRef, type KeyboardEvent } from "react";
+import { LayoutGroup, motion } from "motion/react";
+import { useId, useRef, type KeyboardEvent } from "react";
 import { ModelPicker } from "../features/chat/ModelPicker";
 import type { View } from "../state/workspaces";
 import { IconButton } from "../ui/IconButton";
+import { useReducedMotionSafe } from "../ui/motion";
 import { PANEL_ID, tabId, VIEW_LABEL, VIEW_ORDER } from "./views";
 import { useWorkspaceModel } from "./workspaceQueries";
 
@@ -26,6 +28,8 @@ export function Toolbar({
 }) {
   const tabs = useRef<Partial<Record<View, HTMLButtonElement | null>>>({});
   const { model, setModel } = useWorkspaceModel(wid);
+  const { transition } = useReducedMotionSafe();
+  const group = useId();
 
   const move = (e: KeyboardEvent) => {
     const i = VIEW_ORDER.indexOf(view);
@@ -43,13 +47,20 @@ export function Toolbar({
   };
 
   return (
-    <header className="flex items-center gap-5 px-[26px] py-[14px] text-[13px] text-secondary">
+    <header className="flex min-w-0 items-center gap-4 px-[22px] py-[11px] text-[13px] text-secondary max-[560px]:gap-2 max-[560px]:px-3">
       {narrow && (
-        <IconButton label="Show sidebar" onClick={onShowSidebar} className="-ml-2 h-7 w-7">
+        <IconButton label="Show sidebar" onClick={onShowSidebar} className="-ml-1 h-7 w-7 shrink-0">
           <PanelLeft size={17} strokeWidth={1.75} />
         </IconButton>
       )}
-      <div role="tablist" aria-label="Views" className="flex items-center gap-[22px]" onKeyDown={move}>
+      <LayoutGroup id={group}>
+      <div
+        role="tablist"
+        aria-label="Views"
+        // On a narrow screen the pill scrolls sideways inside itself rather than widening the page.
+        className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full bg-fill p-[3px] shadow-[inset_0_0_0_0.5px_var(--separator)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        onKeyDown={move}
+      >
         {VIEW_ORDER.map((v, i) => {
           const selected = v === view;
           return (
@@ -66,10 +77,19 @@ export function Toolbar({
               aria-keyshortcuts={`${shortcutKey}+${i + 1}`}
               tabIndex={selected ? 0 : -1}
               onClick={() => onView(v)}
-              className={`rounded-[6px] py-1 transition-colors duration-150 ${selected ? "font-medium text-label" : "text-secondary hover:text-label"}`}
+              className={`relative shrink-0 rounded-full px-3.5 py-[5px] transition-colors max-[560px]:px-2.5 duration-150 ${selected ? "font-medium text-label" : "text-secondary hover:text-label"}`}
             >
+              {/* The selection is one pill that glides to the tab you pick. */}
+              {selected && (
+                <motion.span
+                  layoutId="view-tab"
+                  transition={transition}
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-full bg-surface shadow-[0_0_0_0.5px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.12)] dark:bg-raised dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.12),0_1px_3px_rgba(0,0,0,0.5)]"
+                />
+              )}
               {/* The hidden bold copy reserves width so the row never shifts when the weight changes. */}
-              <span className="inline-grid">
+              <span className="relative inline-grid">
                 <span className="col-start-1 row-start-1">{VIEW_LABEL[v]}</span>
                 <span aria-hidden="true" className="invisible col-start-1 row-start-1 font-medium">
                   {VIEW_LABEL[v]}
@@ -79,7 +99,8 @@ export function Toolbar({
           );
         })}
       </div>
-      <div className="ml-auto flex items-center gap-1">
+      </LayoutGroup>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         <ModelPicker value={model} onChange={setModel} onOpenSettings={onOpenSettings} />
         <IconButton label="Settings" onClick={onOpenSettings} className="h-7 w-7">
           <Settings size={16} strokeWidth={1.75} />
