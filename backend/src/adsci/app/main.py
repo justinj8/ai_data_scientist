@@ -18,6 +18,7 @@ from adsci.app.routes import (
     auth,
     briefing,
     chat,
+    dashboard,
     data,
     datasets,
     insights,
@@ -95,6 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(chat.router)
     app.include_router(insights.router)
     app.include_router(briefing.router)
+    app.include_router(dashboard.router)
     app.include_router(preferences.router)
     if settings.static_dir is not None and (settings.static_dir / "index.html").exists():
         _mount_frontend(app, settings.static_dir)

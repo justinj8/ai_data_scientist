@@ -176,3 +176,25 @@ test("Combine… is left out with a single table", () => {
   });
   expect(cmds.map((c) => c.title)).not.toContain("Combine…");
 });
+
+test("palette opens the Dashboard", () => {
+  const noop = vi.fn();
+  const openDashboard = vi.fn();
+  const cmds = buildCommands({
+    workspaces: [],
+    activeId: null,
+    tables: [],
+    datasets: [],
+    models: [],
+    currentModel: "opus",
+    actions: {
+      newWorkspace: noop, upload: noop, connect: noop, sample: noop, regenerate: noop, exportNotebook: noop,
+      exportReport: noop, toggleTheme: noop, openSettings: noop, switchWorkspace: noop, openTable: noop, useModel: noop,
+      combine: noop, openDataMap: noop, refreshSnapshots: noop, openDashboard,
+    },
+  });
+  const cmd = cmds.find((c) => c.title === "Open Dashboard")!;
+  expect(cmd.keywords).toContain("charts");
+  cmd.run();
+  expect(openDashboard).toHaveBeenCalledOnce();
+});

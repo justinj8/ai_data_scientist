@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PlotlyFigure } from "../api/types";
 import { Button } from "../ui/Button";
 import { Shimmer } from "../ui/Shimmer";
+import { colorway, cssVar, recolor } from "./chartTheme";
 
 type PlotlyApi = (typeof import("plotly.js-dist-min"))["default"];
 
@@ -17,36 +18,35 @@ function loadPlotly(): Promise<PlotlyApi> {
   return plotly;
 }
 
-// Accent first, then calm system hues; each is a theme token (--chart-2 … --chart-8) so dark mode gets its own.
-const CHART_TOKENS = ["--accent", "--chart-2", "--chart-3", "--chart-4", "--chart-5", "--chart-6", "--chart-7", "--chart-8"];
-const LIGHT_FALLBACK = ["#0071e3", "#5856d6", "#30b0c7", "#ff9500", "#af52de", "#34c759", "#ff2d55", "#8e8e93"];
+/** The clicked point: its x and y, and the trace's customdata for that point when it has one. */
+export type ChartPoint = { x: unknown; y: unknown; customdata?: unknown; curveNumber: number };
 
-function colorway(): string[] {
-  return CHART_TOKENS.map((name, i) => cssVar(name) || LIGHT_FALLBACK[i]);
-}
+type GraphDiv = HTMLDivElement & {
+  on?: (event: string, fn: (e: unknown) => void) => void;
+  removeAllListeners?: (event: string) => void;
+};
 
-// Plotly Express hard-codes its default palette into each trace; map it onto ours.
-const PLOTLY_DEFAULTS = ["#636efa", "#ef553b", "#00cc96", "#ab63fa", "#ffa15a", "#19d3f3", "#ff6692", "#b6e880"];
-
-function recolor<T>(value: T, colors: string[]): T {
-  if (typeof value === "string") {
-    const i = PLOTLY_DEFAULTS.indexOf(value.toLowerCase());
-    return (i === -1 ? value : colors[i % colors.length]) as T;
-  }
-  if (Array.isArray(value)) return value.map((v) => recolor(v, colors)) as T;
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, recolor(v, colors)])) as T;
-  }
-  return value;
-}
-
-function cssVar(name: string): string {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-}
-
-/** Renders a Plotly figure from the backend, restyled to match the app theme. */
-export function PlotlyChart({ figure, height = 320 }: { figure: PlotlyFigure; height?: number }) {
+/** Renders a Plotly figure from the backend, restyled to match the app theme. ``onPointClick`` makes points
+ * clickable; ``onSelectX`` reports a horizontal drag-selection (the figure sets dragmode "select") and null
+ * when it is cleared with a double-click. */
+export function PlotlyChart({
+  figure,
+  height = 320,
+  onPointClick,
+  onSelectX,
+}: {
+  figure: PlotlyFigure;
+  height?: number;
+  onPointClick?: (point: ChartPoint) => void;
+  onSelectX?: (range: [string, string] | null) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
+  // Handlers live in a ref so a new closure each render doesn't redraw the chart.
+  const handlers = useRef({ onPointClick, onSelectX });
+  useEffect(() => {
+    handlers.current = { onPointClick, onSelectX };
+  });
+  const clickable = onPointClick !== undefined;
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -84,12 +84,27 @@ export function PlotlyChart({ figure, height = 320 }: { figure: PlotlyFigure; he
           : undefined,
       };
       Promise.resolve(
-        api.react(el, recolor(figure.data, colors) as PlotlyTypes.Data[], layout as Partial<PlotlyTypes.Layout>, {
+        api.react(el, recolor(figure.data, colors) as PlotlyTypes.Data[], recolor(layout, colors) as Partial<PlotlyTypes.Layout>, {
           responsive: true,
           displaylogo: false,
           displayModeBar: false,
         }),
-      ).catch(fail);
+      )
+        .then(() => {
+          const gd = el as GraphDiv;
+          if (typeof gd.on !== "function") return;
+          for (const ev of ["plotly_click", "plotly_selected", "plotly_deselect"]) gd.removeAllListeners?.(ev);
+          gd.on("plotly_click", (e) => {
+            const p = (e as { points?: ChartPoint[] }).points?.[0];
+            if (p) handlers.current.onPointClick?.(p);
+          });
+          gd.on("plotly_selected", (e) => {
+            const x = (e as { range?: { x?: [unknown, unknown] } } | undefined)?.range?.x;
+            if (x) handlers.current.onSelectX?.([String(x[0]), String(x[1])]);
+          });
+          gd.on("plotly_deselect", () => handlers.current.onSelectX?.(null));
+        })
+        .catch(fail);
     };
     void loadPlotly().then(
       (loaded) => {
@@ -140,7 +155,12 @@ export function PlotlyChart({ figure, height = 320 }: { figure: PlotlyFigure; he
   return (
     <>
       {!ready && <Shimmer className="w-full rounded-none" style={{ height }} />}
-      <div ref={ref} className="w-full" style={{ minHeight: ready ? height : 0 }} />
+      <div
+        ref={ref}
+        // Clickable charts show a pointer over the plot area instead of Plotly's crosshair.
+        className={`w-full ${clickable ? "[&_.nsewdrag]:!cursor-pointer" : ""}`}
+        style={{ minHeight: ready ? height : 0 }}
+      />
     </>
   );
 }
