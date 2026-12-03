@@ -6,9 +6,10 @@ import asyncio
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, StringConstraints
 
+from adsci.app.public.visitor import owned_workspace, visitor_id
 from adsci.app.sessions import DEFAULT_NAME, MAX_NAME, SessionManager
 from adsci.app.store import WorkspaceRow
 
@@ -44,18 +45,18 @@ def _sessions(request: Request) -> SessionManager:
 
 @router.get("")
 async def list_workspaces(request: Request) -> dict[str, list[WorkspaceOut]]:
-    rows = await asyncio.to_thread(_sessions(request).ensure_default)
+    rows = await asyncio.to_thread(_sessions(request).ensure_default, visitor_id(request))
     return {"workspaces": [WorkspaceOut.of(r) for r in rows]}
 
 
 @router.post("")
 async def create_workspace(request: Request, body: NewWorkspace | None = None) -> WorkspaceOut:
     sessions = _sessions(request)
-    s = await asyncio.to_thread(sessions.create, (body or NewWorkspace()).name)
+    s = await asyncio.to_thread(sessions.create, (body or NewWorkspace()).name, visitor_id(request))
     return WorkspaceOut.of(sessions.row(s.id))
 
 
-@router.patch("/{wid}")
+@router.patch("/{wid}", dependencies=[Depends(owned_workspace)])
 async def patch_workspace(request: Request, wid: str, body: WorkspacePatch) -> WorkspaceOut:
     sessions = _sessions(request)
 
@@ -70,14 +71,14 @@ async def patch_workspace(request: Request, wid: str, body: WorkspacePatch) -> W
     return WorkspaceOut.of(await asyncio.to_thread(apply))
 
 
-@router.post("/{wid}/duplicate")
+@router.post("/{wid}/duplicate", dependencies=[Depends(owned_workspace)])
 async def duplicate_workspace(request: Request, wid: str) -> WorkspaceOut:
     sessions = _sessions(request)
     s = await asyncio.to_thread(sessions.duplicate, wid)
     return WorkspaceOut.of(sessions.row(s.id))
 
 
-@router.delete("/{wid}", status_code=204)
+@router.delete("/{wid}", status_code=204, dependencies=[Depends(owned_workspace)])
 async def delete_workspace(request: Request, wid: str) -> Response:
     request.app.state.briefings.cancel(wid)
     await asyncio.to_thread(_sessions(request).delete, wid)

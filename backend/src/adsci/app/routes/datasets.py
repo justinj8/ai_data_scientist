@@ -12,10 +12,11 @@ from collections.abc import Callable
 from typing import Annotated, Any
 
 import duckdb
-from fastapi import APIRouter, Body, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints, ValidationError
 
+from adsci.app.public.visitor import owned_workspace
 from adsci.app.routes.data import _data_changed
 from adsci.app.sessions import Session, datamap_pref
 from adsci.app.store import WorkspaceStore
@@ -26,7 +27,7 @@ from adsci.combine.snapshots import SnapshotError
 from adsci.combine.source import COMBINED_SOURCE
 from adsci.combine.suggest import Suggestion, SummarizeHint, suggest
 
-router = APIRouter(prefix="/api/workspaces/{wid}")
+router = APIRouter(prefix="/api/workspaces/{wid}", dependencies=[Depends(owned_workspace)])
 
 MAX_LAYOUT_CARDS = 2000
 NO_DATASET = "No combined dataset with that id."

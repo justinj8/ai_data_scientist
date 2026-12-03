@@ -51,12 +51,16 @@ CREATE TABLE IF NOT EXISTS snapshots(
 """
 
 
+_COLS = "id, name, created_at, updated_at, model_key, owner"
+
+
 class WorkspaceRow(BaseModel):
     id: str
     name: str
     created_at: datetime
     updated_at: datetime
     model_key: str | None = None
+    owner: str | None = None  # the visitor id in public mode; None in local mode
 
 
 def _split_dataset(raw: str) -> tuple[Any, dict]:
@@ -80,6 +84,8 @@ class WorkspaceStore:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.executescript(_SCHEMA)
+        if "owner" not in {r[1] for r in self._conn.execute("PRAGMA table_info(workspaces)")}:
+            self._conn.execute("ALTER TABLE workspaces ADD COLUMN owner TEXT")
         self._conn.commit()
 
     # -- helpers ---------------------------------------------------------------------------------
@@ -98,26 +104,38 @@ class WorkspaceStore:
 
     @staticmethod
     def _row(r: tuple) -> WorkspaceRow:
-        return WorkspaceRow(id=r[0], name=r[1], created_at=r[2], updated_at=r[3], model_key=r[4])
+        return WorkspaceRow(id=r[0], name=r[1], created_at=r[2], updated_at=r[3], model_key=r[4],
+                            owner=r[5])
 
     # -- workspaces ------------------------------------------------------------------------------
 
-    def list(self) -> list[WorkspaceRow]:
+    def list(self, owner: str | None = None) -> list[WorkspaceRow]:
+        """All workspaces, or only the ones this owner holds."""
+        where, params = ("WHERE owner = ?", (owner,)) if owner is not None else ("", ())
         rows = self._all(
-            "SELECT id, name, created_at, updated_at, model_key FROM workspaces ORDER BY updated_at DESC, rowid DESC"
+            f"SELECT {_COLS} FROM workspaces {where} ORDER BY updated_at DESC, rowid DESC", params
         )
         return [self._row(r) for r in rows]
 
-    def create(self, name: str, wid: str | None = None) -> WorkspaceRow:
+    def count_owned(self, owner: str) -> int:
+        return self._one("SELECT COUNT(*) FROM workspaces WHERE owner = ?", (owner,))[0]  # type: ignore[index]
+
+    def idle_since(self, cutoff: datetime) -> list[str]:
+        """Ids of workspaces last updated before the cutoff."""
+        rows = self._all("SELECT id FROM workspaces WHERE updated_at < ?", (cutoff.astimezone(UTC).isoformat(),))
+        return [r[0] for r in rows]
+
+    def create(self, name: str, wid: str | None = None, owner: str | None = None) -> WorkspaceRow:
         wid = wid or secrets.token_hex(8)
         now = _now()
-        self._run("INSERT INTO workspaces VALUES (?, ?, ?, ?, NULL)", (wid, name, now, now))
+        self._run(
+            "INSERT INTO workspaces(id, name, created_at, updated_at, model_key, owner) VALUES (?, ?, ?, ?, NULL, ?)",
+            (wid, name, now, now, owner),
+        )
         return self.get(wid)  # type: ignore[return-value]
 
     def get(self, wid: str) -> WorkspaceRow | None:
-        r = self._one(
-            "SELECT id, name, created_at, updated_at, model_key FROM workspaces WHERE id = ?", (wid,)
-        )
+        r = self._one(f"SELECT {_COLS} FROM workspaces WHERE id = ?", (wid,))
         return self._row(r) if r else None
 
     def update(self, wid: str, *, name: str | None = None, model_key: str | None = None) -> WorkspaceRow:

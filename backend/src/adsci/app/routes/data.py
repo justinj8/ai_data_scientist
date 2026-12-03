@@ -6,10 +6,11 @@ import re
 import shutil
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from adsci.app.public.visitor import owned_workspace
 from adsci.app.sessions import FILES_SOURCE, Session
 from adsci.combine.source import COMBINED_SOURCE
 from adsci.data.base import LoadReport, TableInfo
@@ -59,7 +60,7 @@ class NewConnection(BaseModel):
     config: ConnectionConfig
 
 
-@router.get("/workspaces/{wid}/schema")
+@router.get("/workspaces/{wid}/schema", dependencies=[Depends(owned_workspace)])
 def get_schema(request: Request, wid: str) -> dict[str, list[SourceOut | UnavailableSourceOut]]:
     s = _session(request, wid)
     out: list[SourceOut | UnavailableSourceOut] = []
@@ -70,7 +71,7 @@ def get_schema(request: Request, wid: str) -> dict[str, list[SourceOut | Unavail
     return {"sources": out}
 
 
-@router.post("/workspaces/{wid}/files")
+@router.post("/workspaces/{wid}/files", dependencies=[Depends(owned_workspace)])
 def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dict[str, list[LoadReport]]:
     s = _session(request, wid)
     name = re.sub(r"[^\w.\- ]", "_", file.filename or "upload")
@@ -111,7 +112,7 @@ def test_connection(request: Request, cfg: ConnectionConfig) -> dict[str, object
     return {"ok": True, "error": None}
 
 
-@router.post("/workspaces/{wid}/connections")
+@router.post("/workspaces/{wid}/connections", dependencies=[Depends(owned_workspace)])
 def add_connection(request: Request, wid: str, body: NewConnection) -> dict[str, object]:
     s = _session(request, wid)
     if body.name in RESERVED_NAMES:
@@ -136,7 +137,7 @@ def _and(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-@router.delete("/workspaces/{wid}/sources/{name}", status_code=204)
+@router.delete("/workspaces/{wid}/sources/{name}", status_code=204, dependencies=[Depends(owned_workspace)])
 def delete_source(request: Request, wid: str, name: str, force: bool = False) -> Response:
     """Remove a source. When combined datasets read it, answer 409 with their names unless ``force``; with
     ``force`` they stay, shown as broken ("Missing input: ..."), never deleted silently."""
@@ -168,7 +169,7 @@ def delete_source(request: Request, wid: str, name: str, force: bool = False) ->
     return Response(status_code=204)
 
 
-@router.post("/workspaces/{wid}/sources/{name}/reconnect")
+@router.post("/workspaces/{wid}/sources/{name}/reconnect", dependencies=[Depends(owned_workspace)])
 def reconnect_source(request: Request, wid: str, name: str, body: Reconnect | None = None) -> dict[str, object]:
     s = _session(request, wid)
     try:
@@ -182,7 +183,7 @@ def reconnect_source(request: Request, wid: str, name: str, body: Reconnect | No
     return {"name": name, "tables": tables}
 
 
-@router.post("/workspaces/{wid}/sources/{name}/refresh")
+@router.post("/workspaces/{wid}/sources/{name}/refresh", dependencies=[Depends(owned_workspace)])
 def refresh_source(request: Request, wid: str, name: str) -> dict[str, object]:
     """Read a source's tables and row counts again (database schemas are cached until this is called)."""
     s = _session(request, wid)
@@ -202,7 +203,7 @@ def refresh_source(request: Request, wid: str, name: str) -> dict[str, object]:
     return {"name": name, "tables": tables}
 
 
-@router.post("/workspaces/{wid}/samples/{dataset}")
+@router.post("/workspaces/{wid}/samples/{dataset}", dependencies=[Depends(owned_workspace)])
 def load_sample(request: Request, wid: str, dataset: str) -> dict[str, object]:
     if dataset != "retail":
         raise HTTPException(status_code=404, detail="Unknown sample dataset. Available: retail.")

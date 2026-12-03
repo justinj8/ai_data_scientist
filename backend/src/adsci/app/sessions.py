@@ -174,8 +174,8 @@ class SessionManager:
 
     # -- naming ----------------------------------------------------------------------------------
 
-    def _unique_name(self, name: str, exclude: str | None = None) -> str:
-        taken = {w.name for w in self.store.list() if w.id != exclude}
+    def _unique_name(self, name: str, exclude: str | None = None, owner: str | None = None) -> str:
+        taken = {w.name for w in self.store.list(owner) if w.id != exclude}
         if name not in taken:
             return name
         n = 2
@@ -280,22 +280,22 @@ class SessionManager:
 
     # -- lifecycle -------------------------------------------------------------------------------
 
-    def create(self, name: str = DEFAULT_NAME) -> Session:
+    def create(self, name: str = DEFAULT_NAME, owner: str | None = None) -> Session:
         with self._names:
-            row = self.store.create(self._unique_name(name))
+            row = self.store.create(self._unique_name(name, owner=owner), owner=owner)
         return self.get(row.id)
 
-    def ensure_default(self) -> list[WorkspaceRow]:
-        """All workspaces; a first launch seeds exactly one "My workspace"."""
+    def ensure_default(self, owner: str | None = None) -> list[WorkspaceRow]:
+        """All workspaces (an owner's own, in public mode); a first launch seeds exactly one "My workspace"."""
         with self._names:
-            if not self.store.list():
-                self.store.create(DEFAULT_NAME)
-        return self.store.list()
+            if not self.store.list(owner):
+                self.store.create(DEFAULT_NAME, owner=owner)
+        return self.store.list(owner)
 
     def rename(self, wid: str, name: str) -> WorkspaceRow:
         self.row(wid)
         with self._names:
-            row = self.store.update(wid, name=self._unique_name(name, exclude=wid))
+            row = self.store.update(wid, name=self._unique_name(name, exclude=wid, owner=self.row(wid).owner))
         with self._lock:
             if wid in self._sessions:
                 self._sessions[wid].name = row.name
@@ -338,7 +338,8 @@ class SessionManager:
         if FILES_SOURCE in src.sources:
             src.files.checkpoint()
         with self._names:
-            new = self.store.create(self._unique_name(f"{src.name[: MAX_NAME - 5]} copy"))
+            owner = self.row(wid).owner
+            new = self.store.create(self._unique_name(f"{src.name[: MAX_NAME - 5]} copy", owner=owner), owner=owner)
         try:
             shutil.copytree(src.dir, self._dir(new.id))
             self.store.copy_rows(src.id, new.id)

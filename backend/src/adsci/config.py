@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     # Host headers the API answers to; blocks DNS-rebinding attacks from web pages.
     allowed_hosts: list[str] = ["127.0.0.1", "localhost", "::1"]
+    public: bool = False  # public demo: per-visitor workspaces, caps and rate limits
+    cookie_secure: bool = True  # Secure flag on the visitor cookie; off only for plain-http tests
     port: int = 8000  # set in Docker; otherwise the OS keychain holds the key
 
 

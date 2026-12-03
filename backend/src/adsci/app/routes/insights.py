@@ -6,11 +6,12 @@ import asyncio
 import secrets
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlglot import exp
 
 from adsci.app.overview import build_overview
+from adsci.app.public.visitor import owned_workspace
 from adsci.exports.notebook import build_notebook
 from adsci.exports.report import build_report
 from adsci.tools.base import UIBlock
@@ -54,7 +55,7 @@ def _save(request: Request, s) -> None:
     request.app.state.sessions.save_insights(s)
 
 
-@router.get("/workspaces/{wid}/overview")
+@router.get("/workspaces/{wid}/overview", dependencies=[Depends(owned_workspace)])
 async def overview(request: Request, wid: str, source: str, table: str) -> dict:
     s = await asyncio.to_thread(_session, request, wid)
     try:
@@ -70,13 +71,13 @@ async def overview(request: Request, wid: str, source: str, table: str) -> dict:
     return out
 
 
-@router.get("/workspaces/{wid}/insights")
+@router.get("/workspaces/{wid}/insights", dependencies=[Depends(owned_workspace)])
 def list_insights(request: Request, wid: str) -> dict:
     s = _session(request, wid)
     return {"insights": [i.model_dump(mode="json") for i in sorted(s.insights, key=lambda i: i.order)]}
 
 
-@router.post("/workspaces/{wid}/insights")
+@router.post("/workspaces/{wid}/insights", dependencies=[Depends(owned_workspace)])
 def add_insight(request: Request, wid: str, body: NewInsight) -> dict:
     s = _session(request, wid)
     ins = Insight(**body.model_dump(), order=len(s.insights))
@@ -85,7 +86,7 @@ def add_insight(request: Request, wid: str, body: NewInsight) -> dict:
     return ins.model_dump(mode="json")
 
 
-@router.put("/workspaces/{wid}/insights/order", status_code=204)
+@router.put("/workspaces/{wid}/insights/order", status_code=204, dependencies=[Depends(owned_workspace)])
 def reorder_insights(request: Request, wid: str, body: InsightOrder) -> Response:
     s = _session(request, wid)
     by_id = {i.id: i for i in s.insights}
@@ -97,7 +98,7 @@ def reorder_insights(request: Request, wid: str, body: InsightOrder) -> Response
     return Response(status_code=204)
 
 
-@router.patch("/workspaces/{wid}/insights/{iid}")
+@router.patch("/workspaces/{wid}/insights/{iid}", dependencies=[Depends(owned_workspace)])
 def patch_insight(request: Request, wid: str, iid: str, body: InsightPatch) -> dict:
     s = _session(request, wid)
     items = sorted(s.insights, key=lambda i: i.order)
@@ -117,7 +118,7 @@ def patch_insight(request: Request, wid: str, iid: str, body: InsightPatch) -> d
     return ins.model_dump(mode="json")
 
 
-@router.delete("/workspaces/{wid}/insights/{iid}", status_code=204)
+@router.delete("/workspaces/{wid}/insights/{iid}", status_code=204, dependencies=[Depends(owned_workspace)])
 def delete_insight(request: Request, wid: str, iid: str) -> Response:
     s = _session(request, wid)
     before = len(s.insights)
@@ -130,19 +131,19 @@ def delete_insight(request: Request, wid: str, iid: str) -> Response:
     return Response(status_code=204)
 
 
-@router.get("/workspaces/{wid}/questions")
+@router.get("/workspaces/{wid}/questions", dependencies=[Depends(owned_workspace)])
 def questions(request: Request, wid: str) -> dict:
     return {"questions": [q.model_dump(mode="json") for q in _session(request, wid).questions]}
 
 
-@router.get("/workspaces/{wid}/export/notebook")
+@router.get("/workspaces/{wid}/export/notebook", dependencies=[Depends(owned_workspace)])
 def export_notebook(request: Request, wid: str) -> Response:
     s = _session(request, wid)
     return Response(build_notebook(s), media_type="application/x-ipynb+json",
                     headers={"Content-Disposition": 'attachment; filename="ai-data-scientist-analysis.ipynb"'})
 
 
-@router.get("/workspaces/{wid}/export/report")
+@router.get("/workspaces/{wid}/export/report", dependencies=[Depends(owned_workspace)])
 def export_report(request: Request, wid: str) -> Response:
     return Response(build_report(_session(request, wid)), media_type="text/markdown; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="ai-data-scientist-report.md"'})

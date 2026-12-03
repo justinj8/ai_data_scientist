@@ -15,6 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from adsci.agent.orchestrator import Orchestrator
 from adsci.agent.verifier import Verifier
 from adsci.app.boundary import SandboxBoundaryMiddleware
+from adsci.app.public.visitor import VisitorMiddleware
 from adsci.app.routes import (
     auth,
     briefing,
@@ -71,6 +72,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings.kernel_users:
         # Sandboxed kernels (Docker) must not reach the control API through localhost.
         app.add_middleware(SandboxBoundaryMiddleware)
+    if settings.public:
+        app.add_middleware(VisitorMiddleware, secret=load_store_key(settings), secure=settings.cookie_secure)
     app.state.store = workspace_store
     app.state.sessions = sessions
     store = CredentialStore(settings.data_dir / "credentials.enc", load_store_key(settings))
@@ -87,6 +90,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/config")
+    def config() -> dict[str, bool]:
+        return {"public": settings.public}
 
     app.include_router(workspaces.router)
     app.include_router(data.router)

@@ -3,7 +3,10 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
+from adsci.app.main import create_app
+from adsci.config import Settings
 from adsci.llm.fake import FakeAdapter
 from adsci.llm.types import ModelInfo, TextDelta, ToolCallEvent, ToolCallPart, TurnEnd, Usage
 
@@ -54,3 +57,12 @@ def live_app_with_slow_fake(live_app):
     app.state.models.resolve = resolve
     wid = httpx.post(f"{base}/api/workspaces", json={"name": "Slow"}).json()["id"]
     return app, base, wid
+
+
+@pytest.fixture
+def public_client(tmp_path):
+    """Two visitors (separate cookie jars) of one public app. TestClient speaks plain http, so no Secure cookie."""
+    settings = Settings(data_dir=tmp_path / "pub", secret_key_file=tmp_path / "pub.key", public=True, cookie_secure=False)
+    app = create_app(settings)
+    with TestClient(app) as a:  # the lifespan runs once, on this client
+        yield a, TestClient(app)

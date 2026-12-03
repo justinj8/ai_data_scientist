@@ -6,12 +6,13 @@ import asyncio
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
 from sse_starlette.sse import EventSourceResponse
 from starlette.background import BackgroundTask
 
 from adsci.agent.events import DoneEvent, ErrorEvent
+from adsci.app.public.visitor import owned_workspace
 from adsci.llm.base import ProviderError
 
 router = APIRouter(prefix="/api")
@@ -24,7 +25,7 @@ class AskBody(BaseModel):
     model: str | None = None  # "opus" | "sonnet" | "gpt" | "grok" | a model id; default: opus
 
 
-@router.post("/workspaces/{wid}/ask")
+@router.post("/workspaces/{wid}/ask", dependencies=[Depends(owned_workspace)])
 async def ask(request: Request, wid: str, body: AskBody) -> EventSourceResponse:
     sessions = request.app.state.sessions
     session = await asyncio.to_thread(sessions.get, wid)
