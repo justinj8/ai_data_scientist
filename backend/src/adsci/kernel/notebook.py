@@ -33,11 +33,13 @@ def _nb_outputs(outputs: list[Output]) -> list:
 class NotebookRecorder:
     """Accumulates cells. Connection credentials never appear: sources are referenced by name."""
 
-    def __init__(self, session_id: str, base_url: str, token: str, sources: list[str] | None = None) -> None:
+    def __init__(self, session_id: str, base_url: str, token: str, sources: list[str] | None = None,
+                 notes: list[str] | None = None) -> None:
         self.session_id = session_id
         self.base_url = base_url
         self.token = token
         self.sources = list(sources or [])
+        self.notes = list(notes or [])  # comment lines for the setup cell (when snapshots were taken)
         self.cells: list = []
 
     def add_markdown(self, text: str) -> None:
@@ -61,6 +63,8 @@ class NotebookRecorder:
             f'sql = make_sql_client("{self.base_url}", session_id="{self.session_id}", token="{self.token}")\n'
             "setup_display()"
         )
+        if self.notes:
+            setup += "\n" + "\n".join(f"# {n}" for n in self.notes)
         nb = new_notebook(
             cells=[
                 new_markdown_cell(

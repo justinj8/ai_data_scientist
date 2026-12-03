@@ -142,3 +142,17 @@ def test_empty_and_degenerate_inputs():
 def test_models_are_typed(orders, targets):
     s, hint = suggest(orders, targets)
     assert isinstance(s[0], Suggestion) and isinstance(hint, SummarizeHint) and s[0].reason
+
+
+def test_suggestions_type_columns_the_way_the_catalog_does():
+    """The sheet validates against the catalog's types, so a suggestion must use them too, or accepting it is refused."""
+    left = pd.DataFrame({"order_date": ["2025-01-05", "2025-01-20", "2025-02-07", "2025-02-11"] * 3,
+                         "zip": [10115, 10117, 10119, 10178] * 3, "units": [1, 2, 3, 4] * 3})
+    right = pd.DataFrame({"month": ["2025-01", "2025-02"], "target": [10, 20]})
+    ltypes = {"order_date": "date", "zip": "text", "units": "number"}  # a TEXT date column; a VARCHAR zip read as ints
+    rtypes = {"month": "text", "target": "number"}
+    s, hint = suggest(left, right, ltypes, rtypes)
+    assert (s[0].left, s[0].right, s[0].left_bucket) == ("order_date", "month", "month")
+    assert hint is not None and {m.column for m in hint.measures} == {"units"}  # never sums the text zip
+    _, untyped = suggest(left.assign(order_date=pd.to_datetime(left.order_date)), right)
+    assert "zip" in {m.column for m in untyped.measures}  # what the sample alone would have proposed

@@ -481,3 +481,75 @@ def test_tsql_samples_shuffle_per_row(client, wid_with_dataset):
     finally:
         src.dialect = "sqlite"
     assert "ORDER BY NEWID()" in seen[0] and "RAND()" not in seen[0]
+
+
+# --- column types, breaking edits, sources coming back (final review I1, I2, M1, M8) ------------------------------
+
+
+def test_column_types_route_uses_the_recipe_catalog(client, wid_with_sample_and_workbook):
+    wid = wid_with_sample_and_workbook
+    dtype = {c["name"]: c["dtype"] for t in _sources(client, wid)[DB]["tables"] if t["name"] == "orders" for c in t["columns"]}
+    assert dtype["order_date"].upper() == "TEXT"
+    r = client.post(f"/api/workspaces/{wid}/datasets/columns", json={"ref": ORDERS})
+    assert r.status_code == 200, r.text
+    cols = {c["name"]: c["type"] for c in r.json()["columns"]}
+    assert cols["order_date"] == "date" and list(cols) == list(dtype)
+    r = client.post(f"/api/workspaces/{wid}/datasets/columns", json={"ref": {"source": DB, "table": "ghost"}})
+    assert r.status_code == 422 and r.json()["detail"] == ["Missing input: ghost"]
+
+
+def test_breaking_edit_needs_confirm(client, wid_with_dataset):
+    wid, d = wid_with_dataset
+    reader = {"name": "big months", "kind": "stack", "inputs": [
+        {"ref": {"dataset": d["id"]}, "filter": [{"column": "revenue", "op": ">", "value": 0}]}, {"ref": TARGETS}]}
+    _create(client, wid, reader)
+    mean = {**RECIPE_ORDERS_SUMMED_JOIN_TARGETS, "inputs": [
+        {**RECIPE_ORDERS_SUMMED_JOIN_TARGETS["inputs"][0], "summarize": {
+            "by": [{"column": "order_date", "bucket": "month"}, {"column": "region"}],
+            "measures": [{"column": "revenue", "agg": "mean"}]}},
+        RECIPE_ORDERS_SUMMED_JOIN_TARGETS["inputs"][1]]}
+    p = client.post(f"/api/workspaces/{wid}/datasets/preview?id={d['id']}", json=mean).json()
+    assert (p["removed_columns"], p["added_columns"], p["breaks"]) == (["revenue"], ["revenue_mean"], ["big months"])
+    r = client.put(f"/api/workspaces/{wid}/datasets/{d['id']}", json=mean)
+    assert r.status_code == 409
+    assert r.json() == {"detail": '"big months" reads revenue, which this edit removes. Save anyway to leave it Broken.',
+                        "breaks": ["big months"], "removed_columns": ["revenue"]}
+    r = client.put(f"/api/workspaces/{wid}/datasets/{d['id']}?confirm_breaking=true", json=mean)
+    assert r.status_code == 200, r.text
+    out = {x["name"]: (x["status"], x["problem"]) for x in _datasets(client, wid)}
+    assert out["big months"] == ("broken", "Missing column revenue from orders + targets.")
+
+
+def test_source_added_again_brings_its_datasets_back(client, wid_with_dataset):
+    wid, d = wid_with_dataset
+    path = client.app.state.sessions.get(wid).sources[DB].cfg.database
+    assert client.delete(f"/api/workspaces/{wid}/sources/{DB}?force=true").status_code == 204
+    assert _datasets(client, wid)[0]["status"] == "broken"
+    body = {"name": DB, "config": {"engine": "sqlite", "database": path}}
+    assert client.post(f"/api/workspaces/{wid}/connections", json=body).status_code == 200
+    [out] = _datasets(client, wid)
+    assert (out["status"], out["rows"]) == ("ok", 48)
+    assert {t["name"] for t in _sources(client, wid)["combined"]["tables"]} == {SLUG}
+
+
+def test_reupload_recounts_datasets(client, wid_with_sample_and_workbook):
+    wid = wid_with_sample_and_workbook
+    upload = lambda df: client.post(f"/api/workspaces/{wid}/files",  # noqa: E731
+                                    files={"file": ("sales.csv", df.to_csv(index=False).encode())})
+    assert upload(pd.DataFrame({"region": ["West", "East"], "units": [1, 2]})).status_code == 200
+    sales = {"source": "files", "table": "sales"}
+    _create(client, wid, {"name": "sales twice", "kind": "stack", "inputs": [{"ref": sales}, {"ref": sales}]})
+    assert upload(pd.DataFrame({"region": ["West"] * 4, "units": range(4)})).status_code == 200
+    assert [x["rows"] for x in _datasets(client, wid)] == [8]
+    assert {t["name"]: t["row_count"] for t in _sources(client, wid)["combined"]["tables"]} == {"sales_twice": 8}
+
+
+def test_notebook_setup_notes_snapshot_times(client, wid_with_dataset):
+    import nbformat
+
+    wid, d = wid_with_dataset
+    nb = nbformat.reads(client.get(f"/api/workspaces/{wid}/export/notebook").text, as_version=4)
+    setup = nb.cells[1].source
+    taken = datetime.fromisoformat(d["snapshots"][0]["taken_at"]).strftime("%Y-%m-%d %H:%M UTC")
+    assert f'# combined."{SLUG}" (orders + targets) reads a database snapshot taken {taken}.' in setup
+    assert "Refresh them in the app for newer data." in setup

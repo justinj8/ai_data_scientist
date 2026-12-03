@@ -13,13 +13,14 @@ from typing import Annotated, Any
 
 import duckdb
 from fastapi import APIRouter, Body, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints, ValidationError
 
 from adsci.app.routes.data import _data_changed
 from adsci.app.sessions import Session, datamap_pref
 from adsci.combine.datamap import DataMap, build_datamap
 from adsci.combine.recipe import Recipe, Ref
-from adsci.combine.service import CombineService, DatasetOut, PreviewOut, RecipeError
+from adsci.combine.service import BreakingEdit, CombineService, DatasetOut, PreviewOut, RecipeError
 from adsci.combine.snapshots import SnapshotError
 from adsci.combine.suggest import Suggestion, SummarizeHint, suggest
 
@@ -39,6 +40,21 @@ class SuggestIn(BaseModel):
 
     left: Ref
     right: Ref
+
+
+class ColumnsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref: Ref
+
+
+class ColumnType(BaseModel):
+    name: str
+    type: str  # number | text | date | bool
+
+
+class ColumnsOut(BaseModel):
+    columns: list[ColumnType]
 
 
 class SuggestOut(BaseModel):
@@ -141,17 +157,35 @@ async def suggest_keys(request: Request, wid: str, body: Annotated[Any, Body()])
     svc = _svc(s)
 
     def run() -> tuple[list[Suggestion], SummarizeHint | None]:
-        return suggest(svc.sample(refs.left), svc.sample(refs.right))
+        # typed like the recipe catalog, so accepting a suggestion is never refused for a column's type
+        return suggest(svc.sample(refs.left), svc.sample(refs.right),
+                       svc.column_types(refs.left), svc.column_types(refs.right))
 
     suggestions, hint = await _call(run)
     return SuggestOut(suggestions=suggestions, summarize=hint)
 
 
-@router.put("/datasets/{dataset_id}")
-async def update_dataset(request: Request, wid: str, dataset_id: str, body: Annotated[Any, Body()]) -> DatasetOut:
+@router.post("/datasets/columns")
+async def column_types(request: Request, wid: str, body: Annotated[Any, Body()]) -> ColumnsOut:
+    """A table's or dataset's columns typed as recipes see them (a database's ISO text dates are dates): what the
+    combine UI offers filters, buckets and measures for."""
+    ref = _parse(ColumnsIn, body).ref
+    s = await _session(request, wid)
+    types = await _call(_svc(s).column_types, ref)
+    return ColumnsOut(columns=[ColumnType(name=c, type=t) for c, t in types.items()])
+
+
+@router.put("/datasets/{dataset_id}", response_model=None)
+async def update_dataset(request: Request, wid: str, dataset_id: str, body: Annotated[Any, Body()],
+                         confirm_breaking: bool = False) -> DatasetOut | JSONResponse:
+    """Save an edit. One that removes columns other datasets read answers 409 with those datasets (``breaks``) and
+    the columns (``removed_columns``) unless ``confirm_breaking``; then they show as Broken."""
     recipe = _parse(Recipe, body)
     s = await _session(request, wid)
-    out = await _call(_svc(s).update, dataset_id, recipe, dataset_id=dataset_id)
+    try:
+        out = await _call(_svc(s).update, dataset_id, recipe, confirm_breaking, dataset_id=dataset_id)
+    except BreakingEdit as e:
+        return JSONResponse(status_code=409, content={"detail": str(e), "breaks": e.names, "removed_columns": e.columns})
     _data_changed(request, s)
     return out
 

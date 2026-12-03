@@ -35,6 +35,7 @@ from adsci.combine.recipe import (
     Ref,
     TableRef,
     _measure_name,
+    columns_read,
     dataset_slug,
     output_types,
     validate_recipe,
@@ -90,6 +91,11 @@ class PreviewOut(BaseModel):
     match: MatchStats | None
     warnings: list[str]
     estimated_rows: int
+    # Editing a saved dataset: the output columns the edit removes and adds, and the datasets it would break (they
+    # name a removed column). Saving such an edit needs ``confirm_breaking``.
+    removed_columns: list[str] = []
+    added_columns: list[str] = []
+    breaks: list[str] = []
 
 
 class DatasetOut(BaseModel):
@@ -110,6 +116,22 @@ class RecipeError(ValueError):
     def __init__(self, messages: list[str]) -> None:
         super().__init__(" ".join(messages))
         self.messages = messages
+
+
+class BreakingEdit(Exception):
+    """An edit that removes columns other datasets read; saving it needs ``confirm_breaking``."""
+
+    def __init__(self, names: list[str], columns: list[str]) -> None:
+        self.names = names  # the datasets that would break, by name
+        self.columns = columns  # the output columns the edit removes
+        super().__init__(breaking_message(names, columns))
+
+
+def breaking_message(names: list[str], columns: list[str]) -> str:
+    quoted = _and([f'"{n}"' for n in names])
+    cols = _and(columns)
+    verb = "reads" if len(names) == 1 else "read"
+    return f"{quoted} {verb} {cols}, which this edit removes. Save anyway to leave {'it' if len(names) == 1 else 'them'} Broken."
 
 
 def explosion_message(n: int, both: bool = True) -> str:
@@ -198,6 +220,26 @@ def _rel(expr: exp.Expression, alias: str) -> exp.Expression:
         t.set("alias", exp.TableAlias(this=exp.to_identifier(alias)))
         return t
     return exp.Subquery(this=expr.copy(), alias=exp.TableAlias(this=exp.to_identifier(alias)))
+
+
+def _table_inputs(datasets: dict[str, _Dataset], d: _Dataset) -> list[tuple[_Dataset, int]]:
+    """The table inputs ``d`` reads, directly or through the datasets it reads, as (owning dataset, input index);
+    each distinct input once. A chained dataset's snapshots are its upstream datasets' snapshots."""
+    out: list[tuple[_Dataset, int]] = []
+    seen: set[str] = set()
+
+    def walk(x: _Dataset, path: frozenset[str]) -> None:
+        for i, inp in enumerate(x.recipe.inputs):
+            if isinstance(inp.ref, DatasetRef):
+                dep = datasets.get(inp.ref.dataset)
+                if dep is not None and dep.id not in path:
+                    walk(dep, path | {dep.id})
+            elif (k := inp.model_dump_json()) not in seen:
+                seen.add(k)
+                out.append((x, i))
+
+    walk(d, frozenset({d.id}))
+    return out
 
 
 def _jsonable(df) -> list[list[Any]]:
@@ -355,7 +397,7 @@ class _Ctx:
         problem, partial = self.input_problem(d)
         if problem is None:
             if d.slug not in self.views():
-                problem = self.svc.build_errors.get(d.id) or "Refresh to rebuild this dataset."
+                problem = self.svc.build_errors.get(d.id) or "Edit and save this dataset to rebuild it."
             else:
                 try:
                     self.svc.session.files.execute(f"SELECT * FROM {_view(d.slug).sql('duckdb')} LIMIT 0")
@@ -680,8 +722,9 @@ class CombineService:
     def _out(self, ctx: _Ctx, d: _Dataset) -> DatasetOut:
         status, problem = ctx.status(d)
         snaps: list[SnapshotInfo] = []
-        for inp in d.recipe.inputs:
-            if isinstance(inp.ref, TableRef) and not self.is_file_ref(inp.ref) and self.has_files():
+        for owner, i in _table_inputs(ctx.datasets, d) if self.has_files() else []:
+            inp = owner.recipe.inputs[i]
+            if isinstance(inp.ref, TableRef) and not self.is_file_ref(inp.ref):
                 info = self.snapshots.info(snapshot_key(inp.ref.source, inp))
                 if info is not None:
                     error = self._refresh_errors.get(info.key)
@@ -775,14 +818,45 @@ class CombineService:
             if d.slug not in built:
                 continue  # no view: broken or not built yet, so the agent can't query it
             line = f"{d.name}: {recipe_summary(d.recipe, ctx.catalog.label)}"
-            taken = [str(info["taken_at"]) for inp in d.recipe.inputs if isinstance(inp.ref, TableRef)
-                     and (info := snaps.get(snapshot_key(inp.ref.source, inp))) is not None]
+            taken = self._taken(ctx, snaps, d)
             if taken:
-                line += f"; snapshot {_stamp(min(datetime.fromisoformat(x) for x in taken))}"
+                line += f"; snapshot {_stamp(taken)}"
             if cut(d):
                 line += "; partial (a database input was cut at the row cap, so totals are incomplete)"
             out[d.slug] = line
         return out
+
+    @staticmethod
+    def _taken(ctx: _Ctx, snaps: dict[str, dict], d: _Dataset) -> datetime | None:
+        """When the oldest database snapshot ``d`` reads (directly or through other datasets) was taken."""
+        taken: list[datetime] = []
+        for owner, i in _table_inputs(ctx.datasets, d):
+            inp = owner.recipe.inputs[i]
+            info = snaps.get(snapshot_key(inp.ref.source, inp)) if isinstance(inp.ref, TableRef) else None
+            if info is not None:
+                taken.append(datetime.fromisoformat(str(info["taken_at"])))
+        return min(taken) if taken else None
+
+    def snapshot_times(self) -> dict[str, datetime]:
+        """View name -> when the oldest database snapshot it reads was taken, for datasets that read one. Store reads
+        only, like ``describe``."""
+        rows = self.store.datasets(self.wid)
+        if not rows:
+            return {}
+        snaps = self.store.snapshots(self.wid)
+        ctx = self._ctx()
+        return {d.slug: t for d in ctx.datasets.values() if (t := self._taken(ctx, snaps, d)) is not None}
+
+    def column_types(self, ref: Ref) -> dict[str, str]:
+        """Column -> ``number|text|date|bool`` of a table or dataset, in table order, as recipes are validated
+        against them (a database's ISO text dates are dates). The combine UI types its controls from this. Raises
+        RecipeError when the input isn't known."""
+        ctx = self._ctx()
+        types = ctx.catalog.columns(ref)
+        if types is None:
+            reason = isinstance(ref, TableRef) and self.session.unavailable.get(ref.source)
+            raise RecipeError([reason or f"Missing input: {ctx.catalog.label(ref)}"])
+        return dict(types)
 
     def stored_types(self, ref: TableRef) -> dict[str, str] | None:
         """The column types recorded for ``ref`` when a dataset last read it (for a source that is unavailable)."""
@@ -841,18 +915,67 @@ class CombineService:
                     exp.select("*").from_(_rel(body, "p")).limit(PREVIEW_ROWS).sql("duckdb"))
             except duckdb.Error as e:
                 raise _combine_error(e) from None
-            return PreviewOut(columns=[str(c) for c in df.columns], rows=_jsonable(df), row_count=total, match=match,
-                              warnings=warnings, estimated_rows=total)
+            columns = [str(c) for c in df.columns]
+            old = ctx.datasets.get(id) if id is not None else None
+            removed, added, breaks = self._column_change(ctx, old, columns)
+            return PreviewOut(columns=columns, rows=_jsonable(df), row_count=total, match=match, warnings=warnings,
+                              estimated_rows=total, removed_columns=removed, added_columns=added,
+                              breaks=[d.name for d in breaks])
+
+    # -- column changes -------------------------------------------------------------------------------------
+
+    def _column_change(self, ctx: _Ctx, old: _Dataset | None, after: list[str],
+                       ) -> tuple[list[str], list[str], list[_Dataset]]:
+        """What an edit of ``old`` does to its output columns (now ``after``): (removed, added, the datasets that
+        would break). Nothing for a new dataset, or one whose view isn't built (its columns are unknown)."""
+        before = ctx.views().get(old.slug) if old is not None else None
+        if old is None or before is None:
+            return [], [], []
+        removed = [c for c in before if c not in after]
+        added = [c for c in after if c not in before]
+        return removed, added, self._breaking(ctx, old.id, set(removed)) if removed else []
+
+    @staticmethod
+    def _breaking(ctx: _Ctx, did: str, removed: set[str]) -> list[_Dataset]:
+        """The datasets that would break if dataset ``did`` lost the columns ``removed``: those naming a lost column
+        of an input (in a filter, summary or join key), then everything built on them. A reader that names none
+        is rebuilt without the column, so it passes the loss on to its own readers (when it doesn't summarize)."""
+        lost: dict[str, set[str]] = {did: removed}
+        broken: list[_Dataset] = []
+        for d in ctx.readers({did}):
+            hit, passed = False, set()
+            for i, inp in enumerate(d.recipe.inputs):
+                if not isinstance(inp.ref, DatasetRef):
+                    continue
+                dep = inp.ref.dataset
+                if any(b.id == dep for b in broken):
+                    hit = True
+                elif dep in lost:
+                    if columns_read(d.recipe, i) & lost[dep]:
+                        hit = True
+                    elif inp.summarize is None:
+                        passed |= lost[dep]
+            if hit:
+                broken.append(d)
+            elif passed:
+                lost[d.id] = passed
+        return broken
+
+    def _columns(self, body: exp.Expression) -> list[str]:
+        return [str(r[0]) for r in self.session.files.execute(
+            f"DESCRIBE {exp.select('*').from_(_rel(body, 'p')).sql('duckdb')}")]
 
     # -- public: write --------------------------------------------------------------------------------------
 
     def create(self, recipe: Recipe) -> DatasetOut:
         return self._save(None, recipe)
 
-    def update(self, id: str, recipe: Recipe) -> DatasetOut:  # noqa: A002
-        return self._save(id, recipe)
+    def update(self, id: str, recipe: Recipe, confirm_breaking: bool = False) -> DatasetOut:  # noqa: A002
+        """Save an edit. One that removes columns other datasets read raises BreakingEdit (nothing is saved) unless
+        ``confirm_breaking``; then those datasets show as Broken, saying which column is missing."""
+        return self._save(id, recipe, confirm_breaking)
 
-    def _save(self, id: str | None, recipe: Recipe) -> DatasetOut:  # noqa: A002
+    def _save(self, id: str | None, recipe: Recipe, confirm_breaking: bool = False) -> DatasetOut:  # noqa: A002
         with self._lock:
             old = None
             if id is not None:
@@ -865,6 +988,10 @@ class CombineService:
                     m = self._match(recipe, sides)
                     if m.total > EXPLOSION_LIMIT:
                         raise RecipeError([explosion_message(m.total, m.both_repeat)])
+                if old is not None and not confirm_breaking:
+                    removed, _, broken = self._column_change(ctx, old, self._columns(self._body(recipe, sides)))
+                    if broken:
+                        raise BreakingEdit([d.name for d in broken], removed)
                 sides = self._sides(ctx, recipe, col_types, preview=False)  # promotes every database input to snap
                 slug = dataset_slug(recipe.name)
                 self._create_view(slug, recipe, sides)
@@ -912,9 +1039,9 @@ class CombineService:
             targets = [ctx.datasets[id]] if id is not None else list(ctx.datasets.values())
             self._db_types.clear()
             done: set[str] = set()
-            for d in targets:
-                col_types = self._stored_col_types(ctx, d)
-                for inp, ct in zip(d.recipe.inputs, col_types, strict=True):
+            for d in targets:  # a chained dataset refreshes the snapshots of the datasets it is built on
+                for owner, i in _table_inputs(ctx.datasets, d):
+                    inp = owner.recipe.inputs[i]
                     ref = inp.ref
                     if not isinstance(ref, TableRef) or self.is_file_ref(ref):
                         continue
@@ -922,7 +1049,7 @@ class CombineService:
                     if key in done:
                         continue
                     done.add(key)
-                    self._refresh_one(key, ref, inp, ct)
+                    self._refresh_one(key, ref, inp, self._stored_col_types(ctx, owner)[i])
             ctx = self._ctx()
             ids = {d.id for d in targets}
             ids |= {d.id for d in ctx.datasets.values()  # other datasets reading a snapshot that just changed
@@ -985,6 +1112,22 @@ class CombineService:
             self._set_counts(self._ctx())
             return [d.name for d in users]
 
+    def source_changed(self, source: str) -> None:
+        """After ``source`` is added again, reconnected or re-read, or (``files``) gets an upload: rebuild the
+        datasets that read it, directly or not, from their kept snapshots (nothing is pulled while a snapshot is
+        there). A dataset broken when the source went comes back, and row counts match the tables again."""
+        if not self.store.datasets(self.wid) or not self.has_files():
+            return
+        with self._lock:
+            self._db_types = {k: v for k, v in self._db_types.items() if k[0] != source}  # read the types again
+            ctx = self._ctx()
+            ids = {d.id for d in self._users(ctx, source)}
+            if ids:
+                self._rebuild(ctx, [d for d in ctx.ordered() if d.id in ids])
+                ctx = self._ctx()
+            self._register_source()
+            self._set_counts(ctx)
+
     def gc(self) -> None:
         """Drop the saved snapshots no dataset reads (after Duplicate, for example)."""
         with self._lock:
@@ -1019,6 +1162,11 @@ class CombineService:
             if problem:
                 self._drop_view(d.slug)
                 continue
+            problem = self._unbuildable(ctx, d)
+            if problem:
+                self.build_errors[d.id] = problem
+                self._drop_view(d.slug)
+                continue
             try:
                 sides = self._sides(ctx, d.recipe, self._stored_col_types(ctx, d), preview=False)
                 self._create_view(d.slug, d.recipe, sides)
@@ -1031,6 +1179,25 @@ class CombineService:
             self.build_errors.pop(d.id, None)
             if rows != d.meta.get("rows"):
                 self.store.set_dataset_meta(self.wid, d.id, {**d.meta, "rows": rows})
+
+    def _unbuildable(self, ctx: _Ctx, d: _Dataset) -> str | None:
+        """Why ``d`` can't be built from its dataset and file inputs as they are now, or None: an input dataset that
+        is broken, or a column the recipe names that an input no longer has (after an edit or a new upload)."""
+        for i, inp in enumerate(d.recipe.inputs):
+            ref = inp.ref
+            if isinstance(ref, DatasetRef):
+                dep = ctx.datasets[ref.dataset]  # input_problem has checked it exists
+                cols, label = ctx.views().get(dep.slug), dep.name
+                if cols is None:
+                    return f"Reads {dep.name}, which is broken."
+            elif self.is_file_ref(ref):
+                cols, label = ctx.file_tables().get(ref.table), ref.table
+            else:
+                continue  # a snapshot holds the columns it was pulled with
+            missing = sorted(columns_read(d.recipe, i) - set(cols or {}))
+            if cols is not None and missing:
+                return f"Missing {'column' if len(missing) == 1 else 'columns'} {_and(missing)} from {label}."
+        return None
 
     def _gc(self, ctx: _Ctx) -> None:
         """Drop unreferenced saved snapshots. Called with the workspace lock held, so ``referenced`` can't miss

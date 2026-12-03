@@ -13,6 +13,9 @@ A candidate pair scores 0..1 as a weighted sum of five components:
               on either side (overlap measured on the bucketed dates)
 
 Overlap between differently named columns is discounted, because small integer ids and common dates coincide by chance.
+
+Column types come from the recipe catalog when given (the types recipes are validated against), so accepting a
+suggestion can't be refused for a type the sample alone would have guessed differently.
 """
 
 from __future__ import annotations
@@ -97,13 +100,21 @@ def _as_text(s: pd.Series, ctype: str) -> pd.Series:
     return s.astype(str).str.strip()
 
 
-def _candidates(df: pd.DataFrame) -> list[_Col]:
+Types = dict[str, str] | None
+
+
+def _type(df: pd.DataFrame, name: object, types: Types) -> str:
+    """A column's recipe type: the catalog's when known, else read from the sample."""
+    return (types or {}).get(str(name)) or recipe_type(df[name])
+
+
+def _candidates(df: pd.DataFrame, types: Types) -> list[_Col]:
     out: list[_Col] = []
     for name in df.columns:
         s = df[name]
         if isinstance(s, pd.DataFrame) or s.notna().sum() == 0:
             continue
-        ctype = recipe_type(s)
+        ctype = _type(df, name, types)
         if ctype == "bool":
             continue
         if ctype == "number" and pd.api.types.is_float_dtype(s) and not (s.dropna() % 1 == 0).all():
@@ -265,7 +276,8 @@ def _measure(col: pd.Series) -> Measure:
     return Measure(column=str(col.name), agg="sum" if is_additive(str(col.name)) and not fraction else "mean")
 
 
-def _hint(keys: list[Suggestion], left: pd.DataFrame, right: pd.DataFrame) -> SummarizeHint | None:
+def _hint(keys: list[Suggestion], left: pd.DataFrame, right: pd.DataFrame, ltypes: Types = None,
+          rtypes: Types = None) -> SummarizeHint | None:
     if not keys:
         return None
     lavg = _rows_per_key(left, [k.left for k in keys], [k.left_bucket for k in keys])
@@ -275,7 +287,7 @@ def _hint(keys: list[Suggestion], left: pd.DataFrame, right: pd.DataFrame) -> Su
     side: Literal["left", "right"] = "left" if lavg >= ravg else "right"
     if side == "left" and ravg <= 1.0 + 1e-9 and all(_id_like(left[k.left], right[k.right]) for k in keys):
         return None  # a lookup: the right table is unique per id, so the left rows should stay as they are
-    df, avg = (left, lavg) if side == "left" else (right, ravg)
+    df, avg, types = (left, lavg, ltypes) if side == "left" else (right, ravg, rtypes)
     by = (
         [GroupKey(column=k.left, bucket=k.left_bucket) for k in keys]
         if side == "left"
@@ -285,7 +297,7 @@ def _hint(keys: list[Suggestion], left: pd.DataFrame, right: pd.DataFrame) -> Su
     measures = [
         _measure(df[c])
         for c in df.columns
-        if str(c) not in used and recipe_type(df[c]) == "number" and semantic_type(df[c]) != "id"
+        if str(c) not in used and _type(df, c, types) == "number" and semantic_type(df[c]) != "id"
     ] or [Measure(column=by[0].column, agg="count")]
     label = ", ".join(f"{g.column} by {g.bucket}" if g.bucket else g.column for g in by)
     return SummarizeHint(
@@ -297,9 +309,11 @@ def _hint(keys: list[Suggestion], left: pd.DataFrame, right: pd.DataFrame) -> Su
     )
 
 
-def suggest(left_df: pd.DataFrame, right_df: pd.DataFrame) -> tuple[list[Suggestion], SummarizeHint | None]:
-    """Ranked match-key suggestions (best first) and, when one side repeats its keys, a summarize-first hint."""
-    lcols, rcols = _candidates(left_df), _candidates(right_df)
+def suggest(left_df: pd.DataFrame, right_df: pd.DataFrame, left_types: Types = None,
+            right_types: Types = None) -> tuple[list[Suggestion], SummarizeHint | None]:
+    """Ranked match-key suggestions (best first) and, when one side repeats its keys, a summarize-first hint.
+    ``left_types``/``right_types`` are the catalog's column types (column -> ``number|text|date|bool``)."""
+    lcols, rcols = _candidates(left_df, left_types), _candidates(right_df, right_types)
     lgrains = {c.name: _grain(c) for c in lcols}
     rgrains = {c.name: _grain(c) for c in rcols}
     out = [
@@ -309,4 +323,4 @@ def suggest(left_df: pd.DataFrame, right_df: pd.DataFrame) -> tuple[list[Suggest
         if (s := _score_pair(lc, rc, lgrains[lc.name], rgrains[rc.name])) is not None and s.score >= MIN_SCORE
     ]
     out.sort(key=lambda s: (-s.score, -s.overlap, s.left, s.right))
-    return out, _hint(_pick_keys(out, left_df, right_df), left_df, right_df)
+    return out, _hint(_pick_keys(out, left_df, right_df), left_df, right_df, left_types, right_types)

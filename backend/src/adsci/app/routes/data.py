@@ -92,6 +92,8 @@ def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dic
         reports = s.files.add_file(dest)
     except Exception as e:  # noqa: BLE001 - surface loader errors to the user
         raise HTTPException(status_code=400, detail=f"Could not read {name}: {e}") from None
+    if s.combine is not None:
+        s.combine.source_changed(FILES_SOURCE)  # a re-upload changes the rows (or columns) datasets read
     _data_changed(request, s)
     return {"tables": reports}
 
@@ -124,6 +126,8 @@ def add_connection(request: Request, wid: str, body: NewConnection) -> dict[str,
         raise HTTPException(status_code=400, detail=str(e)) from None
     s.sources[body.name] = src
     request.app.state.store.put_source(wid, body.name, body.config)
+    if s.combine is not None:
+        s.combine.source_changed(body.name)  # datasets left Broken when a source of this name was removed come back
     _data_changed(request, s)
     return {"name": body.name, "tables": tables}
 
@@ -172,6 +176,8 @@ def reconnect_source(request: Request, wid: str, name: str, body: Reconnect | No
         tables = src.schema()
     except ConnectionFailed as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
+    if s.combine is not None:
+        s.combine.source_changed(name)
     _data_changed(request, s)
     return {"name": name, "tables": tables}
 
@@ -190,6 +196,8 @@ def refresh_source(request: Request, wid: str, name: str) -> dict[str, object]:
     except Exception as e:  # noqa: BLE001 - a dropped connection must reach the user, scrubbed
         raise HTTPException(status_code=400, detail=f"Could not refresh '{name}'. Check the connection and try "
                                                     f"again, or reconnect it. ({type(e).__name__})") from None
+    if s.combine is not None:
+        s.combine.source_changed(name)
     _data_changed(request, s)
     return {"name": name, "tables": tables}
 
@@ -211,5 +219,8 @@ def load_sample(request: Request, wid: str, dataset: str) -> dict[str, object]:
         s.sources[SAMPLE_SQLITE] = SQLAlchemyDataSource(SAMPLE_SQLITE, cfg, s.settings)
         s.unavailable.pop(SAMPLE_SQLITE, None)
         request.app.state.store.put_source(wid, SAMPLE_SQLITE, cfg)
+    if s.combine is not None:
+        for name in (FILES_SOURCE, SAMPLE_SQLITE):
+            s.combine.source_changed(name)
     _data_changed(request, s)
     return {"sources": [FILES_SOURCE, SAMPLE_SQLITE]}
