@@ -409,6 +409,17 @@ def test_datamap_layout_roundtrip_and_validation(client, wid_with_sample_and_wor
     assert client.get(f"/api/workspaces/{wid}/datamap").json()["layout"] == body
 
 
+def test_rename_keeps_the_map_position(client, wid_with_dataset):
+    wid, d = wid_with_dataset
+    other = f"{DB}.orders"
+    layout = {"positions": {f"combined.{SLUG}": [40, 60], other: [1, 2]}}
+    assert client.put(f"/api/workspaces/{wid}/datamap/layout", json=layout).status_code == 204
+    r = client.put(f"/api/workspaces/{wid}/datasets/{d['id']}", json={**d["recipe"], "name": "Monthly targets"})
+    assert r.status_code == 200, r.text
+    assert client.get(f"/api/workspaces/{wid}/datamap").json()["layout"] == {
+        "positions": {"combined.monthly_targets": [40, 60], other: [1, 2]}}
+
+
 def test_datamap_of_an_empty_workspace(client):
     wid = client.post("/api/workspaces", json={"name": "Empty"}).json()["id"]
     assert client.get(f"/api/workspaces/{wid}/datamap").json() == {"cards": [], "links": [], "layout": {"positions": {}}}

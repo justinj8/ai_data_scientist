@@ -18,10 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraint
 
 from adsci.app.routes.data import _data_changed
 from adsci.app.sessions import Session, datamap_pref
+from adsci.app.store import WorkspaceStore
 from adsci.combine.datamap import DataMap, build_datamap
 from adsci.combine.recipe import Recipe, Ref
 from adsci.combine.service import BreakingEdit, CombineService, DatasetOut, PreviewOut, RecipeError
 from adsci.combine.snapshots import SnapshotError
+from adsci.combine.source import COMBINED_SOURCE
 from adsci.combine.suggest import Suggestion, SummarizeHint, suggest
 
 router = APIRouter(prefix="/api/workspaces/{wid}")
@@ -182,12 +184,26 @@ async def update_dataset(request: Request, wid: str, dataset_id: str, body: Anno
     the columns (``removed_columns``) unless ``confirm_breaking``; then they show as Broken."""
     recipe = _parse(Recipe, body)
     s = await _session(request, wid)
+    svc = _svc(s)
+    before = next((d.slug for d in await asyncio.to_thread(svc.list) if d.id == dataset_id), None)
     try:
-        out = await _call(_svc(s).update, dataset_id, recipe, confirm_breaking, dataset_id=dataset_id)
+        out = await _call(svc.update, dataset_id, recipe, confirm_breaking, dataset_id=dataset_id)
     except BreakingEdit as e:
         return JSONResponse(status_code=409, content={"detail": str(e), "breaks": e.names, "removed_columns": e.columns})
+    if before and before != out.slug:
+        await asyncio.to_thread(_move_card, request.app.state.store, wid, before, out.slug)
     _data_changed(request, s)
     return out
+
+
+def _move_card(store: WorkspaceStore, wid: str, old_slug: str, new_slug: str) -> None:
+    """A rename changes the dataset's slug, and so its map card key: its saved position moves with it."""
+    layout = store.get_pref(datamap_pref(wid)) or {}
+    positions = layout.get("positions") or {}
+    old, new = f"{COMBINED_SOURCE}.{old_slug}", f"{COMBINED_SOURCE}.{new_slug}"
+    if old in positions:
+        positions[new] = positions.pop(old)
+        store.set_pref(datamap_pref(wid), {**layout, "positions": positions})
 
 
 @router.delete("/datasets/{dataset_id}", status_code=204)
