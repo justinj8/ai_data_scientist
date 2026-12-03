@@ -67,7 +67,7 @@ test("a selection dims the other bars, and Other can't be clicked into a filter"
     levels: 5,
     selected: ["East"],
   };
-  const trace = breakdownFigure(b, "money", "sum").data[0] as {
+  const trace = breakdownFigure(b, "money", "sum").data.find((t) => t.name === "value") as {
     y: string[];
     customdata: string[][];
     marker: { opacity: number[] };
@@ -91,7 +91,10 @@ test("labels that look like months or numbers stay categories", () => {
     timeline: true,
   };
   const fig = breakdownFigure(b, "money", "sum");
-  expect((fig.data[0] as { y: string[] }).y).toEqual(["2025-11", "2025-12"]);
+  const value = fig.data.find((t) => t.name === "value") as { y: string[]; marker: { color: string[] } };
+  expect(value.y).toEqual(["2025-11", "2025-12"]);
+  // On a timeline the latest period leads.
+  expect(value.marker.color).toEqual(["var(--accent)@0.5", "var(--accent)"]);
   expect((fig.layout as { yaxis: { type: string } }).yaxis.type).toBe("category");
 });
 

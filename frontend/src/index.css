@@ -66,6 +66,22 @@ body {
   background: var(--glow);
 }
 
+/* The main canvas: graph-paper dots that fade out from the top, behind everything in it. */
+.canvas {
+  position: relative;
+  isolation: isolate;
+}
+.canvas::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(circle at 1px 1px, var(--grid-dot) 1px, transparent 0);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(1100px 560px at 50% 0%, #000 0%, transparent 78%);
+}
+
 /* In the base layer so a component can replace it (focus-visible:outline-none plus its own ring). */
 @layer base {
   :focus-visible {

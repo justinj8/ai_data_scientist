@@ -39,6 +39,7 @@ import {
   toQuery,
   type DashState,
 } from "./query";
+import { useCountUp } from "../../ui/entrance";
 import { Sparkline } from "./Sparkline";
 
 // Loaded on first use, as in the other views: a static import would list the chart chunk in the entry
@@ -48,7 +49,8 @@ const LazyChart = lazy(() => import("../../components/PlotlyChart").then((m) => 
 function PlotlyChart(props: ComponentProps<typeof LazyChart>) {
   return (
     <Suspense fallback={<Shimmer className="w-full" style={{ height: props.height }} />}>
-      <LazyChart {...props} />
+      {/* Dashboard charts glide to their new values when a filter or setting changes. */}
+      <LazyChart animate {...props} />
     </Suspense>
   );
 }
@@ -497,7 +499,8 @@ function Kpis({ kpis }: { kpis: DashKpi[] }) {
     // One readout panel split by hairlines. Each tile draws its left and top hairline; the panel clips the
     // ones on its outer edge.
     <div
-      className={`${CARD_SURFACE} mt-5 grid grid-cols-2 overflow-hidden rounded-[20px] min-[880px]:grid-cols-[repeat(var(--n),minmax(0,1fr))]`}
+      // Two to a row on narrow screens; an odd last tile spans the row rather than leaving a hole.
+      className={`${CARD_SURFACE} mt-5 grid grid-cols-2 overflow-hidden rounded-[20px] max-[879px]:[&>*:last-child:nth-child(odd)]:col-span-2 min-[880px]:grid-cols-[repeat(var(--n),minmax(0,1fr))]`}
       style={{ "--n": kpis.length } as CSSProperties}
     >
       {kpis.map((k) => (
@@ -512,6 +515,8 @@ function Kpis({ kpis }: { kpis: DashKpi[] }) {
 function Kpi({ k, noteRow, sparkRow }: { k: DashKpi; noteRow: boolean; sparkRow: boolean }) {
   const up = k.delta != null && k.delta > 0;
   const down = k.delta != null && k.delta < 0;
+  // Counts up the first time, then glides between values as filters change.
+  const shown = useCountUp(k.value ?? Number.NaN, `kpi:${k.id}`);
   return (
     <section
       // A size container: the figure scales with the tile (never truncated), and narrow tiles drop the
@@ -521,7 +526,8 @@ function Kpi({ k, noteRow, sparkRow }: { k: DashKpi; noteRow: boolean; sparkRow:
     >
       <span className="truncate text-[12px] leading-4 font-medium text-secondary">{k.label}</span>
       <span className="t-figure mt-1.5 text-[clamp(20px,22cqi,32px)] leading-[1.15] whitespace-nowrap text-label" title={formatExact(k.value, k.format)}>
-        {formatValue(k.value, k.format)}
+        <span className="sr-only">{formatValue(k.value, k.format)}</span>
+        <span aria-hidden="true">{formatValue(shown, k.format)}</span>
       </span>
       {noteRow && (
         <span className="mt-1 flex min-h-5 items-center gap-1.5 text-[12px] leading-4">
@@ -538,7 +544,7 @@ function Kpi({ k, noteRow, sparkRow }: { k: DashKpi; noteRow: boolean; sparkRow:
           ) : null}
         </span>
       )}
-      {sparkRow && <div className="mt-2 h-7">{k.spark && <Sparkline values={k.spark} />}</div>}
+      {sparkRow && <div className="mt-2 h-7">{k.spark && <Sparkline values={k.spark} playKey={`spark:${k.id}`} />}</div>}
     </section>
   );
 }

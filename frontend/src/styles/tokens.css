@@ -29,7 +29,10 @@
   --tint-file: #e6f4ea;
   --tint-database: #e8f0fe;
   --tint-combined: #f1ecff;
-  --glow: radial-gradient(1100px 480px at 50% -12%, #edf3ff, #fff 62%);
+  /* Two-tone, like the app icon: blue from the left, violet from the right, over the page color. */
+  --glow: radial-gradient(900px 440px at 22% -14%, rgba(43, 140, 255, 0.13), transparent 62%),
+    radial-gradient(820px 420px at 84% -18%, rgba(94, 92, 230, 0.11), transparent 62%), #fff;
+  --grid-dot: rgba(0, 0, 0, 0.075); /* the graph-paper dots behind every view */
   --material: rgba(246, 246, 248, 0.72);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);
   --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
@@ -76,7 +79,9 @@
   --tint-combined: rgba(94, 92, 230, 0.3);
   --orange: #ff9f0a;
   --red: #ff453a;
-  --glow: radial-gradient(1100px 480px at 50% -12%, rgba(10, 132, 255, 0.14), #000 62%);
+  --glow: radial-gradient(900px 440px at 22% -14%, rgba(43, 140, 255, 0.2), transparent 62%),
+    radial-gradient(820px 420px at 84% -18%, rgba(94, 92, 230, 0.2), transparent 62%), #000;
+  --grid-dot: rgba(255, 255, 255, 0.075);
   --material: rgba(30, 30, 32, 0.66);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.4);
   --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
@@ -115,7 +120,9 @@
     --tint-combined: rgba(94, 92, 230, 0.3);
     --orange: #ff9f0a;
     --red: #ff453a;
-    --glow: radial-gradient(1100px 480px at 50% -12%, rgba(10, 132, 255, 0.14), #000 62%);
+    --glow: radial-gradient(900px 440px at 22% -14%, rgba(43, 140, 255, 0.2), transparent 62%),
+      radial-gradient(820px 420px at 84% -18%, rgba(94, 92, 230, 0.2), transparent 62%), #000;
+    --grid-dot: rgba(255, 255, 255, 0.075);
     --material: rgba(30, 30, 32, 0.66);
     --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.4);
     --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);

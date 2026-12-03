@@ -85,7 +85,7 @@ test("charts lead with the accent, follow the theme, hide the modebar and fit th
   expect(data[1].marker.color).toBe(layout.colorway[1]);
   expect(layout.xaxis.automargin).toBe(true);
   expect(layout.yaxis.automargin).toBe(true);
-  expect(layout.yaxis.title).toEqual({ text: "y" });
+  expect(layout.yaxis.title).toMatchObject({ text: "y" }); // the figure's title, in the muted axis font
   expect(layout.margin.l).toBeGreaterThanOrEqual(40);
   expect(config.displayModeBar).toBe(false);
 

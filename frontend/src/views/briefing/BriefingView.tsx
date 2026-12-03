@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Database, FlaskConical, Upload } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../../api/client";
-import type { Briefing, Finding } from "../../api/types";
+import type { Briefing } from "../../api/types";
 import { openPalette } from "../../palette/openPalette";
 import type { ViewProps } from "../../shell/views";
 import { useDataActions } from "../../shell/useDataActions";
@@ -11,7 +11,8 @@ import { Shimmer } from "../../ui/Shimmer";
 import { Spinner } from "../../ui/Spinner";
 import { AskBar } from "./AskBar";
 import { CARD_SURFACE, FindingCard } from "./FindingCard";
-import { FindingSheet } from "./FindingSheet";
+import { HeroLine } from "./HeroLine";
+import { miniSeries } from "./miniSeries";
 import {
   briefingPhase,
   dataSignature,
@@ -121,7 +122,7 @@ export default function BriefingView({ wid }: ViewProps) {
     case "ready":
       return (
         <Ready
-          // Reset "Show more" and the open sheet whenever a new briefing arrives.
+          // Reset "Show more" and the open card whenever a new briefing arrives.
           key={status.data!.briefing!.fingerprint + status.data!.briefing!.created_at}
           wid={wid}
           briefing={status.data!.briefing!}
@@ -138,9 +139,10 @@ function Page({ children }: { children: ReactNode }) {
   return <div className="mx-auto flex max-w-[860px] flex-col items-stretch pt-[30px] pb-6 text-center">{children}</div>;
 }
 
-function Hero({ caption, title, subtitle }: { caption?: ReactNode; title: string; subtitle?: string }) {
+function Hero({ caption, title, subtitle, backdrop }: { caption?: ReactNode; title: string; subtitle?: string; backdrop?: ReactNode }) {
   return (
-    <header className="flex flex-col items-center px-2">
+    <header className="relative isolate flex flex-col items-center px-2">
+      {backdrop}
       {caption}
       <h1 className="mx-auto mt-[14px] mb-[6px] max-w-[820px] t-display text-[clamp(34px,7.5vw,58px)] leading-[1.04] tracking-[-0.038em] text-balance text-label">
         {title}
@@ -166,7 +168,14 @@ function Ready({
   regenerateError: string | null;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [open, setOpen] = useState<Finding | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<ReadonlySet<string>>(() => new Set());
+  // The headline's trend, drawn behind it: the briefing's trend finding when it has one.
+  const heroSeries = useMemo(() => {
+    const trend = briefing.findings.find((f) => f.kind === "trend");
+    const s = trend ? miniSeries(trend) : null;
+    return s?.shape === "line" && s.points.length > 2 ? s : null;
+  }, [briefing.findings]);
   const shown = visibleFindings(briefing.findings, expanded);
   const more = expanded ? "" : moreLabel(briefing.findings.length - FIRST_FINDINGS);
 
@@ -187,7 +196,12 @@ function Ready({
 
   return (
     <Page>
-      <Hero caption={caption} title={briefing.headline} subtitle={briefing.subtitle} />
+      <Hero
+        caption={caption}
+        title={briefing.headline}
+        subtitle={briefing.subtitle}
+        backdrop={heroSeries && <HeroLine series={heroSeries} playKey={`hero:${briefing.fingerprint}`} />}
+      />
       {regenerateError && (
         <p role="alert" className="t-callout mt-2 text-red">
           Couldn't regenerate the briefing. {regenerateError}
@@ -198,7 +212,16 @@ function Ready({
       {shown.length > 0 && (
         <div className={GRID}>
           {shown.map((f, i) => (
-            <FindingCard key={f.id} finding={f} index={i} onOpen={() => setOpen(f)} />
+            <FindingCard
+              key={f.id}
+              wid={wid}
+              finding={f}
+              index={i}
+              open={open === f.id}
+              onToggle={() => setOpen((o) => (o === f.id ? null : f.id))}
+              pinned={pinned.has(f.id)}
+              onPinned={(id) => setPinned((s) => new Set(s).add(id))}
+            />
           ))}
         </div>
       )}
@@ -213,8 +236,6 @@ function Ready({
       )}
 
       <p className="mt-16 text-[12px] leading-4 text-tertiary">✓ Every number checked against your data</p>
-
-      <FindingSheet wid={wid} finding={open} onClose={() => setOpen(null)} />
     </Page>
   );
 }

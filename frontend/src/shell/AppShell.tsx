@@ -122,7 +122,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
       )}
 
       {/* The Ask canvas is plain surface; the others glow. */}
-      <main className="flex min-h-0 min-w-0 flex-col" style={{ background: ask ? "var(--surface)" : "var(--glow)" }}>
+      <main className="canvas flex min-h-0 min-w-0 flex-col" style={{ background: ask ? "var(--surface)" : "var(--glow)" }}>
         <Toolbar
           wid={wid}
           view={view}
