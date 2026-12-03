@@ -50,7 +50,7 @@ export function Answer({
   return (
     <div>
       {headline && (
-        <h4 className="m-0 mb-1.5 text-[22px] leading-[28px] font-semibold tracking-[-0.02em] text-balance text-label">
+        <h4 className="t-heading m-0 mb-1.5 text-[24px] leading-[30px] tracking-[-0.02em] text-balance text-label">
           {headline}
         </h4>
       )}

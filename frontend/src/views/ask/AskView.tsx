@@ -4,12 +4,12 @@ import { api } from "../../api/client";
 import type { ViewProps } from "../../shell/views";
 import { useWorkspaceModel } from "../../shell/workspaceQueries";
 import { useWorkspaceStore, useWorkspaceStoreApi } from "../../state/workspaces";
+import { Glyph } from "../../ui/Glyph";
 import { useReducedMotionSafe } from "../../ui/motion";
-import { Spinner } from "../../ui/Spinner";
 import { Answer } from "./Answer";
 import { Composer } from "./Composer";
-import { HowIGotThis } from "./HowIGotThis";
 import { starterQuestions } from "./labels";
+import { LiveSteps } from "./LiveSteps";
 import { PILL } from "./pill";
 import { emptyThread, type Turn } from "./reducer";
 import { loadHistory, runAsk, stopAsk } from "./stream";
@@ -110,7 +110,8 @@ function TurnView({
       <div className="mt-[22px]" aria-busy={live}>
         {streaming ? (
           <>
-            <p className="text-[15px] leading-[22px] break-words whitespace-pre-wrap text-secondary">
+            <LiveSteps turn={turn} />
+            <p className="mt-4 text-[15px] leading-[22px] break-words whitespace-pre-wrap text-secondary">
               {turn.provisional.length > LIVE_TAIL ? `…${turn.provisional.slice(-LIVE_TAIL)}` : turn.provisional}
               <span
                 aria-hidden="true"
@@ -118,15 +119,11 @@ function TurnView({
                 style={{ animation: "ui-caret 1s steps(2, start) infinite" }}
               />
             </p>
-            <HowIGotThis turn={turn} />
           </>
         ) : answerText !== null ? (
           <Answer wid={wid} turn={turn} text={answerText} busy={busy} onAsk={onAsk} />
         ) : live ? (
-          <>
-            <Working turn={turn} />
-            <HowIGotThis turn={turn} />
-          </>
+          <LiveSteps turn={turn} />
         ) : (
           turn.status === "done" && <p className="text-[15px] text-secondary">No answer was saved for this question.</p>
         )}
@@ -161,24 +158,14 @@ function TurnView({
   );
 }
 
-/** While nothing is streaming yet: what the analysis is doing right now. */
-function Working({ turn }: { turn: Turn }) {
-  const current = [...turn.steps].reverse().find((st) => !st.output);
-  return (
-    <p className="flex items-center gap-2 text-[14px] leading-[19px] text-secondary">
-      <Spinner size={14} label="Working" />
-      <span className="truncate">{current?.purpose ? `${current.purpose}…` : "Thinking…"}</span>
-    </p>
-  );
-}
-
 function Empty({ wid, onAsk }: { wid: string; onAsk: (question: string) => void }) {
   const schema = useQuery({ queryKey: ["schema", wid], queryFn: () => api.getSchema(wid) });
   const sources = schema.data?.sources ?? [];
   const starters = starterQuestions(sources);
   return (
-    <div className="pt-[12vh] text-center">
-      <h2 className="text-[22px] leading-[28px] font-semibold tracking-[-0.02em] text-label">Ask a question about your data</h2>
+    <div className="flex flex-col items-center pt-[8vh] text-center">
+      <Glyph name="ask" className="mb-5" />
+      <h2 className="t-title text-label">Ask a question about your data</h2>
       <p className="mx-auto mt-1.5 max-w-[460px] text-[15px] leading-[22px] text-pretty text-secondary">
         Each answer shows the SQL and Python behind it, and every number is checked against your data.
       </p>

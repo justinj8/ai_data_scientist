@@ -98,7 +98,7 @@ export function Composer({
   return (
     <form
       onSubmit={onSubmit}
-      className="sticky bottom-[22px] z-10 mx-auto mt-6 mb-[22px] flex w-[min(640px,90%)] items-end gap-3 rounded-[18px] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] py-3 pr-3 pl-[18px] shadow-[0_0_0_.5px_rgba(0,0,0,.1),0_14px_40px_-10px_rgba(0,0,0,.22)] backdrop-blur-[24px] backdrop-saturate-[180%] dark:shadow-[0_0_0_.5px_rgba(255,255,255,.14),0_14px_40px_-10px_rgba(0,0,0,.7)]"
+      className="sticky bottom-[22px] z-10 mx-auto mt-6 mb-[22px] flex w-[min(640px,90%)] items-end gap-3 rounded-[18px] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] py-3 pr-3 pl-[18px] shadow-[0_0_0_.5px_rgba(0,0,0,.1),0_14px_40px_-10px_rgba(0,0,0,.22)] backdrop-blur-[24px] backdrop-saturate-[180%] dark:shadow-[0_0_0_.5px_rgba(255,255,255,.14),0_14px_40px_-10px_rgba(0,0,0,.7)] has-[textarea:focus-visible]:ring-[3px] has-[textarea:focus-visible]:ring-[color-mix(in_srgb,var(--accent)_30%,transparent)]"
     >
       <label htmlFor={id} className="sr-only">
         Question

@@ -105,16 +105,30 @@ test("a ready briefing shows the headline as the h1 and three cards", async () =
   expect(screen.getByText("✓ Every number checked against your data")).toBeInTheDocument();
 });
 
-test("clicking a card opens a dialog titled with the finding title", RADIX, async () => {
+test("clicking a card opens it in place, titled with the finding title", RADIX, async () => {
   renderView();
-  await user.click(await screen.findByRole("button", { name: /Sentence for finding 1\./ }));
-  const dialog = await screen.findByRole("dialog", { name: "Finding title 1" });
+  const face = await screen.findByRole("button", { name: /Sentence for finding 1\./ });
+  expect(face).toHaveAttribute("aria-expanded", "false");
+  await user.click(face);
+  expect(face).toHaveAttribute("aria-expanded", "true");
+  const dialog = await screen.findByRole("region", { name: "Finding title 1" });
   expect(await within(dialog).findByTestId("chart")).toBeInTheDocument();
   expect(within(dialog).getByText("Change")).toBeInTheDocument();
   expect(within(dialog).getByText("+8.5%")).toBeInTheDocument();
   expect(within(dialog).getByText("2024 total")).toBeInTheDocument();
   expect(within(dialog).queryByText("Growth pct")).not.toBeInTheDocument();
   expect(within(dialog).getByText(/Last full year vs the year before/)).toBeInTheDocument();
+});
+
+test("one card is open at a time, and Escape closes it", RADIX, async () => {
+  renderView();
+  await user.click(await screen.findByRole("button", { name: /Sentence for finding 0\./ }));
+  await user.click(screen.getByRole("button", { name: /Sentence for finding 1\./ }));
+  expect(screen.getByRole("button", { name: /Sentence for finding 0\./ })).toHaveAttribute("aria-expanded", "false");
+  expect(await screen.findByRole("region", { name: "Finding title 1" })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Finding title 1" })).not.toBeInTheDocument());
+  expect(screen.getByRole("button", { name: /Sentence for finding 1\./ })).toHaveFocus();
 });
 
 test("Show N more findings reveals the rest", async () => {
@@ -134,7 +148,7 @@ test("Pin to Board saves the chart with the text as its note, then toasts", RADI
   });
   renderView();
   await user.click(await screen.findByRole("button", { name: /Sentence for finding 0\./ }));
-  const dialog = await screen.findByRole("dialog", { name: "Finding title 0" });
+  const dialog = await screen.findByRole("region", { name: "Finding title 0" });
   await user.click(within(dialog).getByRole("button", { name: "Pin to Board" }));
   await waitFor(() =>
     expect(mocked.createInsight).toHaveBeenCalledWith(WID, {
@@ -150,7 +164,7 @@ test("Pin to Board saves the chart with the text as its note, then toasts", RADI
 test("Ask a follow-up switches to Ask with a prefilled question", RADIX, async () => {
   renderView();
   await user.click(await screen.findByRole("button", { name: /Sentence for finding 2\./ }));
-  const dialog = await screen.findByRole("dialog", { name: "Finding title 2" });
+  const dialog = await screen.findByRole("region", { name: "Finding title 2" });
   await user.click(within(dialog).getByRole("button", { name: "Ask a follow-up" }));
   expect(store.getWorkspace(WID).view).toBe("ask");
   expect(store.getWorkspace(WID).prefill).toBe("Tell me more about: Finding title 2");

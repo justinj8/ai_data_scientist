@@ -39,6 +39,7 @@ import {
   toQuery,
   type DashState,
 } from "./query";
+import { useCountUp } from "../../ui/entrance";
 import { Sparkline } from "./Sparkline";
 
 // Loaded on first use, as in the other views: a static import would list the chart chunk in the entry
@@ -48,7 +49,8 @@ const LazyChart = lazy(() => import("../../components/PlotlyChart").then((m) => 
 function PlotlyChart(props: ComponentProps<typeof LazyChart>) {
   return (
     <Suspense fallback={<Shimmer className="w-full" style={{ height: props.height }} />}>
-      <LazyChart {...props} />
+      {/* Dashboard charts glide to their new values when a filter or setting changes. */}
+      <LazyChart animate {...props} />
     </Suspense>
   );
 }
@@ -168,7 +170,7 @@ function Board({
     <div className="pt-[26px]" aria-busy={busy}>
       <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div className="min-w-0">
-          <h1 className="truncate text-[28px] leading-[34px] font-bold tracking-[-0.02em] text-label">{title}</h1>
+          <h1 className="t-title truncate text-[30px] leading-[36px] text-label">{title}</h1>
           <p className="t-callout mt-0.5 text-secondary tabular-nums">
             {d.rows.toLocaleString("en-US")} {d.rows === 1 ? "row" : "rows"}
             {n > 0 && <> of {d.sample_rows.toLocaleString("en-US")}</>}
@@ -494,40 +496,55 @@ function Chip({ children, onRemove, label }: { children: ReactNode; onRemove: ()
 
 function Kpis({ kpis }: { kpis: DashKpi[] }) {
   return (
+    // One readout panel split by hairlines. Each tile draws its left and top hairline; the panel clips the
+    // ones on its outer edge.
     <div
-      className="mt-5 grid grid-cols-2 gap-3 min-[880px]:grid-cols-[repeat(var(--n),minmax(0,1fr))]"
+      // Two to a row on narrow screens; an odd last tile spans the row rather than leaving a hole.
+      className={`${CARD_SURFACE} mt-5 grid grid-cols-2 overflow-hidden rounded-[20px] max-[879px]:[&>*:last-child:nth-child(odd)]:col-span-2 min-[880px]:grid-cols-[repeat(var(--n),minmax(0,1fr))]`}
       style={{ "--n": kpis.length } as CSSProperties}
     >
       {kpis.map((k) => (
-        <Kpi key={k.id} k={k} />
+        <Kpi key={k.id} k={k} noteRow={kpis.some((x) => x.delta != null || x.of != null)} sparkRow={kpis.some((x) => x.spark)} />
       ))}
     </div>
   );
 }
 
-function Kpi({ k }: { k: DashKpi }) {
+/** `noteRow` / `sparkRow`: some tile has a change line / sparkline, so every tile keeps that row and the
+ *  tiles stay aligned; when none has one the row is left out. */
+function Kpi({ k, noteRow, sparkRow }: { k: DashKpi; noteRow: boolean; sparkRow: boolean }) {
   const up = k.delta != null && k.delta > 0;
   const down = k.delta != null && k.delta < 0;
+  // Counts up the first time, then glides between values as filters change.
+  const shown = useCountUp(k.value ?? Number.NaN, `kpi:${k.id}`);
   return (
-    <section className={`${CARD_SURFACE} flex min-w-0 flex-col rounded-[18px] px-4 pt-3.5 pb-3`} aria-label={k.label}>
-      <span className="truncate text-[12px] leading-4 text-tertiary">{k.label}</span>
-      <span className="mt-1 truncate text-[28px] leading-[34px] font-bold tracking-[-0.03em] text-label tabular-nums" title={formatExact(k.value, k.format)}>
-        {formatValue(k.value, k.format)}
+    <section
+      // A size container: the figure scales with the tile (never truncated), and narrow tiles drop the
+      // "vs previous month" wording but keep the change itself.
+      className="@container flex min-w-0 flex-col px-4 pt-4 pb-3.5 shadow-[-0.5px_0_0_var(--separator),0_-0.5px_0_var(--separator)]"
+      aria-label={k.label}
+    >
+      <span className="truncate text-[12px] leading-4 font-medium text-secondary">{k.label}</span>
+      <span className="t-figure mt-1.5 text-[clamp(20px,22cqi,32px)] leading-[1.15] whitespace-nowrap text-label" title={formatExact(k.value, k.format)}>
+        <span className="sr-only">{formatValue(k.value, k.format)}</span>
+        <span aria-hidden="true">{formatValue(shown, k.format)}</span>
       </span>
-      <span className="mt-1 flex min-h-5 items-center gap-1.5 text-[12px] leading-4">
-        {k.delta != null ? (
-          <>
-            <span className={`inline-flex items-center gap-0.5 font-semibold tabular-nums ${up ? "text-green" : down ? "text-red" : "text-secondary"}`}>
-              {up ? <ArrowUpRight size={13} strokeWidth={2.2} aria-hidden="true" /> : down ? <ArrowDownRight size={13} strokeWidth={2.2} aria-hidden="true" /> : null}
-              {formatDelta(k.delta)}
-            </span>
-            <span className="truncate text-tertiary">{k.delta_label}</span>
-          </>
-        ) : k.of != null ? (
-          <span className="text-tertiary tabular-nums">of {formatValue(k.of, k.format)}</span>
-        ) : null}
-      </span>
-      <div className="mt-2 h-7">{k.spark && <Sparkline values={k.spark} />}</div>
+      {noteRow && (
+        <span className="mt-1 flex min-h-5 items-center gap-1.5 text-[12px] leading-4">
+          {k.delta != null ? (
+            <>
+              <span className={`inline-flex items-center gap-0.5 font-semibold tabular-nums ${up ? "text-green" : down ? "text-red" : "text-secondary"}`}>
+                {up ? <ArrowUpRight size={13} strokeWidth={2.2} aria-hidden="true" /> : down ? <ArrowDownRight size={13} strokeWidth={2.2} aria-hidden="true" /> : null}
+                {formatDelta(k.delta)}
+              </span>
+              <span className="truncate text-tertiary @max-[150px]:hidden">{k.delta_label}</span>
+            </>
+          ) : k.of != null ? (
+            <span className="text-tertiary tabular-nums">of {formatValue(k.of, k.format)}</span>
+          ) : null}
+        </span>
+      )}
+      {sparkRow && <div className="mt-2 h-7">{k.spark && <Sparkline values={k.spark} playKey={`spark:${k.id}`} />}</div>}
     </section>
   );
 }
@@ -538,7 +555,7 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
   return (
     <section className="mt-8">
       <div className="mb-3 flex items-baseline justify-between gap-3">
-        <h2 className="t-headline text-label">{title}</h2>
+        <h2 className="t-heading text-[19px] leading-6 text-label">{title}</h2>
         {hint && <span className="t-caption text-tertiary">{hint}</span>}
       </div>
       <div className="grid grid-cols-1 gap-3 min-[760px]:grid-cols-2">{children}</div>
@@ -564,11 +581,11 @@ function Card({
   return (
     <section
       aria-label={title}
-      className={`${CARD_SURFACE} group min-w-0 rounded-[18px] px-4 pt-3.5 pb-3 ${active ? "ring-1 ring-accent/50" : ""} ${className}`}
+      className={`${CARD_SURFACE} group min-w-0 rounded-[20px] px-5 pt-4 pb-3.5 ${active ? "ring-1 ring-accent/50" : ""} ${className}`}
     >
       <div className="mb-2 flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="truncate text-[14px] leading-5 font-semibold text-label">{title}</h3>
+          <h3 className="t-heading truncate text-[15px] leading-5 text-label">{title}</h3>
           {subtitle && <p className="truncate text-[12px] leading-4 text-tertiary">{subtitle}</p>}
         </div>
         {onPin && (
@@ -606,7 +623,7 @@ function Quality({ d }: { d: Ready }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-end gap-3">
-        <span className="text-[34px] leading-[38px] font-bold tracking-[-0.03em] text-label tabular-nums">{pct == null ? "—" : `${pct}%`}</span>
+        <span className="t-figure text-[38px] leading-[42px] text-label">{pct == null ? "—" : `${pct}%`}</span>
         <span className="t-caption mb-1 text-secondary">of all cells filled in</span>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-fill" aria-hidden="true">

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Combine, Database, Ellipsis, FlaskConical, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { Combine, Database, Ellipsis, FileSpreadsheet, FlaskConical, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { api, type ApiError } from "../api/client";
 import type { SourceOut } from "../api/types";
@@ -222,7 +222,13 @@ function SourceGroup({
     <ContextMenuArea items={items}>
       <div className="group">
         <div className="flex h-[22px] min-w-0 items-center gap-1.5 pr-0.5 pl-2.5 text-[12px] leading-4">
-          <span className="truncate text-secondary" title={source.dialect ? `${source.name} · ${source.dialect}` : source.name}>
+          {/* The same colours as the source chips on the data map: files green, databases blue. */}
+          {source.kind === "database" ? (
+            <Database aria-hidden="true" size={12} strokeWidth={2} className="shrink-0 text-accent" />
+          ) : (
+            <FileSpreadsheet aria-hidden="true" size={12} strokeWidth={2} className="shrink-0 text-green" />
+          )}
+          <span className="truncate font-medium text-secondary" title={source.dialect ? `${source.name} · ${source.dialect}` : source.name}>
             {source.name}
           </span>
           {unavailable && (

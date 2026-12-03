@@ -66,10 +66,44 @@ body {
   background: var(--glow);
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  /* No border-radius here: the outline follows each element's own corners. */
+/* The main canvas: graph-paper dots that fade out from the top, behind everything in it. */
+.canvas {
+  position: relative;
+  isolation: isolate;
+}
+.canvas::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(circle at 1px 1px, var(--grid-dot) 1px, transparent 0);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(1100px 560px at 50% 0%, #000 0%, transparent 78%);
+}
+
+/* A generated fold of color behind the Briefing headline. Sits in the scrolling area so it moves with the page,
+   in the canvas's own layer above the dots; the blend mode drops the image's plain ground on either theme. */
+.hero-art {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 600px;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--hero-art) center bottom / cover no-repeat;
+  mix-blend-mode: var(--hero-blend);
+  opacity: var(--hero-opacity);
+  filter: blur(20px); /* a glow under the content, with no hard edge */
+  mask-image: linear-gradient(to bottom, #000 50%, transparent 95%);
+}
+
+/* In the base layer so a component can replace it (focus-visible:outline-none plus its own ring). */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    /* No border-radius here: the outline follows each element's own corners. */
+  }
 }
 
 .prose-answer h1,

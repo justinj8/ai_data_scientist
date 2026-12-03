@@ -11,13 +11,13 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, type SortingStrategy } from "@dnd-kit/sortable";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pin } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { api } from "../../api/client";
 import type { Insight } from "../../api/types";
 import { useWorkspaceStore, useWorkspaceStoreApi } from "../../state/workspaces";
 import { Button } from "../../ui/Button";
+import { Glyph } from "../../ui/Glyph";
 import { useReducedMotionSafe } from "../../ui/motion";
 import { Shimmer } from "../../ui/Shimmer";
 import type { ViewProps } from "../../shell/views";
@@ -239,17 +239,22 @@ export default function BoardView({ wid }: ViewProps) {
 
 function Empty({ wid }: { wid: string }) {
   const store = useWorkspaceStoreApi();
+  const go = (view: "briefing" | "dashboard" | "ask") => store.dispatch(wid, { type: "view", view });
   return (
-    <div className="flex flex-col items-center px-4 pt-[12vh] text-center">
-      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-fill text-secondary" aria-hidden="true">
-        <Pin size={20} strokeWidth={1.75} />
-      </span>
-      <p className="t-body mt-4 mb-0 max-w-[340px] text-pretty text-secondary">Pin answers and findings to build your board.</p>
-      <div className="mt-4 flex gap-2">
-        <Button size="sm" variant="plain" onClick={() => store.dispatch(wid, { type: "view", view: "briefing" })}>
+    <div className="flex flex-col items-center px-4 pt-[7vh] text-center">
+      <Glyph name="board" />
+      <h2 className="t-heading mt-5 mb-0 text-[20px] leading-[26px] text-label">Nothing pinned yet</h2>
+      <p className="t-body mt-1.5 mb-0 max-w-[380px] text-pretty text-secondary">
+        Pin a finding, a dashboard chart or an answer, and it lands here to arrange and export.
+      </p>
+      <div className="mt-5 flex flex-wrap justify-center gap-2">
+        <Button size="sm" variant="secondary" onClick={() => go("briefing")}>
           Open Briefing
         </Button>
-        <Button size="sm" variant="plain" onClick={() => store.dispatch(wid, { type: "view", view: "ask" })}>
+        <Button size="sm" variant="secondary" onClick={() => go("dashboard")}>
+          Open Dashboard
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => go("ask")}>
           Ask a question
         </Button>
       </div>

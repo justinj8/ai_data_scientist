@@ -2,8 +2,14 @@ import type * as PlotlyTypes from "plotly.js-dist-min";
 import { useEffect, useRef, useState } from "react";
 import type { PlotlyFigure } from "../api/types";
 import { Button } from "../ui/Button";
+import { useReducedMotionSafe } from "../ui/motion";
 import { Shimmer } from "../ui/Shimmer";
+import { layer, styleLayout, styleTraces } from "./chartStyle";
 import { colorway, cssVar, recolor } from "./chartTheme";
+
+const UI_FONT = "-apple-system, BlinkMacSystemFont, SF Pro Text, Inter, sans-serif";
+const DISPLAY_FONT = "Instrument Sans Variable, -apple-system, BlinkMacSystemFont, sans-serif";
+const TRANSITION_MS = 450;
 
 type PlotlyApi = (typeof import("plotly.js-dist-min"))["default"];
 
@@ -34,105 +40,140 @@ export function PlotlyChart({
   height = 320,
   onPointClick,
   onSelectX,
+  animate = false,
 }: {
   figure: PlotlyFigure;
   height?: number;
+  /** Morph from the previous figure when a new one arrives (bars and lines glide to their new values). */
+  animate?: boolean;
   onPointClick?: (point: ChartPoint) => void;
   onSelectX?: (range: [string, string] | null) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const api = useRef<PlotlyApi | undefined>(undefined);
   // Handlers live in a ref so a new closure each render doesn't redraw the chart.
   const handlers = useRef({ onPointClick, onSelectX });
   useEffect(() => {
     handlers.current = { onPointClick, onSelectX };
   });
   const clickable = onPointClick !== undefined;
+  const { reduced } = useReducedMotionSafe();
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [theme, setTheme] = useState(0); // bumped on a light/dark switch to redraw in the new colors
 
+  // Load Plotly once per mount (or retry), follow the theme, and free the chart on unmount. Drawing is a
+  // separate effect, so a new figure updates the chart in place and can animate from the old one.
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     let cancelled = false;
-    let api: PlotlyApi | undefined;
-    const fail = (error: unknown) => {
-      console.error("Couldn't draw the chart", error);
-      if (!cancelled) setFailed(true);
-    };
-    const draw = () => {
-      if (!api) return;
-      const secondary = cssVar("--secondary");
-      const grid = cssVar("--separator");
-      const colors = colorway();
-      const layout = {
-        ...(figure.layout ?? {}),
-        template: undefined,
-        height,
-        autosize: true,
-        paper_bgcolor: "rgba(0,0,0,0)",
-        plot_bgcolor: "rgba(0,0,0,0)",
-        font: { family: "-apple-system, BlinkMacSystemFont, SF Pro Text, Inter, sans-serif", size: 12, color: secondary },
-        colorway: colors,
-        margin: { l: 56, r: 16, t: 44, b: 48, ...((figure.layout?.margin as object) ?? {}) },
-        // automargin grows the margins to fit tick and axis labels, so category names are never clipped.
-        xaxis: { gridcolor: grid, zerolinecolor: grid, ...((figure.layout?.xaxis as object) ?? {}), automargin: true },
-        yaxis: { gridcolor: grid, zerolinecolor: grid, ...((figure.layout?.yaxis as object) ?? {}), automargin: true },
-        legend: { orientation: "h", y: -0.2, ...((figure.layout?.legend as object) ?? {}) },
-        title: figure.layout?.title
-          ? { ...(figure.layout.title as object), font: { size: 13, color: cssVar("--label") }, x: 0, xanchor: "left" }
-          : undefined,
-      };
-      Promise.resolve(
-        api.react(el, recolor(figure.data, colors) as PlotlyTypes.Data[], recolor(layout, colors) as Partial<PlotlyTypes.Layout>, {
-          responsive: true,
-          displaylogo: false,
-          displayModeBar: false,
-        }),
-      )
-        .then(() => {
-          const gd = el as GraphDiv;
-          if (typeof gd.on !== "function") return;
-          for (const ev of ["plotly_click", "plotly_selected", "plotly_deselect"]) gd.removeAllListeners?.(ev);
-          gd.on("plotly_click", (e) => {
-            const p = (e as { points?: ChartPoint[] }).points?.[0];
-            if (p) handlers.current.onPointClick?.(p);
-          });
-          gd.on("plotly_selected", (e) => {
-            const x = (e as { range?: { x?: [unknown, unknown] } } | undefined)?.range?.x;
-            if (x) handlers.current.onSelectX?.([String(x[0]), String(x[1])]);
-          });
-          gd.on("plotly_deselect", () => handlers.current.onSelectX?.(null));
-        })
-        .catch(fail);
-    };
     void loadPlotly().then(
       (loaded) => {
         if (cancelled) return;
-        api = loaded;
+        api.current = loaded;
         setReady(true);
-        draw();
       },
       (error) => {
-        fail(error);
-        if (!cancelled) setReady(true);
+        console.error("Couldn't draw the chart", error);
+        if (!cancelled) {
+          setFailed(true);
+          setReady(true);
+        }
       },
     );
-    const observer = new MutationObserver(draw); // re-theme on a light/dark switch
+    const redraw = () => setTheme((n) => n + 1);
+    const observer = new MutationObserver(redraw); // re-theme on a light/dark switch
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     // Under the "system" theme there is no data-theme change, only the OS flipping its color scheme.
     const scheme = window.matchMedia?.("(prefers-color-scheme: dark)");
     const onScheme = () => {
-      if (!document.documentElement.dataset.theme) draw();
+      if (!document.documentElement.dataset.theme) redraw();
     };
     scheme?.addEventListener?.("change", onScheme);
     return () => {
       cancelled = true;
       observer.disconnect();
       scheme?.removeEventListener?.("change", onScheme);
-      api?.purge(el);
+      api.current?.purge(el);
     };
-  }, [figure, height, attempt]);
+  }, [attempt]);
+
+  useEffect(() => {
+    const el = ref.current;
+    const plot = api.current;
+    if (!el || !plot || !ready || failed) return;
+    const secondary = cssVar("--secondary");
+    const grid = cssVar("--separator");
+    const colors = colorway();
+    const muted = cssVar("--tertiary") || secondary;
+    const data = styleTraces(recolor(figure.data, colors) as unknown[], cssVar("--raised") || "#fff", colors);
+    const styled = styleLayout(data, { grid, muted });
+    // Only a chart that is already on screen animates: the first draw appears at once.
+    const drawn = ((el as GraphDiv & { data?: unknown[] }).data?.length ?? 0) > 0;
+    const layout = {
+      bargap: styled.bargap,
+      ...(styled.hovermode ? { hovermode: styled.hovermode } : {}),
+      ...(figure.layout ?? {}),
+      template: undefined,
+      height,
+      autosize: true,
+      paper_bgcolor: "rgba(0,0,0,0)",
+      plot_bgcolor: "rgba(0,0,0,0)",
+      font: { family: UI_FONT, size: 12, color: secondary },
+      // Hover cards match the app's raised panes rather than Plotly's coloured boxes.
+      hoverlabel: {
+        bgcolor: cssVar("--raised"),
+        bordercolor: grid,
+        font: { family: UI_FONT, size: 12, color: cssVar("--label") },
+        ...((figure.layout?.hoverlabel as object) ?? {}),
+      },
+      colorway: colors,
+      margin: { l: 48, r: 12, t: figure.layout?.title ? 40 : 16, b: 36, ...((figure.layout?.margin as object) ?? {}) },
+      // automargin grows the margins to fit tick and axis labels, so category names are never clipped.
+      xaxis: { ...layer(styled.xaxis as Record<string, unknown>, figure.layout?.xaxis), automargin: true },
+      yaxis: { ...layer(styled.yaxis as Record<string, unknown>, figure.layout?.yaxis), automargin: true },
+      legend: {
+        orientation: "h",
+        x: 0,
+        y: 1.02,
+        yanchor: "bottom",
+        font: { size: 11, color: secondary },
+        itemsizing: "constant",
+        ...((figure.layout?.legend as object) ?? {}),
+      },
+      title: figure.layout?.title
+        ? { ...(figure.layout.title as object), font: { family: DISPLAY_FONT, size: 14, color: cssVar("--label") }, x: 0, xanchor: "left" }
+        : undefined,
+      transition: animate && drawn && !reduced ? { duration: TRANSITION_MS, easing: "cubic-in-out" } : undefined,
+    };
+    Promise.resolve(
+      plot.react(el, data as PlotlyTypes.Data[], recolor(layout, colors) as Partial<PlotlyTypes.Layout>, {
+        responsive: true,
+        displaylogo: false,
+        displayModeBar: false,
+      }),
+    )
+      .then(() => {
+        const gd = el as GraphDiv;
+        if (typeof gd.on !== "function") return;
+        for (const ev of ["plotly_click", "plotly_selected", "plotly_deselect"]) gd.removeAllListeners?.(ev);
+        gd.on("plotly_click", (e) => {
+          const p = (e as { points?: ChartPoint[] }).points?.[0];
+          if (p) handlers.current.onPointClick?.(p);
+        });
+        gd.on("plotly_selected", (e) => {
+          const x = (e as { range?: { x?: [unknown, unknown] } } | undefined)?.range?.x;
+          if (x) handlers.current.onSelectX?.([String(x[0]), String(x[1])]);
+        });
+        gd.on("plotly_deselect", () => handlers.current.onSelectX?.(null));
+      })
+      .catch((error: unknown) => {
+        console.error("Couldn't draw the chart", error);
+        setFailed(true);
+      });
+  }, [figure, height, ready, failed, theme, animate, reduced]);
 
   if (failed) {
     return (

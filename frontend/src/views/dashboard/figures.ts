@@ -21,6 +21,8 @@ export const OTHER_KEY = "__other__";
 const SERIES = ["var(--accent)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--chart-6)", "var(--chart-7)", "var(--chart-8)"];
 const HOVER = { bgcolor: "var(--raised)", bordercolor: "var(--separator)", font: { color: "var(--label)", size: 12 } };
 const BAR_ROW = 30;
+/** Vertical, from clear at the baseline (0) to a light accent wash under the line (1). */
+const AREA_GRADIENT = { type: "vertical", colorscale: [[0, "var(--accent)@0"], [1, "var(--accent)@0.26"]] };
 
 /** Pixel height for a horizontal bar chart of ``n`` bars. */
 export function barHeight(n: number): number {
@@ -55,7 +57,8 @@ export function trendFigure(
       x: xs.slice(0, cut),
       y: ys.slice(0, cut),
       customdata: text.slice(0, cut),
-      ...(single ? { fill: "tozeroy", fillcolor: "var(--accent)@0.10" } : {}),
+      // One series gets an area that fades from the line down to the baseline.
+      ...(single ? { fill: "tozeroy", fillcolor: "var(--accent)@0.10", fillgradient: AREA_GRADIENT } : {}),
     });
     if (cut < xs.length) {
       data.push({
@@ -111,7 +114,10 @@ export function breakdownFigure(b: DashBreakdown, format: DashFormat, agg: DashA
   const custom = b.bars.map((x) => [x.label, share(x.share, agg) ? `${formatExact(x.value, format)} · ${share(x.share, agg)}` : formatExact(x.value, format)]);
   const selected = new Set(b.selected.map(String));
   const opacity = b.bars.map((x) => (selected.size === 0 || selected.has(x.label) ? 1 : 0.32));
-  const colors = labels.map(() => "var(--accent)");
+  // With nothing selected, the leader carries the accent and the rest are softened: the largest group, or
+  // on a timeline the latest period.
+  const lead = selected.size ? -1 : b.timeline ? b.bars.length - 1 : 0;
+  const colors: string[] = labels.map((_, i) => (selected.size || i === lead ? "var(--accent)" : "var(--accent)@0.5"));
   if (b.other != null) {
     labels.push(`Other (${b.levels - b.bars.length})`);
     values.push(b.other);
@@ -119,15 +125,30 @@ export function breakdownFigure(b: DashBreakdown, format: DashFormat, agg: DashA
     opacity.push(selected.size ? 0.32 : 1);
     colors.push("var(--tertiary)@0.6");
   }
+  const top = Math.max(0, ...values.filter((v): v is number => typeof v === "number"));
   return {
     data: [
       {
+        // A faint full-length track behind each bar: reads like a progress bar, and makes the whole row a
+        // click target. First, so the overlaid value bar draws over it; no hover card of its own.
         type: "bar",
+        name: "track",
+        orientation: "h",
+        y: labels,
+        x: labels.map(() => top),
+        customdata: custom,
+        marker: { color: "var(--label)@0.06", cornerradius: 6 },
+        hoverinfo: "none",
+        showlegend: false,
+      },
+      {
+        type: "bar",
+        name: "value",
         orientation: "h",
         y: labels,
         x: values,
         customdata: custom,
-        marker: { color: colors, opacity, cornerradius: 4 },
+        marker: { color: colors, opacity, cornerradius: 6 },
         text: values.map((v) => formatValue(v, format)),
         textposition: "outside",
         cliponaxis: false,
@@ -137,7 +158,9 @@ export function breakdownFigure(b: DashBreakdown, format: DashFormat, agg: DashA
     ],
     layout: {
       margin: { t: 4, r: 48, b: 4, l: 8 },
-      bargap: 0.28,
+      bargap: 0.38,
+      barmode: "overlay",
+      showlegend: false,
       hoverlabel: HOVER,
       xaxis: { visible: false, fixedrange: true, rangemode: "tozero" },
       // Category labels such as "2025-10" or "1" would otherwise make Plotly guess a date or number axis.
