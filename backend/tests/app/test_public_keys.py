@@ -142,3 +142,16 @@ def test_log_filter_scrubs_key_shapes():
     rec = logging.LogRecord("x", logging.INFO, "f", 1, "headers %s and xai-abcDEF123 and X-Model-Key: hunter2", ("sk-ant-api03-zzz",), None)
     assert KeyRedactingFilter().filter(rec)
     assert rec.getMessage() == "headers [key] and [key] and X-Model-Key: [key]"
+
+
+def test_redaction_keeps_uvicorn_access_records_formattable():
+    from uvicorn.logging import AccessFormatter
+
+    from adsci.app.public.keys import install_log_redaction
+
+    install_log_redaction()
+    rec = logging.getLogger("uvicorn.access").makeRecord(
+        "uvicorn.access", logging.INFO, "f", 1, '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:1", "POST", "/api/x?k=sk-test-SECRET987", "1.1", 200), None)
+    line = AccessFormatter("%(message)s", use_colors=False).format(rec)
+    assert "POST" in line and "200" in line and SECRET not in line and "[key]" in line

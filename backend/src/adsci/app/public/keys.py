@@ -54,8 +54,13 @@ class KeyRedactingFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
-            record.msg = _scrub_shapes(record.getMessage())
-            record.args = None
+            # Keep args' shape: handlers like uvicorn's access formatter unpack them.
+            if isinstance(record.msg, str):
+                record.msg = _scrub_shapes(record.msg)
+            if isinstance(record.args, tuple):
+                record.args = tuple(_scrub_shapes(a) if isinstance(a, str) else a for a in record.args)
+            elif isinstance(record.args, dict):
+                record.args = {k: _scrub_shapes(v) if isinstance(v, str) else v for k, v in record.args.items()}
             if record.exc_info:
                 record.exc_text = _scrub_shapes(logging.Formatter().formatException(record.exc_info))
             elif record.exc_text:
@@ -68,7 +73,6 @@ class KeyRedactingFilter(logging.Filter):
 def install_log_redaction() -> None:
     """Scrub every record at creation, so handlers added later (and other loggers' records) are covered too."""
     redactor = KeyRedactingFilter()
-    logging.getLogger().addFilter(redactor)
     make = logging.getLogRecordFactory()
     if getattr(make, "_adsci_redacting", False):
         return
