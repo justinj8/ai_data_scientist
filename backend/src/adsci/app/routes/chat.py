@@ -13,6 +13,7 @@ from starlette.background import BackgroundTask
 
 from adsci.agent.events import DoneEvent, ErrorEvent
 from adsci.app.public.keys import key_from_headers, resolve_model, scrub
+from adsci.app.public.ratelimit import ask_limit
 from adsci.app.public.visitor import owned_workspace
 from adsci.llm.base import ProviderError
 
@@ -26,7 +27,7 @@ class AskBody(BaseModel):
     model: str | None = None  # "opus" | "sonnet" | "gpt" | "grok" | a model id; default: opus
 
 
-@router.post("/workspaces/{wid}/ask", dependencies=[Depends(owned_workspace)])
+@router.post("/workspaces/{wid}/ask", dependencies=[Depends(owned_workspace), Depends(ask_limit)])
 async def ask(request: Request, wid: str, body: AskBody) -> EventSourceResponse:
     public = request.app.state.settings.public
     # Public mode runs on the visitor's own key. Only the adapter and the key (for scrubbing) leave this block.

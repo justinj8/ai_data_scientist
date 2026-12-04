@@ -9,8 +9,8 @@ import mimetypes
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from adsci.agent.orchestrator import Orchestrator
@@ -40,6 +40,7 @@ from adsci.auth.grok import GrokAuth
 from adsci.auth.store import CredentialStore, load_store_key
 from adsci.briefing.runner import BriefingRunner
 from adsci.config import Settings, get_settings
+from adsci.kernel.pool import BUSY_MESSAGE, PoolExhausted
 from adsci.llm.registry import AdapterFactory, ModelRegistry
 from adsci.tools.base import default_registry
 
@@ -84,6 +85,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="AI Data Scientist", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
+
+    @app.exception_handler(PoolExhausted)
+    async def busy(request: Request, exc: PoolExhausted) -> JSONResponse:
+        # Every sandbox kernel is taken; inside the Ask stream the orchestrator answers this itself.
+        return JSONResponse({"detail": BUSY_MESSAGE}, status_code=503)
+
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     if settings.kernel_users:
         # Sandboxed kernels (Docker) must not reach the control API through localhost.

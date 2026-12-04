@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 from adsci.config import Settings
 from adsci.data.base import DataRef
 from adsci.data.sql_guard import UnsafeSQLError
+from adsci.kernel.pool import PoolExhausted
 from adsci.llm.types import ToolSpec
 
 # ---------------------------------------------------------------- UI blocks
@@ -210,6 +211,8 @@ class ToolRegistry:
             return await tool.run(args, ctx)
         except UnsafeSQLError as e:
             return _error(str(e))
+        except PoolExhausted:
+            raise  # the caller answers "busy"; the model can't fix it by retrying
         except KeyError as e:
             return _error(str(e.args[0]) if e.args else str(e))
         except Exception as e:  # noqa: BLE001 - every failure goes back to the model to self-correct

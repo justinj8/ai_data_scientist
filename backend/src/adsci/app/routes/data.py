@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from adsci.app.public import limits
 from adsci.app.public.guards import local_only
+from adsci.app.public.ratelimit import upload_limit
 from adsci.app.public.visitor import owned_workspace
 from adsci.app.sessions import FILES_SOURCE, Session
 from adsci.combine.source import COMBINED_SOURCE
@@ -72,7 +73,7 @@ def get_schema(request: Request, wid: str) -> dict[str, list[SourceOut | Unavail
     return {"sources": out}
 
 
-@router.post("/workspaces/{wid}/files", dependencies=[Depends(owned_workspace)])
+@router.post("/workspaces/{wid}/files", dependencies=[Depends(owned_workspace), Depends(upload_limit)])
 def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dict[str, list[LoadReport]]:
     s = _session(request, wid)
     name = re.sub(r"[^\w.\- ]", "_", file.filename or "upload")

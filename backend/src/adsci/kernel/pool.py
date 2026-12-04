@@ -26,6 +26,9 @@ def kill_user_processes(user: str) -> None:
         log.warning("Sandbox: could not stop leftover processes of %s (exit %s): %s", user, r.returncode, stderr)
 
 
+BUSY_MESSAGE = "Busy, try again in a minute."
+
+
 class PoolExhausted(RuntimeError):
     pass
 

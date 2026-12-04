@@ -6,13 +6,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from adsci.app.public.guards import public_only
 from adsci.app.public.keys import key_from_headers, provider_choices, scrub
+from adsci.app.public.ratelimit import ask_limit
 from adsci.llm.base import ProviderError
 from adsci.llm.registry import ModelChoice
 
 router = APIRouter(prefix="/api/public", dependencies=[Depends(public_only)])
 
 
-@router.post("/check-key")
+# Shares the ask limit: otherwise this would be an unlimited way to test stolen keys through our IP.
+@router.post("/check-key", dependencies=[Depends(ask_limit)])
 async def check_key(request: Request) -> dict[str, list[ModelChoice]]:
     """Checks the visitor's key by listing models with it; the key is never kept."""
     try:
