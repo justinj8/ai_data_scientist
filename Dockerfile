@@ -43,8 +43,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends sudo procps ipt
  && mkdir -p /app/data /tmp/adsci-kernels && chown adsci /app/data /tmp/adsci-kernels \
  && chmod 700 /app/data && chmod 711 /tmp/adsci-kernels \
  && printf '%s\n' \
-    'Defaults:adsci !requiretty, env_keep += "ADSCI_INTERNAL_URL ADSCI_SESSION_ID ADSCI_TOKEN ADSCI_PREVIEW_ROWS ADSCI_KERNEL_MEMORY_BYTES HOME IPYTHONDIR MPLCONFIGDIR PYTHONNOUSERSITE"' \
-    'adsci ALL=(%adsci-kernel) NOPASSWD: /app/backend/.venv/bin/python -m ipykernel_launcher -f *, /usr/bin/pkill -KILL -U *' \
+    'Defaults:adsci !requiretty, env_keep += "ADSCI_INTERNAL_URL ADSCI_SESSION_ID ADSCI_TOKEN ADSCI_PREVIEW_ROWS ADSCI_KERNEL_MEMORY_BYTES HOME IPYTHONDIR MPLCONFIGDIR PYTHONNOUSERSITE TMPDIR TEMP TMP"' \
+    'adsci ALL=(%adsci-kernel) NOPASSWD: /app/backend/.venv/bin/python -m ipykernel_launcher -f *, /usr/bin/pkill -KILL -U *, /app/backend/.venv/bin/python -I -m adsci.kernel.tmpclean' \
     > /etc/sudoers.d/adsci-kernel && chmod 440 /etc/sudoers.d/adsci-kernel
 ENV ADSCI_KERNEL_USERS='["kernel0","kernel1","kernel2","kernel3","kernel4","kernel5","kernel6","kernel7","kernel8","kernel9","kernel10","kernel11","kernel12","kernel13","kernel14","kernel15"]' \
     ADSCI_KERNEL_WORK_ROOT=/tmp/adsci-kernels

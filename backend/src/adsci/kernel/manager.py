@@ -154,21 +154,33 @@ class KernelSession:
         if self.run_as:
             # Sandbox users are reused across sessions: give each kernel a fresh home inside its own session
             # directory and ignore per-user site-packages, so nothing planted by an earlier session runs here.
+            # Temp files go there too, not to the /tmp every kernel shares.
+            tmp = str(self.tmpdir)
             extra.update(
                 HOME=str(self.workdir),
                 IPYTHONDIR=str(self.workdir / ".ipython"),
                 MPLCONFIGDIR=str(self.workdir / ".config" / "matplotlib"),
                 PYTHONNOUSERSITE="1",
+                TMPDIR=tmp,
+                TEMP=tmp,
+                TMP=tmp,
             )
         return kernel_env(extra)
 
-    def _prepare_shared_workdir(self) -> None:
-        """Let the sandbox user (a member of ``group``) use the work directory, and nothing else of ours."""
-        if self.group:
-            import grp
+    @property
+    def tmpdir(self) -> Path:
+        return self.workdir / "tmp"
 
-            os.chown(self.workdir, -1, grp.getgrnam(self.group).gr_gid)
-        os.chmod(self.workdir, 0o2770)
+    def _prepare_shared_workdir(self) -> None:
+        """Let the sandbox user (a member of ``group``) use the work directory and its temp directory, and
+        nothing else of ours."""
+        self.tmpdir.mkdir(exist_ok=True)
+        for d in (self.workdir, self.tmpdir):
+            if self.group:
+                import grp
+
+                os.chown(d, -1, grp.getgrnam(self.group).gr_gid)
+            os.chmod(d, 0o2770)
 
     async def _connect(self) -> None:
         assert self._km is not None
