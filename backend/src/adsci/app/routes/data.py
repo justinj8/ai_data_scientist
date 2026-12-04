@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from adsci.app.public import limits
 from adsci.app.public.guards import local_only
 from adsci.app.public.visitor import owned_workspace
 from adsci.app.sessions import FILES_SOURCE, Session
@@ -19,7 +20,6 @@ from adsci.data.databases import ConnectionConfig, ConnectionFailed, SQLAlchemyD
 from adsci.samples import ensure_samples
 
 router = APIRouter(prefix="/api")
-MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 ALLOWED_SUFFIXES = {".csv", ".xlsx"}
 SAMPLE_SQLITE = "retail_sqlite"
 RESERVED_NAMES = {FILES_SOURCE, COMBINED_SOURCE}  # the uploads and the combined datasets
@@ -81,14 +81,29 @@ def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dic
         raise HTTPException(status_code=415, detail="Only .csv and .xlsx files are supported.")
     dest = s.dir / "uploads" / name
     dest.parent.mkdir(parents=True, exist_ok=True)
+    settings = request.app.state.settings
+    file_cap = limits.max_upload_bytes(settings)
+    mb = 1024 * 1024
+    # In public mode the workspace as a whole is capped; a re-upload replaces its old copy.
+    room = None
+    if settings.public:
+        used = limits.workspace_bytes(s.dir) - (dest.stat().st_size if dest.exists() else 0)
+        room = limits.PUBLIC_WORKSPACE_BYTES - used
     written = 0
     with dest.open("wb") as out:
         while chunk := file.file.read(1024 * 1024):
             written += len(chunk)
-            if written > MAX_UPLOAD_BYTES:
+            too_big = written > file_cap
+            if too_big or (room is not None and written > room):
                 out.close()
                 dest.unlink(missing_ok=True)
-                raise HTTPException(status_code=413, detail="File is larger than 200 MB.")
+                if too_big:
+                    detail = (f"Files can be up to {file_cap // mb} MB here." if settings.public
+                              else f"File is larger than {file_cap // mb} MB.")
+                else:
+                    detail = (f"This workspace is full ({limits.PUBLIC_WORKSPACE_BYTES // mb} MB). "
+                              "Remove a file or start a new workspace.")
+                raise HTTPException(status_code=413, detail=detail)
             out.write(chunk)
     try:
         reports = s.files.add_file(dest)

@@ -6,9 +6,10 @@ import asyncio
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, StringConstraints
 
+from adsci.app.public import limits
 from adsci.app.public.visitor import owned_workspace, visitor_id
 from adsci.app.sessions import DEFAULT_NAME, MAX_NAME, SessionManager
 from adsci.app.store import WorkspaceRow
@@ -43,6 +44,16 @@ def _sessions(request: Request) -> SessionManager:
     return request.app.state.sessions
 
 
+def _check_room(request: Request) -> None:
+    """Public mode: a visitor holds at most MAX_WORKSPACES."""
+    vid = visitor_id(request)
+    if vid is not None and request.app.state.store.count_owned(vid) >= limits.MAX_WORKSPACES:
+        raise HTTPException(
+            status_code=429,
+            detail=f"You can have up to {limits.MAX_WORKSPACES} workspaces. Delete one to make another.",
+        )
+
+
 @router.get("")
 async def list_workspaces(request: Request) -> dict[str, list[WorkspaceOut]]:
     rows = await asyncio.to_thread(_sessions(request).ensure_default, visitor_id(request))
@@ -51,6 +62,7 @@ async def list_workspaces(request: Request) -> dict[str, list[WorkspaceOut]]:
 
 @router.post("")
 async def create_workspace(request: Request, body: NewWorkspace | None = None) -> WorkspaceOut:
+    _check_room(request)
     sessions = _sessions(request)
     s = await asyncio.to_thread(sessions.create, (body or NewWorkspace()).name, visitor_id(request))
     return WorkspaceOut.of(sessions.row(s.id))
@@ -73,6 +85,7 @@ async def patch_workspace(request: Request, wid: str, body: WorkspacePatch) -> W
 
 @router.post("/{wid}/duplicate", dependencies=[Depends(owned_workspace)])
 async def duplicate_workspace(request: Request, wid: str) -> WorkspaceOut:
+    _check_room(request)
     sessions = _sessions(request)
     s = await asyncio.to_thread(sessions.duplicate, wid)
     return WorkspaceOut.of(sessions.row(s.id))

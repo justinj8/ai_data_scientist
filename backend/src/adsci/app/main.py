@@ -15,6 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from adsci.agent.orchestrator import Orchestrator
 from adsci.agent.verifier import Verifier
 from adsci.app.boundary import SandboxBoundaryMiddleware
+from adsci.app.public import limits
 from adsci.app.public.visitor import VisitorMiddleware
 from adsci.app.routes import (
     auth,
@@ -57,12 +58,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await asyncio.sleep(REAP_INTERVAL_S)
                 await asyncio.to_thread(sessions.reap_idle, datetime.now(UTC))
 
+        async def sweeper() -> None:
+            while True:
+                await asyncio.sleep(limits.SWEEP_INTERVAL_S)
+                await asyncio.to_thread(limits.sweep_idle, sessions, workspace_store, datetime.now(UTC))
+
         app.state.briefings.bind(asyncio.get_running_loop())
-        task = asyncio.create_task(reaper())
+        tasks = [asyncio.create_task(reaper())]
+        if settings.public:
+            tasks.append(asyncio.create_task(sweeper()))
         try:
             yield
         finally:
-            task.cancel()
+            for t in tasks:
+                t.cancel()
             await app.state.briefings.shutdown()
             await asyncio.to_thread(sessions.close_all)
 
