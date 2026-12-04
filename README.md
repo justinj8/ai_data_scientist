@@ -1,4 +1,4 @@
-# AI Data Scientist
+# Apollo: The AI Data Scientist
 
 Ask questions about your data in plain English. An agent plans the analysis, runs SQL, Python, statistical tests
 and machine-learning models, **checks every number in its answer against the results**, and shows each step's

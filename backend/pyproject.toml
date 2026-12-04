@@ -1,7 +1,7 @@
 [project]
 name = "adsci"
 version = "0.1.0"
-description = "AI Data Scientist: an agent that analyzes CSV/XLSX files and live databases with SQL, Python, statistics and ML."
+description = "Apollo, the AI Data Scientist: an agent that analyzes CSV/XLSX files and live databases with SQL, Python, statistics and ML."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

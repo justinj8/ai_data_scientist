@@ -30,7 +30,7 @@ def block_md(block: dict) -> str:
 
 
 def build_report(session) -> str:
-    out = ["# AI Data Scientist report", f"_Generated {datetime.now(UTC):%Y-%m-%d %H:%M} UTC._", ""]
+    out = ["# Apollo report", f"_Generated {datetime.now(UTC):%Y-%m-%d %H:%M} UTC._", ""]
     out.append("**Data sources:** " + (", ".join(f"`{n}` ({s.dialect})" for n, s in session.sources.items()) or "none"))
     for q in session.questions:
         out += ["", f"## {q.question}", f"_Model: {q.model_id}_", ""]

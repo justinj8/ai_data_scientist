@@ -96,7 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await app.state.briefings.shutdown()
             await asyncio.to_thread(sessions.close_all)
 
-    app = FastAPI(title="AI Data Scientist", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Apollo: The AI Data Scientist", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
 
     @app.exception_handler(PoolExhausted)

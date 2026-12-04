@@ -37,7 +37,7 @@ def sandbox_kernelspec(user: str) -> dict:
     """A kernelspec that starts the kernel as another OS user, so it can't read the app's files (credentials)."""
     return {
         "argv": ["sudo", "-n", "-u", user, sys.executable, "-m", "ipykernel_launcher", "-f", "{connection_file}"],
-        "display_name": "AI Data Scientist (sandboxed)",
+        "display_name": "Apollo (sandboxed)",
         "language": "python",
         "interrupt_mode": "signal",
     }

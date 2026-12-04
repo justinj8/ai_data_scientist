@@ -650,7 +650,7 @@ test("deleting a dataset that others read says they will show as Broken", RADIX,
 
 test("connect a database is hidden in public mode", RADIX, async () => {
   renderShell({ public: true });
-  await screen.findByText(/^Public demo\./);
+  await screen.findByText(/^Apollo public demo\./);
   await screen.findByText("orders");
   await user.click(screen.getByRole("button", { name: "Add data" }));
   await screen.findByRole("menuitem", { name: "Upload files" });
@@ -662,12 +662,12 @@ test("connect a database is offered when not public", RADIX, async () => {
   await screen.findByText("orders");
   await user.click(screen.getByRole("button", { name: "Add data" }));
   expect(await screen.findByRole("menuitem", { name: "Connect a database" })).toBeInTheDocument();
-  expect(screen.queryByText(/^Public demo\./)).toBeNull();
+  expect(screen.queryByText(/^Apollo public demo\./)).toBeNull();
 });
 
 test("connect a database is not a palette command in public mode", RADIX, async () => {
   renderShell({ public: true });
-  await screen.findByText(/^Public demo\./);
+  await screen.findByText(/^Apollo public demo\./);
   await user.keyboard("{Control>}k{/Control}");
   await screen.findByRole("dialog", { name: "Command palette" });
   await screen.findByText("Upload files");

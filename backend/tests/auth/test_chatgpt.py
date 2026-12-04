@@ -28,7 +28,7 @@ async def test_start_builds_spec_compliant_url(auth):
     url = auth.start()
     assert url.startswith("https://auth.openai.com/api/accounts/authorize?")
     p = _params(url)
-    assert p["client_id"] == "dynamic_agent_client" and p["agent_name_hint"] == "AI Data Scientist"
+    assert p["client_id"] == "dynamic_agent_client" and p["agent_name_hint"] == "Apollo"
     assert p["ext_agent_host_id"].startswith("urn:uuid:") and p["code_challenge_method"] == "S256"
     assert set(p["scope"].split()) == {"openid", "profile", "email", "offline_access", "resource.invoke",
                                        "chatgpt.tokens.use.direct"}

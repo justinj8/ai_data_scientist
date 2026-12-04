@@ -9,7 +9,7 @@ import { api } from "../api/client";
 import { PublicNotice } from "./PublicNotice";
 
 const mocked = vi.mocked(api);
-const COPY = "Public demo. Files are deleted after 24 hours idle; don't upload anything sensitive. Your API key stays in this tab.";
+const COPY = "Apollo public demo. Files are deleted after 24 hours idle; don't upload anything sensitive. Your API key stays in this tab.";
 
 function renderNotice() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

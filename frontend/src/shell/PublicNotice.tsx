@@ -28,7 +28,7 @@ export function PublicNotice() {
   return (
     <div role="note" className="t-caption flex items-center gap-2 border-b-[0.5px] border-separator bg-fill px-4 py-1 text-secondary">
       <p className="min-w-0 flex-1">
-        Public demo. Files are deleted after 24 hours idle; don't upload anything sensitive. Your API key stays in this tab.
+        Apollo public demo. Files are deleted after 24 hours idle; don't upload anything sensitive. Your API key stays in this tab.
       </p>
       <button
         type="button"
