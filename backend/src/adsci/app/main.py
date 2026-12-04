@@ -17,6 +17,7 @@ from adsci.agent.orchestrator import Orchestrator
 from adsci.agent.verifier import Verifier
 from adsci.app.boundary import SandboxBoundaryMiddleware
 from adsci.app.public import limits
+from adsci.app.public.bodylimit import BodyLimitMiddleware
 from adsci.app.public.keys import install_log_redaction
 from adsci.app.public.visitor import VisitorMiddleware
 from adsci.app.routes import (
@@ -103,6 +104,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.add_middleware(SandboxBoundaryMiddleware)
     if settings.public:
         app.add_middleware(VisitorMiddleware, secret=load_store_key(settings), secure=settings.cookie_secure)
+        # Outermost, so an oversized body is refused before anything reads it.
+        app.add_middleware(BodyLimitMiddleware, file_limit=limits.max_upload_bytes(settings))
         install_log_redaction()
     app.state.store = workspace_store
     app.state.sessions = sessions
