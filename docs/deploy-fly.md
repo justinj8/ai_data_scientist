@@ -43,7 +43,7 @@ Use the region from `fly.toml` (`iad`) when asked. This is the persistent disk m
 fly secrets set ADSCI_SECRET_KEY=$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')
 ```
 
-This generates a random key on your machine and stores it only in Fly. It encrypts the credential store; never commit it. Keep a copy in your password manager: if you lose it, stored credentials cannot be decrypted.
+This generates a random key on your machine and stores it only in Fly, so you never see it and there is nothing to keep. It signs visitors' cookies and encrypts the credential store; never commit it. If it is ever lost or leaked, set a new one with the same command: visitors' cookies reset (they get a fresh workspace) and any stored credentials must be entered again.
 
 ## 6. Deploy
 
@@ -52,6 +52,8 @@ fly deploy
 ```
 
 Builds the Docker image remotely and starts one machine. The first build takes several minutes. Expect "Visit your newly deployed app at https://<app>.fly.dev/".
+
+Memory: the machine has 4 GB for the app and every analysis kernel together. When it runs out, the Linux OOM killer stops a kernel (each one marks itself first in line), not the app; that visitor's kernel restarts and the variables it held are gone.
 
 ## 7. First deploy check
 

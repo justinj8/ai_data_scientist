@@ -58,6 +58,8 @@ def _check_room(request: Request) -> None:
 @router.get("")
 async def list_workspaces(request: Request) -> dict[str, list[WorkspaceOut]]:
     vid = visitor_id(request)
+    if vid is None and request.app.state.settings.public:
+        raise HTTPException(status_code=404, detail="Not found.")  # never list every visitor's workspaces
     # A visitor with no workspace is about to get a default one: that counts as a new workspace for its IP,
     # since a client that drops its cookie is a new visitor every time.
     if vid is not None and request.app.state.store.count_owned(vid) == 0:

@@ -3,7 +3,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import { api } from "./client";
 import type { ModelChoice, Provider } from "./types";
 
-/** `{public: true}` on the hosted demo. Fetched once; a failed fetch reads as the local app. */
+/** `{public: true}` on the hosted demo. Fetched once, before the shell renders; a failed fetch shows the load error with Retry. */
 export function useAppConfig() {
   return useQuery({ queryKey: ["config"], queryFn: () => api.getConfig(), staleTime: Infinity });
 }

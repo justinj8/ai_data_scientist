@@ -40,6 +40,7 @@ async def kernel(tmp_path):
         data_dir=tmp_path / "data",
         secret_key_file=tmp_path / "secret.key",
         internal_base_url=f"http://127.0.0.1:{port}",
+        allowed_hosts=["adsci-demo.fly.dev"],  # as on Fly: only the public host
     )
     assert settings.kernel_users, "needs the image's sandbox users"
     app = create_app(settings)
@@ -81,8 +82,9 @@ async def test_kernel_cannot_serve_off_loopback(kernel):
     assert r.error is None, r.error
     port = int(r.stdout)
     socket.create_connection(("127.0.0.1", port), timeout=5).close()  # the app's way in still works
+    own = _own_address()  # outside the raises block: a missing route must fail the test, not pass it
     with pytest.raises(OSError):  # no reply leaves for anyone else
-        socket.create_connection((_own_address(), port), timeout=3).close()
+        socket.create_connection((own, port), timeout=3).close()
 
 
 async def test_kernel_bridge_still_works(kernel):

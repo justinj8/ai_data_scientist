@@ -132,3 +132,19 @@ def test_store_owner_migration_count_and_idle(tmp_path):
     assert {w.name for w in store.list("v2")} == {"Theirs"}
     assert len(store.list()) == 4
     assert store.idle_since(datetime.now(UTC) - timedelta(days=1)) == ["old"]
+
+
+async def test_list_without_a_visitor_lists_nothing_in_public_mode(public_client):
+    """Only the visitor middleware sets an id; if a request ever arrived without one, it must not list everyone's."""
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from adsci.app.routes.workspaces import list_workspaces
+
+    a, _ = public_client
+    a.get("/api/workspaces")  # someone's workspace exists
+    req = Request({"type": "http", "app": a.app, "method": "GET", "path": "/api/workspaces", "headers": [],
+                   "state": {}})
+    with pytest.raises(HTTPException) as e:
+        await list_workspaces(req)
+    assert e.value.status_code == 404

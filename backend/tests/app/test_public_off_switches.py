@@ -61,3 +61,17 @@ def test_briefing_never_resolves_a_model(public_client):
 def test_local_mode_unchanged(client):
     assert client.get("/api/credentials").status_code == 200
     assert client.get("/api/preferences").json() == {"ai_briefing": True}
+
+
+def test_public_mode_without_sandboxed_kernels_warns(tmp_path, caplog):
+    from adsci.app.main import create_app
+    from adsci.config import Settings
+
+    with caplog.at_level("WARNING", logger="adsci.app.main"):
+        create_app(Settings(data_dir=tmp_path / "a", secret_key_file=tmp_path / "k", public=True))
+    assert "WITHOUT SANDBOXED KERNELS" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="adsci.app.main"):
+        create_app(Settings(data_dir=tmp_path / "b", secret_key_file=tmp_path / "k", public=True, kernel_users=["k0"]))
+        create_app(Settings(data_dir=tmp_path / "c", secret_key_file=tmp_path / "k"))
+    assert "WITHOUT SANDBOXED KERNELS" not in caplog.text

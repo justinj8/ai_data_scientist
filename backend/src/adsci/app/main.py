@@ -65,15 +65,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await asyncio.sleep(REAP_INTERVAL_S)
                 await asyncio.to_thread(sessions.reap_idle, datetime.now(UTC))
 
+        loop = asyncio.get_running_loop()
+
+        async def cancel(wid: str) -> None:
+            app.state.briefings.cancel(wid)
+
+        def cancel_briefing(wid: str) -> None:
+            # Called from the sweep's thread: the briefing's task belongs to the event loop.
+            asyncio.run_coroutine_threadsafe(cancel(wid), loop).result(timeout=10)
+
         async def sweeper() -> None:
             while True:
                 await asyncio.sleep(limits.SWEEP_INTERVAL_S)
                 try:
-                    await asyncio.to_thread(limits.sweep_idle, sessions, workspace_store, datetime.now(UTC))
+                    await asyncio.to_thread(
+                        limits.sweep_idle, sessions, workspace_store, datetime.now(UTC), cancel_briefing
+                    )
                 except Exception:  # noqa: BLE001 - keep sweeping on the next tick
                     log.warning("idle sweep failed", exc_info=True)
 
-        app.state.briefings.bind(asyncio.get_running_loop())
+        app.state.briefings.bind(loop)
         tasks = [asyncio.create_task(reaper())]
         if settings.public:
             tasks.append(asyncio.create_task(sweeper()))
@@ -102,6 +113,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings.kernel_users:
         # Sandboxed kernels (Docker) must not reach the control API through localhost.
         app.add_middleware(SandboxBoundaryMiddleware)
+    if settings.public and not settings.kernel_users:
+        log.warning(
+            "PUBLIC MODE WITHOUT SANDBOXED KERNELS: visitors' analysis code will run as the app's own user, with "
+            "its files and network. Set ADSCI_KERNEL_USERS (the Docker image does) before exposing this server."
+        )
     if settings.public:
         app.add_middleware(VisitorMiddleware, secret=load_store_key(settings), secure=settings.cookie_secure)
         # Outermost, so an oversized body is refused before anything reads it.

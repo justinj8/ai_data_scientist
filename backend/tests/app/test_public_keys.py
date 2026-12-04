@@ -155,3 +155,18 @@ def test_redaction_keeps_uvicorn_access_records_formattable():
         ("127.0.0.1:1", "POST", "/api/x?k=sk-test-SECRET987", "1.1", 200), None)
     line = AccessFormatter("%(message)s", use_colors=False).format(rec)
     assert "POST" in line and "200" in line and SECRET not in line and "[key]" in line
+
+
+def test_log_filter_scrubs_objects_that_carry_a_key():
+    err = RuntimeError("provider said: bad key sk-ant-api03-zzz")
+    rec = logging.LogRecord("x", logging.INFO, "f", 1, "failed: %s after %d tries (%r)", (err, 3, [1]), None)
+    assert KeyRedactingFilter().filter(rec)
+    assert rec.getMessage() == "failed: provider said: bad key [key] after 3 tries ([1])"
+    assert rec.args[1] == 3  # numbers stay numbers, so %d still formats
+
+
+def test_log_filter_keeps_objects_without_a_key():
+    err = RuntimeError("nothing secret")
+    rec = logging.LogRecord("x", logging.INFO, "f", 1, "failed: %r", (err,), None)
+    KeyRedactingFilter().filter(rec)
+    assert rec.args[0] is err and rec.getMessage() == "failed: RuntimeError('nothing secret')"

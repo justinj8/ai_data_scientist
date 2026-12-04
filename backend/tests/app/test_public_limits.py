@@ -170,3 +170,44 @@ def test_used_workspace_is_not_swept(public_client):
     a.get(f"/api/workspaces/{wid}/schema")
     assert limits.sweep_idle(a.app.state.sessions, a.app.state.store, datetime.now(UTC)) == 0
     assert a.app.state.store.get(wid) is not None
+
+
+def test_sweep_cancels_the_briefing_before_deleting(public_client, monkeypatch):
+    a, _ = public_client
+    wid = _first_wid(a)
+    sessions, store = a.app.state.sessions, a.app.state.store
+    _backdate(a.app, wid, 25)
+    events = []
+    real_delete = sessions.delete
+    monkeypatch.setattr(sessions, "delete", lambda w: events.append(("delete", w)) or real_delete(w))
+    assert limits.sweep_idle(sessions, store, datetime.now(UTC), lambda w: events.append(("cancel", w))) == 1
+    assert events == [("cancel", wid), ("delete", wid)]
+
+
+def test_scheduled_sweep_cancels_briefings_on_the_event_loop(tmp_path, monkeypatch):
+    """The app's own sweep hands each swept workspace's briefing to the loop that owns its task."""
+    import threading
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from adsci.app.main import create_app
+    from adsci.config import Settings
+
+    seen = []
+
+    def fake_sweep(sessions, store, now, cancel_briefing=None):
+        cancel_briefing("w-idle")
+        return 1
+
+    monkeypatch.setattr(limits, "SWEEP_INTERVAL_S", 0.01)
+    monkeypatch.setattr(limits, "sweep_idle", fake_sweep)
+    app = create_app(Settings(data_dir=tmp_path / "d", secret_key_file=tmp_path / "k", public=True, cookie_secure=False))
+    monkeypatch.setattr(app.state.briefings, "cancel", lambda w: seen.append((w, threading.current_thread().name)))
+    with TestClient(app):
+        for _ in range(200):
+            if seen:
+                break
+            time.sleep(0.01)
+    assert seen and seen[0][0] == "w-idle"
+    assert not seen[0][1].startswith("asyncio_")  # ran on the loop's thread, not the sweep's worker thread

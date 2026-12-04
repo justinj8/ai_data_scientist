@@ -49,6 +49,21 @@ def _scrub_shapes(text: str) -> str:
     return _SECRET_SHAPES.sub(lambda m: f"{m.group(1)}[key]" if m.group(1) else "[key]", text)
 
 
+def _scrub_arg(arg: object) -> object:
+    """A log argument without key-shaped text. Other objects (an exception, say) are logged by their text, so
+    they become that text scrubbed, but only when it held a key: numbers stay numbers for %d."""
+    if isinstance(arg, str):
+        return _scrub_shapes(arg)
+    if arg is None or isinstance(arg, (int, float, bool)):
+        return arg
+    try:
+        text = str(arg)
+    except Exception:  # noqa: BLE001 - a broken __str__ fails the same way when the record is formatted
+        return arg
+    clean = _scrub_shapes(text)
+    return clean if clean != text else arg
+
+
 class KeyRedactingFilter(logging.Filter):
     """Removes key-shaped text from a log record's message and traceback."""
 
@@ -58,9 +73,9 @@ class KeyRedactingFilter(logging.Filter):
             if isinstance(record.msg, str):
                 record.msg = _scrub_shapes(record.msg)
             if isinstance(record.args, tuple):
-                record.args = tuple(_scrub_shapes(a) if isinstance(a, str) else a for a in record.args)
+                record.args = tuple(_scrub_arg(a) for a in record.args)
             elif isinstance(record.args, dict):
-                record.args = {k: _scrub_shapes(v) if isinstance(v, str) else v for k, v in record.args.items()}
+                record.args = {k: _scrub_arg(v) for k, v in record.args.items()}
             if record.exc_info:
                 record.exc_text = _scrub_shapes(logging.Formatter().formatException(record.exc_info))
             elif record.exc_text:

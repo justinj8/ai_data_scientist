@@ -1,4 +1,4 @@
-# Fly.io config for the public demo. "adsci-demo" is a placeholder: replace it in the two places below.
+# Fly.io config for the public demo. "adsci-demo" is a placeholder: replace it in the three places below.
 app = "adsci-demo"
 primary_region = "iad"
 

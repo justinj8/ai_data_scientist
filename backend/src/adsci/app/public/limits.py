@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -30,14 +31,22 @@ def workspace_bytes(session_dir: Path) -> int:
     return sum(p.stat().st_size for p in session_dir.rglob("*") if p.is_file())
 
 
-def sweep_idle(sessions: SessionManager, store: WorkspaceStore, now: datetime) -> int:
-    """Delete owned workspaces idle past the TTL, with their files. Local (ownerless) rows are never swept."""
+def sweep_idle(
+    sessions: SessionManager,
+    store: WorkspaceStore,
+    now: datetime,
+    cancel_briefing: Callable[[str], None] | None = None,
+) -> int:
+    """Delete owned workspaces idle past the TTL, with their files. Local (ownerless) rows are never swept.
+    ``cancel_briefing`` stops a workspace's briefing build first, as deleting it from the UI does."""
     swept = 0
     for wid in store.idle_since(now - IDLE_TTL):
         row = store.get(wid)
         if row is None or row.owner is None:
             continue
         try:
+            if cancel_briefing is not None:
+                cancel_briefing(wid)
             sessions.delete(wid)
         except Exception:  # noqa: BLE001 - one bad workspace must not stop the rest
             log.warning("could not sweep workspace %s", wid, exc_info=True)
