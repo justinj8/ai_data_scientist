@@ -55,6 +55,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning"]
+markers = ["egress: kernel network lockdown; runs only inside the Docker image (ADSCI_EGRESS_TEST=1)"]
 
 [tool.ruff]
 line-length = 110
