@@ -25,6 +25,13 @@ pytestmark = [
 PUBLIC_IP = ("1.1.1.1", 443)
 
 
+def _own_address() -> str:
+    """The container's non-loopback address (a UDP connect sends nothing)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(PUBLIC_IP)
+        return s.getsockname()[0]
+
+
 @pytest.fixture
 async def kernel(tmp_path):
     """A kernel started the way the app starts one: as a pool user, with the bridge on the app's real port."""
@@ -67,6 +74,15 @@ async def test_kernel_cannot_resolve_dns(kernel):
     socket.gethostbyname("example.com")  # the app itself can resolve
     r = await kernel.execute("import socket\nsocket.gethostbyname('example.com')", 30)
     assert r.error is not None and r.error.ename == "gaierror", r.error or "kernel resolved example.com"
+
+
+async def test_kernel_cannot_serve_off_loopback(kernel):
+    r = await kernel.execute("import socket\nsrv = socket.create_server(('0.0.0.0', 0))\nprint(srv.getsockname()[1])", 30)
+    assert r.error is None, r.error
+    port = int(r.stdout)
+    socket.create_connection(("127.0.0.1", port), timeout=5).close()  # the app's way in still works
+    with pytest.raises(OSError):  # no reply leaves for anyone else
+        socket.create_connection((_own_address(), port), timeout=3).close()
 
 
 async def test_kernel_bridge_still_works(kernel):

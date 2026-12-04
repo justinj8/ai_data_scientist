@@ -14,12 +14,13 @@ port=${config#* }
 if [ "$mode" = public ]; then
     # -I keeps these ahead of any rule already in the chain.
     iptables -I OUTPUT 1 -o lo -p tcp --dport "$port" -d 127.0.0.1 -m owner --uid-owner "$KERNEL_UIDS" -j ACCEPT
-    # Replies on connections the app opened to the kernel (its Jupyter channels); a kernel can't open one itself.
-    iptables -I OUTPUT 2 -m owner --uid-owner "$KERNEL_UIDS" -m conntrack --ctdir REPLY -j ACCEPT
+    # Replies to the app's Jupyter connections into the kernel, on loopback only: a kernel listening on another
+    # address can't answer anyone (traffic to the container's own address also runs over lo, hence -d).
+    iptables -I OUTPUT 2 -o lo -d 127.0.0.1 -m owner --uid-owner "$KERNEL_UIDS" -m conntrack --ctdir REPLY -j ACCEPT
     iptables -I OUTPUT 3 -m owner --uid-owner "$KERNEL_UIDS" -j REJECT
     # Without IPv6 in the kernel there is nothing to block; with it, ip6tables must work or we stop here.
     if [ -e /proc/net/if_inet6 ]; then
-        ip6tables -I OUTPUT 1 -m owner --uid-owner "$KERNEL_UIDS" -m conntrack --ctdir REPLY -j ACCEPT
+        ip6tables -I OUTPUT 1 -o lo -d ::1 -m owner --uid-owner "$KERNEL_UIDS" -m conntrack --ctdir REPLY -j ACCEPT
         ip6tables -I OUTPUT 2 -m owner --uid-owner "$KERNEL_UIDS" -j REJECT
     else
         echo "entrypoint: IPv6 is off in this kernel; no ip6tables rules needed" >&2
