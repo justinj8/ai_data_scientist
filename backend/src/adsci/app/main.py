@@ -45,6 +45,7 @@ from adsci.llm.registry import AdapterFactory, ModelRegistry
 from adsci.tools.base import default_registry
 
 REAP_INTERVAL_S = 300
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 log = logging.getLogger(__name__)
 
 
@@ -91,7 +92,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Every sandbox kernel is taken; inside the Ask stream the orchestrator answers this itself.
         return JSONResponse({"detail": BUSY_MESSAGE}, status_code=503)
 
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+    hosts = list(settings.allowed_hosts)
+    if settings.kernel_users:
+        # Kernels call the data bridge on loopback even when the public host list replaces the defaults;
+        # the boundary below keeps loopback callers to /internal/ and the health check.
+        hosts += [h for h in LOOPBACK_HOSTS if h not in hosts]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
     if settings.kernel_users:
         # Sandboxed kernels (Docker) must not reach the control API through localhost.
         app.add_middleware(SandboxBoundaryMiddleware)

@@ -68,14 +68,14 @@ Replace `<app>` with your app name.
 - `curl https://<app>.fly.dev/api/config` returns `{"public":true}`.
 - `curl -s -o /dev/null -w "%{http_code}\n" https://<app>.fly.dev/api/credentials` prints `404`.
 - Open the site in two different browsers (or one normal and one private window): each shows its own, different workspace.
-- In one of them, load the sample data and ask for a briefing; it should produce one.
+- In one of them, add your own API key, load the sample data and ask: "Use Python to load the orders table with sql() and tell me the median order revenue." The answer should show a Python step that ran without an error. That step reads the data through the kernel's data bridge, so this proves the bridge works behind the firewall (the briefing alone doesn't: it runs inside the app).
 - Check the kernel firewall:
 
   ```bash
   fly ssh console -C "cd /app/backend && ADSCI_EGRESS_TEST=1 .venv/bin/pytest -m egress -k 'not bridge' -q"
   ```
 
-  Expect the non-bridge egress tests to pass. The bridge test needs the app's port, which the running app holds; the live bridge is proven by the sample data producing a briefing.
+  Expect the non-bridge egress tests to pass. The bridge test needs the app's port, which the running app holds; the Python question above proves the live bridge instead.
 
 ## Logs
 
