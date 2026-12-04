@@ -17,6 +17,7 @@ from adsci.agent.orchestrator import Orchestrator
 from adsci.agent.verifier import Verifier
 from adsci.app.boundary import SandboxBoundaryMiddleware
 from adsci.app.public import limits
+from adsci.app.public.keys import install_log_redaction
 from adsci.app.public.visitor import VisitorMiddleware
 from adsci.app.routes import (
     auth,
@@ -29,6 +30,7 @@ from adsci.app.routes import (
     internal,
     models,
     preferences,
+    public,
     workspaces,
 )
 from adsci.app.sessions import SessionManager
@@ -88,6 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.add_middleware(SandboxBoundaryMiddleware)
     if settings.public:
         app.add_middleware(VisitorMiddleware, secret=load_store_key(settings), secure=settings.cookie_secure)
+        install_log_redaction()
     app.state.store = workspace_store
     app.state.sessions = sessions
     store = CredentialStore(settings.data_dir / "credentials.enc", load_store_key(settings))
@@ -120,6 +123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(briefing.router)
     app.include_router(dashboard.router)
     app.include_router(preferences.router)
+    app.include_router(public.router)
     if settings.static_dir is not None and (settings.static_dir / "index.html").exists():
         _mount_frontend(app, settings.static_dir)
     return app

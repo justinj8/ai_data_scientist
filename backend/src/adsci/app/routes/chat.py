@@ -12,6 +12,7 @@ from sse_starlette.sse import EventSourceResponse
 from starlette.background import BackgroundTask
 
 from adsci.agent.events import DoneEvent, ErrorEvent
+from adsci.app.public.keys import key_from_headers, resolve_model, scrub
 from adsci.app.public.visitor import owned_workspace
 from adsci.llm.base import ProviderError
 
@@ -27,6 +28,18 @@ class AskBody(BaseModel):
 
 @router.post("/workspaces/{wid}/ask", dependencies=[Depends(owned_workspace)])
 async def ask(request: Request, wid: str, body: AskBody) -> EventSourceResponse:
+    public = request.app.state.settings.public
+    # Public mode runs on the visitor's own key. Only the adapter and the key (for scrubbing) leave this block.
+    key = ""
+    provider = ""
+    adapter = None
+    early: ErrorEvent | None = None
+    if public:
+        try:
+            provider, key = key_from_headers(request)
+            adapter = request.app.state.adapters.for_api_key(provider, key)
+        except ProviderError as e:
+            early = ErrorEvent(message=scrub(e.message, key), user_action=e.user_action)
     sessions = request.app.state.sessions
     session = await asyncio.to_thread(sessions.get, wid)
     # No await between the check and the take: acquire() on a free asyncio.Lock never yields, so a second
@@ -44,17 +57,27 @@ async def ask(request: Request, wid: str, body: AskBody) -> EventSourceResponse:
 
     orchestrator = request.app.state.orchestrator
 
+    def out(event):
+        if isinstance(event, ErrorEvent) and key:
+            event = event.model_copy(update={"message": scrub(event.message, key)})
+        return {"event": event.type, "data": event.model_dump_json()}
+
     async def events():
+        nonlocal adapter
         try:
+            if early is not None:
+                yield out(early)
+                return
             try:
-                adapter, model = await request.app.state.models.resolve(body.model)
+                if public:
+                    model = await resolve_model(adapter, provider, body.model)
+                else:
+                    adapter, model = await request.app.state.models.resolve(body.model)
             except ProviderError as e:
-                err = ErrorEvent(message=e.message, user_action=e.user_action)
-                yield {"event": err.type, "data": err.model_dump_json()}
+                yield out(ErrorEvent(message=e.message, user_action=e.user_action))
                 return
             except Exception as e:  # noqa: BLE001 - always end the stream with an event the UI understands
-                err = ErrorEvent(message=f"Could not start the model: {e}", user_action="retry")
-                yield {"event": err.type, "data": err.model_dump_json()}
+                yield out(ErrorEvent(message=f"Could not start the model: {e}", user_action="retry"))
                 return
             async for event in orchestrator.run(session, body.question, adapter, model):
                 if isinstance(event, DoneEvent):
@@ -63,10 +86,9 @@ async def ask(request: Request, wid: str, body: AskBody) -> EventSourceResponse:
                         await asyncio.to_thread(sessions.save_question, session, session.questions[-1])
                     except Exception:  # noqa: BLE001 - the stream must still end with an event the UI understands
                         log.exception("Workspace %s: could not save question %s", wid, event.question_id)
-                        err = ErrorEvent(message=NOT_SAVED, user_action="retry")
-                        yield {"event": err.type, "data": err.model_dump_json()}
+                        yield out(ErrorEvent(message=NOT_SAVED, user_action="retry"))
                         return
-                yield {"event": event.type, "data": event.model_dump_json()}
+                yield out(event)
         finally:
             release()
 

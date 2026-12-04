@@ -9,3 +9,9 @@ def local_only(request: Request) -> None:
     """Dependency: answers 404 when the server runs in public mode."""
     if request.app.state.settings.public:
         raise HTTPException(status_code=404, detail="Not found.")
+
+
+def public_only(request: Request) -> None:
+    """Dependency: answers 404 when the server runs locally."""
+    if not request.app.state.settings.public:
+        raise HTTPException(status_code=404, detail="Not found.")
