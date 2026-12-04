@@ -63,3 +63,19 @@ def test_normal_requests_pass(public_client):
 def test_local_mode_has_no_body_limit(client):
     r = client.post("/api/workspaces", json={"name": "x" * (2 * MB)})
     assert r.status_code == 422  # the route's own validation, not a size refusal
+
+
+def test_pinned_charts_get_a_larger_limit(public_client):
+    a, _ = public_client
+    wid = _wid(a)
+    # A chart over many rows serializes past 1 MB; pinning or editing it must still reach the route.
+    big = {"kind": "chart", "x": "x" * (3 * MB)}
+    r = a.post(f"/api/workspaces/{wid}/insights", json={"block": big})
+    assert r.status_code != 413
+    r = a.patch(f"/api/workspaces/{wid}/insights/nope", json={"block": big})
+    assert r.status_code != 413
+    r = a.post(f"/api/workspaces/{wid}/insights", json={"block": {"x": "x" * (11 * MB)}})
+    assert r.status_code == 413
+    # Reordering is a small body and keeps the general limit.
+    r = a.put(f"/api/workspaces/{wid}/insights/order", json={"ids": ["x" * (2 * MB)]})
+    assert r.status_code == 413

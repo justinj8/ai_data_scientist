@@ -14,7 +14,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 MB = 1024 * 1024
 DEFAULT_LIMIT = 1 * MB
 MULTIPART_OVERHEAD = 1 * MB  # room for the form's boundaries and headers around the file
+INSIGHT_LIMIT = 10 * MB  # a pinned chart carries its whole figure, which passes 1 MB for charts over many rows
 _UPLOAD_PATH = re.compile(r"^/api/workspaces/[^/]+/files/?$")
+_PIN_PATH = re.compile(r"^/api/workspaces/[^/]+/insights/?$")
+_INSIGHT_PATH = re.compile(r"^/api/workspaces/[^/]+/insights/(?!order/?$)[^/]+/?$")
 TOO_LARGE = "This request is too large."
 
 
@@ -32,6 +35,10 @@ class BodyLimitMiddleware:
     def _limit(self, scope: Scope) -> tuple[int, str]:
         if scope["method"] == "POST" and _UPLOAD_PATH.match(scope["path"]):
             return self.file_limit + MULTIPART_OVERHEAD, f"Files can be up to {self.file_limit // MB} MB here."
+        if (scope["method"] == "POST" and _PIN_PATH.match(scope["path"])) or (
+            scope["method"] == "PATCH" and _INSIGHT_PATH.match(scope["path"])
+        ):
+            return INSIGHT_LIMIT, "This chart is too large to pin here."
         return DEFAULT_LIMIT, TOO_LARGE
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
