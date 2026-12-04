@@ -1,5 +1,5 @@
-# Fly.io config for the public demo. "adsci-demo" is a placeholder: replace it in the three places below.
-app = "adsci-demo"
+# Fly.io config for the public demo, "Apollo: The AI Data Scientist". If the app name is taken on Fly, change it in the three places below.
+app = "apollo-ai-data-scientist"
 primary_region = "iad"
 
 [build]
@@ -7,7 +7,7 @@ primary_region = "iad"
 
 [env]
   ADSCI_PUBLIC = "true"
-  ADSCI_ALLOWED_HOSTS = '["adsci-demo.fly.dev"]'
+  ADSCI_ALLOWED_HOSTS = '["apollo-ai-data-scientist.fly.dev"]'
 
 [http_service]
   internal_port = 8000
@@ -24,7 +24,7 @@ primary_region = "iad"
     grace_period = "30s"
     # The app only answers its allowed host; Fly's checker would otherwise send another one.
     [http_service.checks.headers]
-      Host = "adsci-demo.fly.dev"
+      Host = "apollo-ai-data-scientist.fly.dev"
 
 [[vm]]
   size = "shared-cpu-2x"

@@ -4,11 +4,11 @@ These are your steps, in order. Nothing here is run for you. The app runs in pub
 
 ## 1. Pick an app name
 
-Fly app names are global, so choose something unique, for example `adsci-yourname`. `fly.toml` uses the placeholder `adsci-demo`. Replace it in `fly.toml` in these three lines, all with the same name:
+The app is named `apollo-ai-data-scientist` (lowercase, since Fly names become a web address: apollo-ai-data-scientist.fly.dev). Fly app names are global; if `fly launch` says it is taken, pick another and change it in these three lines of `fly.toml`, all with the same name:
 
-- `app = "adsci-demo"`
-- `ADSCI_ALLOWED_HOSTS = '["adsci-demo.fly.dev"]'`
-- `Host = "adsci-demo.fly.dev"` (the health check must send the allowed host)
+- `app = "apollo-ai-data-scientist"`
+- `ADSCI_ALLOWED_HOSTS = '["apollo-ai-data-scientist.fly.dev"]'`
+- `Host = "apollo-ai-data-scientist.fly.dev"` (the health check must send the allowed host)
 
 Alternatively pass `--name` in step 3, then still update the last two lines to match.
 
