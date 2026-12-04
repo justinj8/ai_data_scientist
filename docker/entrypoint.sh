@@ -10,6 +10,14 @@ KERNEL_UIDS=2000-2015
 config=$(python -c 'from adsci.config import Settings; s = Settings(); print("public" if s.public else "local", s.port)')
 mode=${config% *}
 port=${config#* }
+# Fail closed: anything unexpected here must not skip the firewall or open a rule for the wrong port.
+case "$mode" in
+    public|local) ;;
+    *) echo "entrypoint: could not read the app's mode (got '$mode')" >&2; exit 1 ;;
+esac
+case "$port" in
+    ''|*[!0-9]*) echo "entrypoint: could not read the app's port (got '$port')" >&2; exit 1 ;;
+esac
 
 if [ "$mode" = public ]; then
     # -I keeps these ahead of any rule already in the chain.
@@ -32,6 +40,14 @@ fi
 chown adsci:adsci /app/data
 chmod 700 /app/data
 
+# When memory runs out, the kernel goes first, not the app: the app gives up some of its OOM score here (children
+# inherit it) and each kernel raises its own to the maximum. Lowering it needs CAP_SYS_RESOURCE, which a Fly
+# machine's root has and plain Docker's doesn't; without it the app keeps the default score.
+if ! { echo -500 > /proc/self/oom_score_adj; } 2>/dev/null; then
+    echo "entrypoint: could not lower the app's OOM score; kernels still raise theirs" >&2
+fi
+
 # Docker set HOME for root; the app's home is /home/adsci.
 export HOME=/home/adsci
-exec setpriv --reuid=adsci --regid=adsci --init-groups "$@"
+# Nothing the app starts (sudo included) may get NET_ADMIN or NET_RAW back, so no kernel can undo the firewall.
+exec setpriv --reuid=adsci --regid=adsci --init-groups --bounding-set -net_admin,-net_raw "$@"
