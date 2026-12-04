@@ -1,3 +1,4 @@
+import { getModelKey } from "./publicMode";
 import type { AgentEvent } from "./types";
 
 /** Incremental Server-Sent Events parser: feed it text chunks, it calls back once per complete frame. */
@@ -33,9 +34,15 @@ export async function streamAsk(
   signal: AbortSignal | undefined,
   onEvent: (e: AgentEvent) => void,
 ): Promise<void> {
+  // The hosted demo asks with the visitor's own key, sent per request.
+  const own = getModelKey();
   const res = await fetch(`/api/workspaces/${workspaceId}/ask`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      ...(own && { "X-Model-Provider": own.provider, "X-Model-Key": own.key }),
+    },
     body: JSON.stringify({ question, model: model ?? null }),
     signal,
   });

@@ -7,8 +7,10 @@ import { createWorkspaceStore, WorkspaceStoreProvider, type View, type Workspace
 import { OPEN_PALETTE_EVENT } from "../palette/openPalette";
 import { AppShell, type ViewComponents } from "./AppShell";
 
-vi.mock("../api/client", () => ({
+vi.mock("../api/client", async (importActual) => ({
+  ...(await importActual<typeof import("../api/client")>()),
   api: {
+    getConfig: vi.fn(),
     listWorkspaces: vi.fn(),
     createWorkspace: vi.fn(),
     updateWorkspace: vi.fn(),
@@ -37,7 +39,7 @@ vi.mock("../api/client", () => ({
 }));
 vi.mock("../components/PlotlyChart", () => ({ PlotlyChart: () => <div data-testid="chart" /> }));
 
-import { api } from "../api/client";
+import { api, ApiError } from "../api/client";
 const mocked = vi.mocked(api);
 
 const ws = (id: string, name: string, model_key: string | null = null): Workspace => ({
@@ -91,6 +93,7 @@ beforeAll(() => {
 beforeEach(() => {
   user = userEvent.setup();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 afterEach(() => {
@@ -99,12 +102,27 @@ afterEach(() => {
 });
 
 function renderShell(
-  opts: { schema?: SourceOut[]; insights?: Insight[]; workspaces?: Workspace[]; narrow?: boolean; datasets?: DatasetOut[] } = {},
+  opts: {
+    schema?: SourceOut[];
+    insights?: Insight[];
+    workspaces?: Workspace[];
+    narrow?: boolean;
+    datasets?: DatasetOut[];
+    public?: boolean;
+    /** The active workspace answers 404 "Workspace not found." and the list no longer has it. */
+    gone?: string;
+  } = {},
 ) {
   const workspaces = opts.workspaces ?? [ws("W1", "Retail", "opus"), ws("W2", "Churn")];
   mocked.listDatasets.mockResolvedValue({ datasets: opts.datasets ?? [] });
   mocked.listWorkspaces.mockResolvedValue({ workspaces });
-  mocked.getSchema.mockResolvedValue({ sources: opts.schema ?? [ORDERS] });
+  mocked.getConfig.mockResolvedValue({ public: !!opts.public });
+  mocked.getSchema.mockImplementation(async (wid) => {
+    if (wid === opts.gone) throw new ApiError(404, "Workspace not found.");
+    return { sources: opts.schema ?? [ORDERS] };
+  });
+  if (opts.gone) mocked.listWorkspaces.mockResolvedValue({ workspaces: workspaces.filter((w) => w.id !== opts.gone) });
+  mocked.createWorkspace.mockResolvedValue(ws("W9", "New"));
   mocked.getInsights.mockResolvedValue({ insights: opts.insights ?? [] });
   mocked.models.mockResolvedValue({ default: "opus", choices: [model("opus", "Claude Opus"), model("sonnet", "Claude Sonnet")] });
   mocked.allModels.mockResolvedValue({ models: [] });
@@ -628,4 +646,41 @@ test("deleting a dataset that others read says they will show as Broken", RADIX,
   await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
   const sheet = await screen.findByRole("dialog", { name: "Delete orders + targets?" });
   expect(within(sheet).getByText(/"q1 sales" reads it and will show as Broken\./)).toBeInTheDocument();
+});
+
+test("connect a database is hidden in public mode", RADIX, async () => {
+  renderShell({ public: true });
+  await screen.findByText(/^Public demo\./);
+  await screen.findByText("orders");
+  await user.click(screen.getByRole("button", { name: "Add data" }));
+  await screen.findByRole("menuitem", { name: "Upload files" });
+  expect(screen.queryByText("Connect a database")).toBeNull();
+});
+
+test("connect a database is offered when not public", RADIX, async () => {
+  renderShell({ public: false });
+  await screen.findByText("orders");
+  await user.click(screen.getByRole("button", { name: "Add data" }));
+  expect(await screen.findByRole("menuitem", { name: "Connect a database" })).toBeInTheDocument();
+  expect(screen.queryByText(/^Public demo\./)).toBeNull();
+});
+
+test("connect a database is not a palette command in public mode", RADIX, async () => {
+  renderShell({ public: true });
+  await screen.findByText(/^Public demo\./);
+  await user.keyboard("{Control>}k{/Control}");
+  await screen.findByRole("dialog", { name: "Command palette" });
+  await screen.findByText("Upload files");
+  expect(screen.queryByText("Connect a database")).toBeNull();
+});
+
+test("recovers_when_current_workspace_404s", RADIX, async () => {
+  renderShell({ gone: "W1", workspaces: [ws("W1", "Retail", "opus"), ws("W2", "Churn")] });
+  await waitFor(() => expect(store.getState().activeId).toBe("W2"), RADIX);
+});
+
+test("recovery makes a workspace when none are left", RADIX, async () => {
+  renderShell({ gone: "W1", workspaces: [ws("W1", "Retail", "opus")] });
+  await waitFor(() => expect(store.getState().activeId).toBe("W9"), RADIX);
+  expect(mocked.createWorkspace).toHaveBeenCalledTimes(1);
 });

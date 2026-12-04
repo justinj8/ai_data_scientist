@@ -15,6 +15,7 @@ vi.mock("../../api/client", () => ({
     models: vi.fn(),
     createInsight: vi.fn(),
     updateWorkspace: vi.fn(),
+    getConfig: vi.fn(),
   },
 }));
 vi.mock("../../components/PlotlyChart", () => ({
@@ -24,6 +25,7 @@ vi.mock("sonner", () => ({ toast: vi.fn() }));
 
 import { toast } from "sonner";
 import { api } from "../../api/client";
+import { clearModelKey, setModelKey } from "../../api/publicMode";
 const mocked = vi.mocked(api);
 
 const SLOW = { timeout: 15_000 };
@@ -84,12 +86,12 @@ beforeEach(() => {
   mocked.models.mockResolvedValue({ default: "opus", choices: [] });
 });
 
-function renderView() {
+function renderView(openSettings = () => {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <WorkspaceStoreProvider store={store}>
-        <AskView wid={WID} openSettings={() => {}} />
+        <AskView wid={WID} openSettings={openSettings} />
       </WorkspaceStoreProvider>
     </QueryClientProvider>,
   );
@@ -255,4 +257,26 @@ test("a question queued while another is running waits in the composer instead o
   await waitFor(() => expect(composer()).toHaveValue("Second"));
   expect(mocked.streamAsk).toHaveBeenCalledTimes(1);
   stream.end();
+});
+
+test("composer explains the key requirement when public and no key", SLOW, async () => {
+  mocked.getConfig.mockResolvedValue({ public: true });
+  const openSettings = vi.fn();
+  renderView(openSettings);
+  expect(await screen.findByText("Ask runs on your own API key. Add one to start.")).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Question" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Add a model" }));
+  expect(openSettings).toHaveBeenCalled();
+});
+
+test("composer is the normal one when public with a key", SLOW, async () => {
+  mocked.getConfig.mockResolvedValue({ public: true });
+  setModelKey("anthropic", "sk-test-123");
+  try {
+    renderView();
+    expect(await screen.findByRole("textbox", { name: "Question" })).toBeInTheDocument();
+    expect(screen.queryByText("Ask runs on your own API key. Add one to start.")).not.toBeInTheDocument();
+  } finally {
+    clearModelKey();
+  }
 });

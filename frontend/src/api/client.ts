@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { streamAsk } from "./sse";
 import type {
   BriefingStatus,
@@ -13,6 +14,7 @@ import type {
   ModelInfo,
   Overview,
   Preferences,
+  Provider,
   PreviewOut,
   ProviderStatus,
   QuestionRecord,
@@ -48,6 +50,17 @@ export class ApiError extends Error {
   }
 }
 
+// A burst of limited requests shows one toast per message, not one per request.
+const TOAST_GAP_MS = 10_000;
+const recentToasts = new Map<string, number>();
+function toastOnce(message: string) {
+  const now = Date.now();
+  const last = recentToasts.get(message);
+  if (last !== undefined && now - last < TOAST_GAP_MS) return;
+  recentToasts.set(message, now);
+  toast.error(message);
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -74,6 +87,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* keep the generic message */
     }
+    if (res.status === 429 || res.status === 503) toastOnce(message);
     throw new ApiError(res.status, message, { errors, usedBy, breaks, removedColumns });
   }
   if (res.status === 204) return undefined as T;
@@ -86,6 +100,14 @@ const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 const w = (wid: string) => `/api/workspaces/${wid}`;
 
 export const api = {
+  // config and public mode
+  getConfig: () => request<{ public: boolean }>("/api/config"),
+  checkKey: (provider: Provider, key: string) =>
+    request<{ models: ModelChoice[] }>("/api/public/check-key", {
+      method: "POST",
+      headers: { "X-Model-Provider": provider, "X-Model-Key": key },
+    }),
+
   // workspaces
   listWorkspaces: () => request<{ workspaces: Workspace[] }>("/api/workspaces"),
   createWorkspace: (name?: string) =>

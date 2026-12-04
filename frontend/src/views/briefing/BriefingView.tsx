@@ -273,17 +273,19 @@ function NoData({ wid }: { wid: string }) {
       <Hero
         caption={<Glyph name="chart" className="mb-2" />}
         title="Add data to get a briefing"
-        subtitle="Upload CSV or Excel files, connect a database, or start with the sample retail data."
+        subtitle={data.canConnect ? "Upload CSV or Excel files, connect a database, or start with the sample retail data." : "Upload CSV or Excel files, or start with the sample retail data."}
       />
       <div className="mt-6 flex flex-wrap justify-center gap-2">
         <Button variant="primary" onClick={data.pickFiles} disabled={data.busy}>
           <Upload {...ICON} />
           Upload files
         </Button>
-        <Button onClick={data.openConnect} disabled={data.busy}>
-          <Database {...ICON} />
-          Connect a database
-        </Button>
+        {data.canConnect && (
+          <Button onClick={data.openConnect} disabled={data.busy}>
+            <Database {...ICON} />
+            Connect a database
+          </Button>
+        )}
         <Button onClick={data.loadSample} disabled={data.busy}>
           <FlaskConical {...ICON} />
           Load sample data

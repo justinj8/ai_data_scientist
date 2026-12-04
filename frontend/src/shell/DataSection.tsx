@@ -63,7 +63,7 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
 
   const addItems = [
     { label: "Upload files", icon: <Upload {...ICON} />, onSelect: data.pickFiles },
-    { label: "Connect a database", icon: <Database {...ICON} />, onSelect: data.openConnect },
+    ...(data.canConnect ? [{ label: "Connect a database", icon: <Database {...ICON} />, onSelect: data.openConnect }] : []),
     { label: "Load sample data", icon: <FlaskConical {...ICON} />, onSelect: data.loadSample },
     // Needs two tables to combine (any sources); combined datasets count as tables too.
     { label: "Combine…", icon: <Combine {...ICON} />, onSelect: () => data.combine(), disabled: schema.isSuccess && tableCount < 2 },
@@ -134,7 +134,7 @@ export function DataSection({ wid, onNavigate }: { wid: string; onNavigate?: () 
           onEdit={(datasetId) => data.combine({ datasetId })}
         />
         {!schema.isLoading && sources.length === 0 && !busy && (
-          <p className="px-2.5 py-1 text-[12px] leading-4 text-tertiary">Add files, a database or the sample data with +.</p>
+          <p className="px-2.5 py-1 text-[12px] leading-4 text-tertiary">{data.canConnect ? "Add files, a database or the sample data with +." : "Add files or the sample data with +."}</p>
         )}
         {busy && (
           <p className="flex items-center gap-2 px-2.5 py-1 text-[12px] text-tertiary">

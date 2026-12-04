@@ -103,7 +103,7 @@ export function CommandPalette({
             .catch(() => toast.error("Couldn't create a workspace."));
         },
         upload: data.pickFiles,
-        connect: data.openConnect,
+        connect: data.canConnect ? data.openConnect : undefined,
         sample: data.loadSample,
         regenerate: () => {
           store.dispatch(wid, { type: "view", view: "briefing" });

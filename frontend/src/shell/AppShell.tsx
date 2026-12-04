@@ -8,9 +8,11 @@ import { useWorkspaceStore, useWorkspaceStoreApi, type View } from "../state/wor
 import { lazyRetry } from "../ui/lazyRetry";
 import { fadeSlide, useReducedMotionSafe } from "../ui/motion";
 import { Shimmer } from "../ui/Shimmer";
+import { PublicNotice } from "./PublicNotice";
 import { Sidebar } from "./Sidebar";
 import { Toolbar } from "./Toolbar";
 import { DEFAULT_VIEWS, PANEL_ID, tabId, VIEW_ORDER, type ViewComponents } from "./views";
+import { useRecoverMissingWorkspace } from "./workspaceQueries";
 
 // Overlays load the first time they are needed, then stay mounted so their open/close animations and focus
 // hand-back behave as before. (The palette's lazy loading lives in PaletteHost.)
@@ -61,6 +63,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
   const [inspectorLoaded, setInspectorLoaded] = useState(false);
   const { transition } = useReducedMotionSafe();
   const mac = isMac();
+  useRecoverMissingWorkspace();
 
   const setView = (v: View) => {
     if (wid) store.dispatch(wid, { type: "view", view: v });
@@ -132,6 +135,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
           onShowSidebar={() => setSidebarOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
         />
+        <PublicNotice />
         <div className={`relative min-h-0 flex-1 ${map ? "overflow-hidden" : "overflow-y-auto"}`}>
           {view === "briefing" && <div aria-hidden="true" className="hero-art" />}
           <div

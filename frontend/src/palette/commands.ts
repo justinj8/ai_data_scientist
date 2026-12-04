@@ -75,7 +75,8 @@ export type CommandContext = {
   actions: {
     newWorkspace: () => void;
     upload: () => void;
-    connect: () => void;
+    /** Left out where databases can't be connected (the public demo). */
+    connect?: () => void;
     sample: () => void;
     regenerate: () => void;
     exportNotebook: () => void;
@@ -101,7 +102,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
   return [
     action("new-workspace", "New workspace", a.newWorkspace, ["create", "add"]),
     action("upload", "Upload files", a.upload, ["csv", "excel", "xlsx", "add data", "import"]),
-    action("connect", "Connect a database", a.connect, ["postgres", "mysql", "sqlite", "bigquery", "add data"]),
+    ...(a.connect ? [action("connect", "Connect a database", a.connect, ["postgres", "mysql", "sqlite", "bigquery", "add data"])] : []),
     action("sample", "Load sample data", a.sample, ["demo", "example", "add data"]),
     // Combining needs two tables (combined datasets count); refreshing needs a dataset with snapshots to refresh.
     ...(ctx.tables.length + ctx.datasets.length >= 2 ? [action("combine", "Combine…", a.combine, ["join", "merge", "stack", "match"])] : []),

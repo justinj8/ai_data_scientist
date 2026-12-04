@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { toast } from "sonner";
 import { api, ApiError } from "./client";
+
+vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const ok = (body: unknown = {}, status = 200) =>
@@ -149,5 +152,36 @@ describe("api client", () => {
     const e422 = await api.createDataset("w1", {} as never).catch((e) => e);
     expect(e422.errors).toEqual(["Join key x not found in o.", "Another."]);
     expect(e422.message).toBe("Join key x not found in o.; Another.");
+  });
+
+  test("config and key check", async () => {
+    await api.getConfig();
+    expect(lastCall()).toMatchObject({ url: "/api/config", method: "GET" });
+    fetchMock.mockResolvedValueOnce(ok({ models: [] }));
+    await api.checkKey("anthropic", "sk-test-123");
+    const [, init] = fetchMock.mock.calls.at(-1)!;
+    expect(lastCall()).toMatchObject({ url: "/api/public/check-key", method: "POST" });
+    expect(init.headers).toMatchObject({ "X-Model-Provider": "anthropic", "X-Model-Key": "sk-test-123" });
+  });
+
+  test("429 and 503 show the server message as a toast", async () => {
+    fetchMock.mockResolvedValueOnce(ok({ detail: "You've hit the demo's limit for now. Try again later." }, 429));
+    await expect(api.listWorkspaces()).rejects.toMatchObject({ status: 429 });
+    expect(toast.error).toHaveBeenCalledWith("You've hit the demo's limit for now. Try again later.");
+    fetchMock.mockResolvedValueOnce(ok({ detail: "Busy, try again in a minute." }, 503));
+    await expect(api.listWorkspaces()).rejects.toMatchObject({ status: 503, message: "Busy, try again in a minute." });
+    expect(toast.error).toHaveBeenCalledWith("Busy, try again in a minute.");
+  });
+
+  test("the same limit message toasts once in a burst; other errors don't toast", async () => {
+    vi.mocked(toast.error).mockClear();
+    for (let i = 0; i < 3; i++) {
+      fetchMock.mockResolvedValueOnce(ok({ detail: "You can have up to 3 workspaces. Delete one to make another." }, 429));
+      await expect(api.createWorkspace()).rejects.toBeInstanceOf(ApiError);
+    }
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    fetchMock.mockResolvedValueOnce(ok({ detail: "nope" }, 400));
+    await expect(api.listWorkspaces()).rejects.toBeInstanceOf(ApiError);
+    expect(toast.error).toHaveBeenCalledTimes(1);
   });
 });

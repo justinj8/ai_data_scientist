@@ -2,6 +2,8 @@ import * as Select from "@radix-ui/react-select";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown } from "lucide-react";
 import { api } from "../../api/client";
+import { useIsPublic } from "../../api/publicMode";
+import { useModelChoices } from "../../shell/workspaceQueries";
 
 const ITEM =
   "relative flex cursor-default select-none items-center gap-2 rounded-control py-1.5 pr-3 pl-7 outline-none data-[disabled]:opacity-40 data-[highlighted]:bg-accent data-[highlighted]:text-white [&[data-highlighted]_.detail]:text-white/75";
@@ -28,12 +30,14 @@ export function ModelPicker({
   onChange: (v: string) => void;
   onOpenSettings: () => void;
 }) {
-  const models = useQuery({ queryKey: ["models"], queryFn: api.models, staleTime: 60_000 });
-  const all = useQuery({ queryKey: ["models-all"], queryFn: api.allModels, staleTime: 60_000 });
-  const choices = models.data?.choices ?? [];
+  const isPublic = useIsPublic();
+  const { choices, isFetched } = useModelChoices();
+  const all = useQuery({ queryKey: ["models-all"], queryFn: api.allModels, staleTime: 60_000, enabled: !isPublic });
   const others = all.data?.models ?? [];
   const known = choices.some((c) => c.key === value) || others.some((m) => m.id === value);
-  const noneAvailable = choices.length > 0 && !choices.some((c) => c.available);
+  // On the public demo there are no choices until the visitor adds a key.
+  const noKey = isPublic && isFetched && choices.length === 0;
+  const noneAvailable = isPublic ? noKey : choices.length > 0 && !choices.some((c) => c.available);
 
   return (
     <div className="flex items-center gap-2">
@@ -42,7 +46,7 @@ export function ModelPicker({
           Add a model
         </button>
       )}
-      <Select.Root value={value} onValueChange={onChange}>
+      <Select.Root value={noKey ? "" : value} onValueChange={onChange}>
         <Select.Trigger
           aria-label="Model"
           className="inline-flex h-7 max-w-[15rem] items-center max-[560px]:max-w-[6.5rem] gap-1 rounded-control px-2 text-[13px] text-secondary outline-none focus-visible:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_30%,transparent)] transition-colors duration-150 hover:bg-fill hover:text-label data-[state=open]:bg-fill data-[state=open]:text-label"
@@ -80,7 +84,7 @@ export function ModelPicker({
                   ))}
                 </Select.Group>
               )}
-              {!known && <Item value={value} label={value} />}
+              {!known && !noKey && <Item value={value} label={value} />}
             </Select.Viewport>
           </Select.Content>
         </Select.Portal>
