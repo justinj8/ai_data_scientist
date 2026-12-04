@@ -6,7 +6,7 @@ from adsci.app.public.ratelimit import SlidingWindow
 from adsci.kernel.pool import KernelUserPool, PoolExhausted
 from adsci.llm.fake import FakeAdapter
 from adsci.llm.registry import AdapterFactory
-from adsci.llm.types import TextDelta, ToolCallEvent, ToolCallPart, TurnEnd, Usage
+from adsci.llm.types import ModelInfo, TextDelta, ToolCallEvent, ToolCallPart, TurnEnd, Usage
 from tests.app.test_chat_route import parse_sse
 
 U = Usage(input_tokens=1, output_tokens=1)
@@ -179,3 +179,26 @@ def test_pool_exhausted_inside_ask_stream_is_a_retry_error(public_client, monkey
     events = parse_sse(ask(a, wid).text)
     err = events[-1]
     assert err["type"] == "error" and err["message"] == "Busy, try again in a minute." and err["user_action"] == "retry"
+
+
+def test_pool_exhausted_stays_a_tool_result_in_local_mode(client, monkeypatch):
+    def acquire(self):
+        raise PoolExhausted("all taken")
+
+    monkeypatch.setattr(KernelUserPool, "acquire", acquire)
+    client.app.state.sessions.kernel_pool = KernelUserPool(["u1"])
+    adapter = FakeAdapter([
+        [ToolCallEvent(call=ToolCallPart(id="c", name="run_python", arguments={"code": "1+1", "purpose": "p"})),
+         TurnEnd(stop_reason="tool_use", usage=U)],
+        [TextDelta(text="Could not run it."), TurnEnd(stop_reason="end_turn", usage=U)],
+    ], json_responses=[{"issues": []}])
+
+    async def resolve(key):
+        return adapter, ModelInfo(id="fake-model", provider="fake", family="other", display_name="Fake")
+
+    client.app.state.models.resolve = resolve
+    wid = client.post("/api/workspaces").json()["id"]
+    events = parse_sse(client.post(f"/api/workspaces/{wid}/ask", json={"question": "q"}).text)
+    assert events[-1]["type"] == "done"
+    out = next(e for e in events if e["type"] == "step_output")
+    assert "PoolExhausted" in out["blocks"][0]["message"]

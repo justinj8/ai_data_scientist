@@ -211,8 +211,10 @@ class ToolRegistry:
             return await tool.run(args, ctx)
         except UnsafeSQLError as e:
             return _error(str(e))
-        except PoolExhausted:
-            raise  # the caller answers "busy"; the model can't fix it by retrying
+        except PoolExhausted as e:
+            if ctx.settings.public:
+                raise  # the caller answers "busy"; the model can't fix it by retrying
+            return _error(f"{name} failed: PoolExhausted: {str(e).splitlines()[0]}")
         except KeyError as e:
             return _error(str(e.args[0]) if e.args else str(e))
         except Exception as e:  # noqa: BLE001 - every failure goes back to the model to self-correct
