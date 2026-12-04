@@ -1,3 +1,4 @@
+import { useAppConfig } from "./api/publicMode";
 import { useTheme } from "./hooks/useTheme";
 import { AppShell } from "./shell/AppShell";
 import { useActiveWorkspace } from "./state/useActiveWorkspace";
@@ -5,12 +6,20 @@ import { Button } from "./ui/Button";
 import { Toaster } from "./ui/Toaster";
 
 export default function App() {
-  const { workspaceId, error, retry } = useActiveWorkspace();
+  const { workspaceId, error: workspaceError, retry: retryWorkspace } = useActiveWorkspace();
+  // Config loads alongside the workspace list. The shell waits for it so a public visitor never sees local-mode UI,
+  // and a failed load is an error, not a silent fall back to local mode.
+  const config = useAppConfig();
+  const error = workspaceError ?? (config.isError ? config.error.message || "Could not reach the backend." : null);
+  const retry = () => {
+    if (config.isError) void config.refetch();
+    retryWorkspace();
+  };
   useTheme(); // applies a saved light/dark override on load
 
   return (
     <>
-      {workspaceId ? (
+      {workspaceId && config.isSuccess ? (
         <AppShell />
       ) : (
         <main className="flex h-full items-center justify-center px-6" style={{ background: "var(--glow)" }}>
