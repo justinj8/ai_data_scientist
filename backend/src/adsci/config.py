@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +27,7 @@ class Settings(BaseSettings):
     internal_base_url: str = "http://127.0.0.1:8000"
     xai_oauth_client_id: str | None = None  # only an ID xAI issued to you; enables SuperGrok sign-in
     secret_key_file: Path | None = None
+    secret_key: SecretStr | None = None  # when set, wins over the key file and the keychain
     # Run analysis kernels as another OS user (Docker sets these) so they can't read credentials.
     # One OS user per running kernel (each with a same-named group); Docker creates them. Empty = no sandbox.
     kernel_users: list[str] = []

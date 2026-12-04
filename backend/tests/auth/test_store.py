@@ -4,6 +4,7 @@ import pytest
 from cryptography.fernet import Fernet, InvalidToken
 
 from adsci.auth.store import ApiKeyCredential, CredentialStore, OAuthCredential, load_store_key
+from adsci.config import Settings
 
 
 @pytest.fixture
@@ -51,3 +52,14 @@ def test_load_store_key_from_file_is_private_and_stable(tmp_path, settings):
     k1 = load_store_key(settings)
     k2 = load_store_key(settings)
     assert k1 == k2 and (settings.secret_key_file.stat().st_mode & 0o777) == 0o600
+
+
+def test_secret_key_from_env_is_stable(tmp_path):
+    s = Settings(data_dir=tmp_path / "data", secret_key="env-only-secret", secret_key_file=tmp_path / "secret.key")
+    k1 = load_store_key(s)
+    k2 = load_store_key(s)
+    Fernet(k1)  # a valid Fernet key
+    assert k1 == k2 and not (tmp_path / "secret.key").exists()
+    other = Settings(data_dir=tmp_path / "data", secret_key="another-secret")
+    assert load_store_key(other) != k1
+    assert "env-only-secret" not in repr(s)

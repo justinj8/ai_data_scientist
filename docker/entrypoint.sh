@@ -28,6 +28,10 @@ if [ "$mode" = public ]; then
     echo "entrypoint: public mode; kernels may only reach 127.0.0.1:$port" >&2
 fi
 
+# A fresh volume mounts over /app/data owned by root; hand it to the app user (the build-time chown is hidden).
+chown adsci:adsci /app/data
+chmod 700 /app/data
+
 # Docker set HOME for root; the app's home is /home/adsci.
 export HOME=/home/adsci
 exec setpriv --reuid=adsci --regid=adsci --init-groups "$@"

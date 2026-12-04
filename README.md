@@ -53,6 +53,8 @@ See [Screenshots](#screenshots) below, and [docs/demo-script.md](docs/demo-scrip
 - **Reproducible:** export the whole session as a runnable Jupyter notebook, or as a Markdown report with pinned
   insights.
 
+<!-- TODO: add "Try it live" link here after the first Fly deploy (see docs/deploy-fly.md) -->
+
 ## Quick start
 
 Requires Docker.

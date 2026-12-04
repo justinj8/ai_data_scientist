@@ -1,0 +1,95 @@
+# Deploy the public demo on Fly.io
+
+These are your steps, in order. Nothing here is run for you. The app runs in public mode: every visitor gets an isolated workspace and brings their own model API key, so you only pay for the machine (about 4 GB, `shared-cpu-2x`, stopped automatically when idle).
+
+## 1. Pick an app name
+
+Fly app names are global, so choose something unique, for example `adsci-yourname`. `fly.toml` uses the placeholder `adsci-demo`. Replace it in `fly.toml` in these three lines, all with the same name:
+
+- `app = "adsci-demo"`
+- `ADSCI_ALLOWED_HOSTS = '["adsci-demo.fly.dev"]'`
+- `Host = "adsci-demo.fly.dev"` (the health check must send the allowed host)
+
+Alternatively pass `--name` in step 3, then still update the last two lines to match.
+
+## 2. Install the CLI and sign in
+
+```bash
+brew install flyctl
+fly auth login
+```
+
+This opens a browser to create or log into your Fly account. A payment method is required to run machines.
+
+## 3. Create the app (no deploy yet)
+
+```bash
+fly launch --no-deploy --copy-config
+```
+
+It reads the checked-in `fly.toml`. Answer the prompts with the app name from step 1 and say no to Postgres/Redis. Expect "Your app is ready" and no build.
+
+## 4. Create the data volume
+
+```bash
+fly volumes create adsci_data --size 10
+```
+
+Use the region from `fly.toml` (`iad`) when asked. This is the persistent disk mounted at `/app/data`. Expect a volume listed as `adsci_data`.
+
+## 5. Set the secret
+
+```bash
+fly secrets set ADSCI_SECRET_KEY=$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')
+```
+
+This generates a random key on your machine and stores it only in Fly. It encrypts the credential store; never commit it. Keep a copy in your password manager: if you lose it, stored credentials cannot be decrypted.
+
+## 6. Deploy
+
+```bash
+fly deploy
+```
+
+Builds the Docker image remotely and starts one machine. The first build takes several minutes. Expect "Visit your newly deployed app at https://<app>.fly.dev/".
+
+## 7. First deploy check
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" https://<app>.fly.dev/api/workspaces
+```
+
+Expect `200`. If you get `403`, Fly's proxy reaches the app from a local-looking address and the app treats visitors as local. Tell the developer: `backend/src/adsci/app/boundary.py` needs a change to treat requests carrying `Fly-Client-IP` as external. Do not share the URL until this answers 200.
+
+## 8. Smoke checks
+
+Replace `<app>` with your app name.
+
+- `curl https://<app>.fly.dev/api/config` returns `{"public":true}`.
+- `curl -s -o /dev/null -w "%{http_code}\n" https://<app>.fly.dev/api/credentials` prints `404`.
+- Open the site in two different browsers (or one normal and one private window): each shows its own, different workspace.
+- In one of them, load the sample data and ask for a briefing; it should produce one.
+- Check the kernel firewall:
+
+  ```bash
+  fly ssh console -C "cd /app/backend && ADSCI_EGRESS_TEST=1 .venv/bin/pytest -m egress -k 'not bridge' -q"
+  ```
+
+  Expect the non-bridge egress tests to pass. The bridge test needs the app's port, which the running app holds; the live bridge is proven by the sample data producing a briefing.
+
+## Logs
+
+```bash
+fly logs
+```
+
+Streams the app output. Add `-a <app>` if you are outside the project folder.
+
+## Stop or remove it
+
+- Pause without deleting: `fly scale count 0`. Resume with `fly scale count 1`.
+- Destroy everything (app, machines, volume and all stored data; this cannot be undone): `fly apps destroy <app>`.
+
+## Cost
+
+You pay only for the machine and the 10 GB volume. With auto-stop the machine sleeps when nobody is using it and wakes on the next request (a short cold start). Model usage is on each visitor's own API key, not yours.
