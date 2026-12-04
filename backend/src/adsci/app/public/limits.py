@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -14,6 +15,8 @@ PUBLIC_WORKSPACE_BYTES = 100 * 1024 * 1024
 LOCAL_FILE_BYTES = 200 * 1024 * 1024
 IDLE_TTL = timedelta(hours=24)
 SWEEP_INTERVAL_S = 900
+
+log = logging.getLogger(__name__)
 
 
 def max_upload_bytes(settings) -> int:
@@ -34,6 +37,10 @@ def sweep_idle(sessions: SessionManager, store: WorkspaceStore, now: datetime) -
         row = store.get(wid)
         if row is None or row.owner is None:
             continue
-        sessions.delete(wid)
+        try:
+            sessions.delete(wid)
+        except Exception:  # noqa: BLE001 - one bad workspace must not stop the rest
+            log.warning("could not sweep workspace %s", wid, exc_info=True)
+            continue
         swept += 1
     return swept

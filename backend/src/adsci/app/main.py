@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import mimetypes
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -41,6 +42,7 @@ from adsci.llm.registry import AdapterFactory, ModelRegistry
 from adsci.tools.base import default_registry
 
 REAP_INTERVAL_S = 300
+log = logging.getLogger(__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -61,7 +63,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async def sweeper() -> None:
             while True:
                 await asyncio.sleep(limits.SWEEP_INTERVAL_S)
-                await asyncio.to_thread(limits.sweep_idle, sessions, workspace_store, datetime.now(UTC))
+                try:
+                    await asyncio.to_thread(limits.sweep_idle, sessions, workspace_store, datetime.now(UTC))
+                except Exception:  # noqa: BLE001 - keep sweeping on the next tick
+                    log.warning("idle sweep failed", exc_info=True)
 
         app.state.briefings.bind(asyncio.get_running_loop())
         tasks = [asyncio.create_task(reaper())]

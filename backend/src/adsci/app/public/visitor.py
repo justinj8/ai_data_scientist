@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import secrets
+import threading
+import time
 
 from fastapi import HTTPException, Request
 from itsdangerous import BadSignature, URLSafeSerializer
@@ -12,6 +14,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 VISITOR_COOKIE = "adsci_visitor"
 COOKIE_MAX_AGE_S = 30 * 24 * 3600
 # The kernel's token-protected bridge and the health check have no visitor.
+TOUCH_INTERVAL_S = 600
+_clock = time.monotonic
+_touched: dict[str, float] = {}
+_touch_lock = threading.Lock()
 _UNGATED_PREFIXES = ("/internal/", "/api/health")
 
 
@@ -71,3 +77,19 @@ def owned_workspace(request: Request, wid: str) -> None:
     vid = visitor_id(request)
     if row is None or vid is None or row.owner != vid:
         raise HTTPException(status_code=404, detail="Workspace not found.")
+
+    _record_activity(request.app.state.store, wid)
+
+
+def _record_activity(store, wid: str) -> None:
+    """Mark the workspace as in use, at most once per TOUCH_INTERVAL_S, so the idle sweep spares it."""
+    now = _clock()
+    with _touch_lock:
+        last = _touched.get(wid)
+        if last is not None and now - last < TOUCH_INTERVAL_S:
+            return
+        if len(_touched) > 1000:  # drop stale entries
+            for k in [k for k, t in _touched.items() if now - t >= TOUCH_INTERVAL_S]:
+                del _touched[k]
+        _touched[wid] = now
+    store.touch(wid)

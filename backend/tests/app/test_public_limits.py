@@ -111,3 +111,62 @@ def test_workspace_bytes_sums_nested_files(tmp_path):
     (tmp_path / "b").write_bytes(b"45")
     assert limits.workspace_bytes(tmp_path) == 5
     assert limits.workspace_bytes(tmp_path / "missing") == 0
+
+
+def test_sweep_continues_after_a_failed_delete(public_client, monkeypatch):
+    a, _ = public_client
+    app = a.app
+    first = _first_wid(a)
+    second = a.post("/api/workspaces", json={"name": "Two"}).json()["id"]
+    _backdate(app, first, 25)
+    _backdate(app, second, 25)
+    sessions, store = app.state.sessions, app.state.store
+    real_delete = sessions.delete
+
+    def flaky(wid):
+        if wid == first:
+            store.delete(wid)  # the visitor deleted it after the sweep listed it
+        real_delete(wid)  # raises 404 for the vanished row
+
+    monkeypatch.setattr(sessions, "delete", flaky)
+    monkeypatch.setattr(store, "idle_since", lambda cutoff: [first, second])
+    assert limits.sweep_idle(sessions, store, datetime.now(UTC)) == 1
+    assert store.get(second) is None
+
+
+def _updated(app, wid):
+    return app.state.store.get(wid).updated_at
+
+
+def test_request_moves_updated_at_forward(public_client):
+    a, _ = public_client
+    wid = _first_wid(a)
+    _backdate(a.app, wid, 25)
+    assert a.get(f"/api/workspaces/{wid}/schema").status_code == 200
+    assert _updated(a.app, wid) > datetime.now(UTC) - timedelta(minutes=1)
+
+
+def test_activity_is_throttled(public_client, monkeypatch):
+    from adsci.app.public import visitor
+
+    a, _ = public_client
+    wid = _first_wid(a)
+    calls = []
+    monkeypatch.setattr(a.app.state.store, "touch", lambda w: calls.append(w))
+    now = [1_000_000.0]
+    monkeypatch.setattr(visitor, "_clock", lambda: now[0])
+    a.get(f"/api/workspaces/{wid}/schema")
+    a.get(f"/api/workspaces/{wid}/schema")
+    assert calls == [wid]
+    now[0] += visitor.TOUCH_INTERVAL_S + 1
+    a.get(f"/api/workspaces/{wid}/schema")
+    assert calls == [wid, wid]
+
+
+def test_used_workspace_is_not_swept(public_client):
+    a, _ = public_client
+    wid = _first_wid(a)
+    _backdate(a.app, wid, 25)
+    a.get(f"/api/workspaces/{wid}/schema")
+    assert limits.sweep_idle(a.app.state.sessions, a.app.state.store, datetime.now(UTC)) == 0
+    assert a.app.state.store.get(wid) is not None
