@@ -101,7 +101,7 @@ const w = (wid: string) => `/api/workspaces/${wid}`;
 
 export const api = {
   // config and public mode
-  getConfig: () => request<{ public: boolean }>("/api/config"),
+  getConfig: () => request<{ public: boolean; demo_db?: boolean }>("/api/config"),
   checkKey: (provider: Provider, key: string) =>
     request<{ models: ModelChoice[] }>("/api/public/check-key", {
       method: "POST",
@@ -129,6 +129,8 @@ export const api = {
     request<{ ok: boolean; error: string | null }>("/api/connections/test", { method: "POST", ...json(config) }),
   addConnection: (wid: string, name: string, config: ConnectionConfig) =>
     request<{ name: string; tables: TableInfo[] }>(`${w(wid)}/connections`, { method: "POST", ...json({ name, config }) }),
+  addSampleDatabase: (wid: string) =>
+    request<{ name: string; tables: TableInfo[] }>(`${w(wid)}/connections/sample`, { method: "POST" }),
   reconnectSource: (wid: string, name: string, password?: string) =>
     request<{ name: string; tables: TableInfo[] }>(`${w(wid)}/sources/${encodeURIComponent(name)}/reconnect`, {
       method: "POST",

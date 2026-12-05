@@ -101,3 +101,4 @@ def rate_limited(name: str, per_visitor: int, per_ip: int, window_s: float) -> R
 ask_limit = rate_limited("ask", per_visitor=30, per_ip=120, window_s=HOUR_S)
 upload_limit = rate_limited("upload", per_visitor=30, per_ip=120, window_s=HOUR_S)
 create_limit = rate_limited("create", per_visitor=10, per_ip=30, window_s=DAY_S)
+connect_limit = rate_limited("connect", per_visitor=20, per_ip=60, window_s=HOUR_S)

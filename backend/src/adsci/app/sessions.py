@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import HTTPException
 from pydantic import SecretStr, ValidationError
 
+from adsci.app.public.connections import check_public_connection, is_sample_db, needs_secret, without_secrets
 from adsci.app.store import WorkspaceRow, WorkspaceStore
 from adsci.auth.store import load_store_key
 from adsci.config import Settings
@@ -22,6 +23,8 @@ from adsci.data.base import DataSource
 from adsci.data.databases import ConnectionConfig, ConnectionFailed, SQLAlchemyDataSource
 from adsci.data.files import FileDataSource
 from adsci.kernel.pool import KernelUserPool
+
+REENTER_SECRET = "Passwords and keys aren't saved on the public demo. Reconnect to enter yours again."
 
 log = logging.getLogger(__name__)
 
@@ -228,6 +231,9 @@ class SessionManager:
         if (d / "files.duckdb").exists():
             s.files  # noqa: B018 - opens the existing database and registers it as a source
         for name, cfg in self.store.sources(row.id):
+            if self.settings.public and needs_secret(cfg) and not is_sample_db(cfg, self.settings):
+                s.unavailable[name] = REENTER_SECRET  # never saved here, so don't even try (and don't connect)
+                continue
             try:
                 s.sources[name] = self._open_source(name, cfg)
             except ConnectionFailed as e:
@@ -252,7 +258,10 @@ class SessionManager:
             log.exception("Workspace %s: combined datasets could not be restored", s.id)
 
     def _open_source(self, name: str, cfg: ConnectionConfig) -> SQLAlchemyDataSource:
-        """Open a database source and check that it answers; raises ConnectionFailed (scrubbed) if not."""
+        """Open a database source and check that it answers; raises ConnectionFailed (scrubbed) if not.
+        In public mode only connections the demo allows are opened, pinned to the address checked."""
+        if self.settings.public:
+            cfg = check_public_connection(cfg, self.settings)
         src = SQLAlchemyDataSource(name, cfg, self.settings)
         try:
             src.test_connection()
@@ -261,7 +270,8 @@ class SessionManager:
             raise
         return src
 
-    def reconnect(self, s: Session, name: str, password: str | None = None) -> SQLAlchemyDataSource:
+    def reconnect(self, s: Session, name: str, password: str | None = None,
+                  credentials_json: str | None = None) -> SQLAlchemyDataSource:
         """Reopen a saved database source, optionally with a new password. On success the source leaves
         ``unavailable`` and its config is saved; on failure nothing changes and ConnectionFailed is raised."""
         cfg = dict(self.store.sources(s.id)).get(name)
@@ -269,14 +279,22 @@ class SessionManager:
             raise HTTPException(status_code=404, detail=f"No saved database source named '{name}'.")
         if password is not None:
             cfg = cfg.model_copy(update={"password": SecretStr(password)})
+        if credentials_json is not None:
+            cfg = cfg.model_copy(update={"credentials_json": SecretStr(credentials_json)})
         src = self._open_source(name, cfg)
         old = s.sources.pop(name, None)
         if old is not None:
             old.close()
         s.sources[name] = src
         s.unavailable.pop(name, None)
-        self.store.put_source(s.id, name, cfg)
+        self.store.put_source(s.id, name, self.storable(cfg))
         return src
+
+    def storable(self, cfg: ConnectionConfig) -> ConnectionConfig:
+        """The config to save: in public mode, a visitor's secrets stay in memory only (the sample's are public)."""
+        if self.settings.public and not is_sample_db(cfg, self.settings):
+            return without_secrets(cfg)
+        return cfg
 
     # -- lifecycle -------------------------------------------------------------------------------
 

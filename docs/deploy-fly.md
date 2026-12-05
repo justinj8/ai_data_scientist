@@ -67,22 +67,30 @@ Expect `200`. If you get `403`, Fly's proxy reaches the app from a local-looking
 
 Replace `<app>` with your app name.
 
-- `curl https://<app>.fly.dev/api/config` returns `{"public":true}`.
+- `curl https://<app>.fly.dev/api/config` returns `{"public":true,"demo_db":true}`.
 - `curl -s -o /dev/null -w "%{http_code}\n" https://<app>.fly.dev/api/credentials` prints `404`.
 - Open the site in two different browsers (or one normal and one private window): each shows its own, different workspace.
 - In one of them, add your own API key, load the sample data and ask: "Use Python to load the orders table with sql() and tell me the median order revenue." The answer should show a Python step that ran without an error. That step reads the data through the kernel's data bridge, so this proves the bridge works behind the firewall (the briefing alone doesn't: it runs inside the app).
-- Check the kernel firewall. The tests need the app's port, so they run on a one-off machine from the deployed image
+- Click **+**, then **Connect a database**, then **Connect sample**. `retail_postgres` appears with three tables:
+  the read-only sample Postgres runs inside the same machine, on 127.0.0.1 only.
+- In the same sheet, type `10.0.0.5` as the host and click **Test connection**. Expect "a private or local address":
+  visitors can connect their own databases, but only ones on the public internet. Their passwords are used while the
+  machine is awake and never written to disk; after it sleeps, the source asks for the password again.
+- Check the firewall. The tests need the app's port, so they run on a one-off machine from the deployed image
   (the live app keeps serving):
 
   ```bash
   IMG=$(fly machines list --json | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['config']['image'])")
-  fly machine run "$IMG" --name egress-check --vm-memory 2048 --restart no -e ADSCI_PUBLIC=true -e ADSCI_EGRESS_TEST=1 \
+  fly machine run "$IMG" --name egress-check --vm-memory 2048 --restart no -e ADSCI_PUBLIC=true -e ADSCI_DEMO_DB=true \
+    -e ADSCI_EGRESS_TEST=1 \
     --entrypoint /entrypoint.sh -- sh -c "cd /app/backend && .venv/bin/pytest -m egress -q -p no:cacheprovider"
   fly logs --no-tail --machine <the id it printed> | grep passed
   fly machine destroy <the id> --force
   ```
 
-  Expect `4 passed`: no internet, no DNS, no serving off loopback, and the data bridge still works.
+  Expect `10 passed`: kernels get no internet, no DNS, no serving off loopback and no sample database, while the data
+  bridge still works; the app itself can't open connections into private networks; the sample database answers and
+  refuses writes.
 
 ## Deploy on every push to main
 

@@ -11,6 +11,7 @@ vi.mock("../api/client", async (importActual) => ({
   ...(await importActual<typeof import("../api/client")>()),
   api: {
     getConfig: vi.fn(),
+    addSampleDatabase: vi.fn(),
     listWorkspaces: vi.fn(),
     createWorkspace: vi.fn(),
     updateWorkspace: vi.fn(),
@@ -109,6 +110,7 @@ function renderShell(
     narrow?: boolean;
     datasets?: DatasetOut[];
     public?: boolean;
+    demoDb?: boolean;
     /** The active workspace answers 404 "Workspace not found." and the list no longer has it. */
     gone?: string;
   } = {},
@@ -116,7 +118,7 @@ function renderShell(
   const workspaces = opts.workspaces ?? [ws("W1", "Retail", "opus"), ws("W2", "Churn")];
   mocked.listDatasets.mockResolvedValue({ datasets: opts.datasets ?? [] });
   mocked.listWorkspaces.mockResolvedValue({ workspaces });
-  mocked.getConfig.mockResolvedValue({ public: !!opts.public });
+  mocked.getConfig.mockResolvedValue({ public: !!opts.public, demo_db: !!opts.demoDb });
   mocked.getSchema.mockImplementation(async (wid) => {
     if (wid === opts.gone) throw new ApiError(404, "Workspace not found.");
     return { sources: opts.schema ?? [ORDERS] };
@@ -648,13 +650,22 @@ test("deleting a dataset that others read says they will show as Broken", RADIX,
   expect(within(sheet).getByText(/"q1 sales" reads it and will show as Broken\./)).toBeInTheDocument();
 });
 
-test("connect a database is hidden in public mode", RADIX, async () => {
-  renderShell({ public: true });
+test("public mode offers the sample database and the visitor's own, without SQLite or URLs", RADIX, async () => {
+  mocked.addSampleDatabase.mockResolvedValue({ name: "retail_postgres", tables: [] });
+  renderShell({ public: true, demoDb: true });
   await screen.findByText(/^Apollo public demo\./);
   await screen.findByText("orders");
   await user.click(screen.getByRole("button", { name: "Add data" }));
-  await screen.findByRole("menuitem", { name: "Upload files" });
-  expect(screen.queryByText("Connect a database")).toBeNull();
+  await user.click(await screen.findByRole("menuitem", { name: "Connect a database" }));
+  const sheet = await screen.findByRole("dialog", { name: "Connect a database" }, RADIX);
+  expect(within(sheet).getByRole("button", { name: "PostgreSQL" })).toBeInTheDocument();
+  expect(within(sheet).queryByRole("button", { name: "SQLite" })).toBeNull();
+  expect(within(sheet).queryByText("Use a connection URL instead")).toBeNull();
+  expect(within(sheet).getByText("Must be reachable from the internet.")).toBeInTheDocument();
+  expect(within(sheet).getByText(/never saved/)).toBeInTheDocument();
+  await user.click(within(sheet).getByRole("button", { name: "Connect sample" }));
+  await waitFor(() => expect(mocked.addSampleDatabase).toHaveBeenCalledWith("W1"));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect a database" })).toBeNull(), RADIX);
 });
 
 test("connect a database is offered when not public", RADIX, async () => {
@@ -665,13 +676,14 @@ test("connect a database is offered when not public", RADIX, async () => {
   expect(screen.queryByText(/^Apollo public demo\./)).toBeNull();
 });
 
-test("connect a database is not a palette command in public mode", RADIX, async () => {
+test("without a sample database the connect sheet shows only the visitor's own", RADIX, async () => {
   renderShell({ public: true });
-  await screen.findByText(/^Apollo public demo\./);
-  await user.keyboard("{Control>}k{/Control}");
-  await screen.findByRole("dialog", { name: "Command palette" });
-  await screen.findByText("Upload files");
-  expect(screen.queryByText("Connect a database")).toBeNull();
+  await screen.findByText("orders");
+  await user.click(screen.getByRole("button", { name: "Add data" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Connect a database" }));
+  const sheet = await screen.findByRole("dialog", { name: "Connect a database" }, RADIX);
+  expect(within(sheet).queryByText("Sample database")).toBeNull();
+  expect(within(sheet).getByText("Database type")).toBeInTheDocument();
 });
 
 test("recovers_when_current_workspace_404s", RADIX, async () => {

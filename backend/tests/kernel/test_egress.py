@@ -1,7 +1,8 @@
-"""Public mode: a sandboxed kernel reaches nothing on the network except the app's data bridge.
+"""Public mode: a sandboxed kernel reaches nothing on the network except the app's data bridge, and the app
+itself can't open connections into private networks (visitors pick the databases it connects to).
 
 The firewall is installed by the Docker image's entrypoint, so these run only inside the container:
-    docker run --rm --cap-add NET_ADMIN -e ADSCI_PUBLIC=true -e ADSCI_EGRESS_TEST=1 <image> \
+    docker run --rm --cap-add NET_ADMIN -e ADSCI_PUBLIC=true -e ADSCI_DEMO_DB=true -e ADSCI_EGRESS_TEST=1 <image> \
         sh -c "cd /app/backend && .venv/bin/pytest -m egress -q"
 """
 
@@ -11,10 +12,13 @@ import threading
 import time
 
 import pytest
+import sqlalchemy as sa
 import uvicorn
 
 from adsci.app.main import create_app
+from adsci.app.public.connections import SAMPLE_DB
 from adsci.config import Settings
+from adsci.data.databases import SQLAlchemyDataSource
 from adsci.tools.base import ToolContext
 
 pytestmark = [
@@ -91,3 +95,27 @@ async def test_kernel_bridge_still_works(kernel):
     r = await kernel.execute("print(int(sql('select 1 as n').n[0]))", 30)
     assert r.error is None, r.error
     assert r.stdout.strip() == "1"
+
+
+async def test_kernel_cannot_reach_the_sample_database(kernel):
+    r = await kernel.execute("import socket\nsocket.create_connection(('127.0.0.1', 5432), timeout=5)", 30)
+    assert r.error is not None and r.error.ename == "ConnectionRefusedError", r.error or "kernel reached Postgres"
+
+
+@pytest.mark.parametrize("addr", [("10.255.255.1", 80), ("169.254.169.254", 80), ("192.168.255.254", 5432),
+                                  ("172.31.255.254", 3306)])
+def test_app_cannot_reach_private_networks(addr):
+    with pytest.raises(ConnectionRefusedError):  # rejected at once by the firewall, not a timeout
+        socket.create_connection(addr, timeout=5).close()
+
+
+@pytest.mark.skipif(not Settings().demo_db, reason="needs ADSCI_DEMO_DB=true")
+def test_sample_database_answers_and_is_read_only():
+    src = SQLAlchemyDataSource("sample", SAMPLE_DB, Settings())
+    try:
+        assert int(src.query("select count(*) as n from orders").n[0]) > 0
+        assert {t.name for t in src.schema()} == {"orders", "customers", "experiment"}
+        with pytest.raises(sa.exc.DBAPIError, match="read-only"), src.engine.connect() as c:
+            c.execute(sa.text("create table x (i int)"))
+    finally:
+        src.close()

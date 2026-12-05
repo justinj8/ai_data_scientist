@@ -12,6 +12,11 @@ export function useIsPublic(): boolean {
   return useAppConfig().data?.public === true;
 }
 
+/** True where the server runs the built-in, read-only sample database (the hosted demo). */
+export function useHasSampleDatabase(): boolean {
+  return useAppConfig().data?.demo_db === true;
+}
+
 const KEY = "adsci.modelKey";
 const listeners = new Set<() => void>();
 

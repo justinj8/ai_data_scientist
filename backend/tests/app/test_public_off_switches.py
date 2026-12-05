@@ -22,15 +22,6 @@ def test_credentials_and_auth_routes_404(public_client, method, path):
     assert a.request(method, path, **kw).status_code == 404
 
 
-def test_connection_routes_404(public_client):
-    a, _ = public_client
-    wid = a.get("/api/workspaces").json()["workspaces"][0]["id"]
-    cfg = {"dialect": "sqlite", "database": "x.db"}
-    assert a.post("/api/connections/test", json=cfg).status_code == 404
-    assert a.post(f"/api/workspaces/{wid}/connections", json={"name": "db", "config": cfg}).status_code == 404
-    assert a.post(f"/api/workspaces/{wid}/sources/x/reconnect").status_code == 404
-
-
 def test_preferences_read_only(public_client):
     a, _ = public_client
     assert a.get("/api/preferences").json() == {"ai_briefing": False}

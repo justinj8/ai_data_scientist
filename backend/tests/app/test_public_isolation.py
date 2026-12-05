@@ -28,8 +28,8 @@ def _fill(path: str, wid: str) -> str:
 
 def test_config_reports_public_flag(public_client, client):
     a, _ = public_client
-    assert a.get("/api/config").json() == {"public": True}
-    assert client.get("/api/config").json() == {"public": False}
+    assert a.get("/api/config").json() == {"public": True, "demo_db": False}
+    assert client.get("/api/config").json() == {"public": False, "demo_db": False}
 
 
 def test_visitor_without_cookie_gets_new_id_and_workspace(public_client):

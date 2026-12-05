@@ -23,6 +23,24 @@ RUN cd backend && uv sync --frozen
 ENV PATH="/app/backend/.venv/bin:$PATH"
 COPY sample_data/ ./sample_data/
 RUN python sample_data/generate.py
+
+# The sample database: a read-only Postgres with the same retail data, baked into the image. The entrypoint
+# starts it on 127.0.0.1 only when ADSCI_DEMO_DB is set; visitors connect to it with one click.
+ENV ADSCI_DEMO_PGDATA=/var/lib/adsci-demo-db
+RUN mkdir -p /etc/postgresql-common && echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.conf \
+ && apt-get update && apt-get install -y --no-install-recommends postgresql && rm -rf /var/lib/apt/lists/* \
+ && PGBIN=$(ls -d /usr/lib/postgresql/*/bin) && ln -s "$PGBIN" /usr/local/lib/adsci-pgbin \
+ && mkdir -p "$ADSCI_DEMO_PGDATA" && chown postgres:postgres "$ADSCI_DEMO_PGDATA" \
+ && setpriv --reuid=postgres --regid=postgres --init-groups "$PGBIN/initdb" -D "$ADSCI_DEMO_PGDATA" -U postgres \
+      --auth-local=peer --auth-host=scram-sha-256 --no-instructions >/dev/null \
+ && setpriv --reuid=postgres --regid=postgres --init-groups "$PGBIN/pg_ctl" -D "$ADSCI_DEMO_PGDATA" -w \
+      -o "-c listen_addresses='' -c unix_socket_directories=/tmp" start >/dev/null \
+ && psql() { setpriv --reuid=postgres --regid=postgres --init-groups "$PGBIN/psql" -h /tmp -U postgres -v ON_ERROR_STOP=1 -q "$@"; } \
+ && psql -c "CREATE DATABASE retail" \
+ && sed 's#/seed/#/app/sample_data/out/#' sample_data/postgres/init.sql | psql -d retail \
+ && psql -c "REVOKE ALL ON DATABASE postgres, template1 FROM PUBLIC" \
+      -c "ALTER ROLE analyst SET default_transaction_read_only = on" -c "ALTER ROLE analyst CONNECTION LIMIT 40" \
+ && setpriv --reuid=postgres --regid=postgres --init-groups "$PGBIN/pg_ctl" -D "$ADSCI_DEMO_PGDATA" -w stop >/dev/null
 COPY --from=web /web/dist ./frontend/dist
 
 ENV ADSCI_HOST=0.0.0.0 \

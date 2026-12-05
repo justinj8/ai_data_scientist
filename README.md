@@ -54,7 +54,9 @@ See [Screenshots](#screenshots) below, and [docs/demo-script.md](docs/demo-scrip
   insights.
 
 **Try it live:** [apollo-ai-data-scientist.fly.dev](https://apollo-ai-data-scientist.fly.dev). Bring your own Claude,
-OpenAI or xAI API key; it stays in your browser tab. Files are deleted after 24 hours idle.
+OpenAI or xAI API key; it stays in your browser tab. Files are deleted after 24 hours idle. Connect the read-only
+sample database with one click, or your own database if it's reachable from the internet; its password is used while
+the demo is awake and never saved.
 
 ## Quick start
 

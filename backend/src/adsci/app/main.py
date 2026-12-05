@@ -142,7 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/config")
     def config() -> dict[str, bool]:
-        return {"public": settings.public}
+        return {"public": settings.public, "demo_db": settings.demo_db}
 
     app.include_router(workspaces.router)
     app.include_router(data.router)

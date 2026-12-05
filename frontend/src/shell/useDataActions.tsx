@@ -1,7 +1,6 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/client";
-import { useIsPublic } from "../api/publicMode";
 import type { LoadReport } from "../api/types";
 import { ConnectionDialog } from "../features/data/ConnectionDialog";
 import { lazyRetry } from "../ui/lazyRetry";
@@ -24,7 +23,6 @@ const CombineSheet = lazyRetry<CombineSheetProps>(() => import("../views/combine
  */
 export function useDataActions(wid: string) {
   const qc = useQueryClient();
-  const isPublic = useIsPublic();
   // Mutation keys let a load started here or in the sidebar show as busy in both places.
   const uploadKey = ["data", wid, "upload"];
   const sampleKey = ["data", wid, "sample"];
@@ -90,8 +88,8 @@ export function useDataActions(wid: string) {
     pickFiles: () => fileInput.current?.click(),
     uploadFiles: (files: File[]) => upload.mutate(files),
     openConnect: () => setConnectOpen(true),
-    /** False on the public demo, where databases can't be reached. */
-    canConnect: !isPublic,
+    /** Databases can be connected everywhere; the public demo allows internet hosts and its sample database. */
+    canConnect: true,
     loadSample: () => sample.mutate(),
     /** Open the guided Combine sheet, optionally pre-filled or editing a saved dataset (`{ datasetId }`). */
     combine: (prefill?: CombinePrefill) => setCombining({ open: true, prefill }),

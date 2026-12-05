@@ -7,6 +7,7 @@ primary_region = "iad"
 
 [env]
   ADSCI_PUBLIC = "true"
+  ADSCI_DEMO_DB = "true"  # the read-only sample Postgres baked into the image, on 127.0.0.1
   ADSCI_ALLOWED_HOSTS = '["apollo-ai-data-scientist.fly.dev"]'
 
 [http_service]
