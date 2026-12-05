@@ -40,7 +40,9 @@ def main() -> None:
     uid = os.getuid()
     if uid == 0:
         raise SystemExit("refusing to run as root")
-    for top in SHARED_TEMP:
+    # The app passes the released kernel's work directory as HOME; only this user's own files there go.
+    home = os.environ.get("HOME", "")
+    for top in (*SHARED_TEMP, *([home] if os.path.isabs(home) and home != "/nonexistent" else [])):
         remove_own(top, uid)
 
 

@@ -173,14 +173,19 @@ class KernelSession:
 
     def _prepare_shared_workdir(self) -> None:
         """Let the sandbox user (a member of ``group``) use the work directory and its temp directory, and
-        nothing else of ours."""
-        self.tmpdir.mkdir(exist_ok=True)
-        for d in (self.workdir, self.tmpdir):
-            if self.group:
-                import grp
+        nothing else of ours. The work directory is group-writable and reused, so an earlier kernel may have
+        swapped ``tmp`` for a link to one of our directories: links are removed, never followed."""
+        gid = -1
+        if self.group:
+            import grp
 
-                os.chown(d, -1, grp.getgrnam(self.group).gr_gid)
-            os.chmod(d, 0o2770)
+            gid = grp.getgrnam(self.group).gr_gid
+        _share_dir(self.workdir, gid)
+        tmp = self.tmpdir
+        if tmp.is_symlink() or (tmp.exists() and not tmp.is_dir()):
+            tmp.unlink()
+        tmp.mkdir(exist_ok=True)
+        _share_dir(tmp, gid)
 
     async def _connect(self) -> None:
         assert self._km is not None
@@ -307,3 +312,15 @@ class KernelSession:
             self._kc.stop_channels()
         if self._km is not None and await self._km.is_alive():
             await self._km.shutdown_kernel(now=True)
+
+
+def _share_dir(path: Path, gid: int) -> None:
+    """Give ``path`` group ``gid`` and mode 2770 without following a link: if it is one (swapped in after any
+    check), opening it fails instead of changing whatever it points to."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if gid != -1:
+            os.fchown(fd, -1, gid)
+        os.fchmod(fd, 0o2770)
+    finally:
+        os.close(fd)

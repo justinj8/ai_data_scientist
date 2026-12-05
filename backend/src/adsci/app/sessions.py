@@ -146,13 +146,14 @@ class Session:
         """Free the kernel's memory; it restarts on the next Python step (variables are lost)."""
         if self.kernel is None:
             return False
+        workdir = getattr(self.kernel, "workdir", None)
         try:
             self.kernel.close_sync()
         except Exception:  # noqa: BLE001 - closing is best-effort
             pass
         self.kernel = None
         if self.kernel_pool is not None:
-            self.kernel_pool.release(self.kernel_user)
+            self.kernel_pool.release(self.kernel_user, workdir)
         self.kernel_user = None
         return True
 

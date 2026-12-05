@@ -150,7 +150,7 @@ class ToolContext:
                 await k.start()
             except BaseException:
                 if s.kernel_pool is not None:
-                    s.kernel_pool.release(user)
+                    s.kernel_pool.release(user, k.workdir)
                 raise
             s.kernel = k
             s.kernel_user = user

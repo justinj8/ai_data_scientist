@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from sqlglot import exp
 
 from adsci.app.overview import build_overview
+from adsci.app.public import limits
 from adsci.app.public.visitor import owned_workspace
 from adsci.exports.notebook import build_notebook
 from adsci.exports.report import build_report
@@ -55,6 +56,13 @@ def _save(request: Request, s) -> None:
     request.app.state.sessions.save_insights(s)
 
 
+def _check_room(request: Request, s, growth: int) -> None:
+    """Public mode: pinned charts live in the shared store, so they count toward the workspace's cap."""
+    if growth > 0 and request.app.state.settings.public:
+        if limits.used_bytes(s) + growth > limits.PUBLIC_WORKSPACE_BYTES:
+            raise HTTPException(status_code=413, detail=limits.FULL.format(mb=limits.PUBLIC_WORKSPACE_BYTES >> 20))
+
+
 @router.get("/workspaces/{wid}/overview", dependencies=[Depends(owned_workspace)])
 async def overview(request: Request, wid: str, source: str, table: str) -> dict:
     s = await asyncio.to_thread(_session, request, wid)
@@ -81,6 +89,7 @@ def list_insights(request: Request, wid: str) -> dict:
 def add_insight(request: Request, wid: str, body: NewInsight) -> dict:
     s = _session(request, wid)
     ins = Insight(**body.model_dump(), order=len(s.insights))
+    _check_room(request, s, len(ins.model_dump_json()))
     s.insights.append(ins)
     _save(request, s)
     return ins.model_dump(mode="json")
@@ -108,6 +117,7 @@ def patch_insight(request: Request, wid: str, iid: str, body: InsightPatch) -> d
     if body.title is not None:
         ins.title = body.title
     if body.note is not None:
+        _check_room(request, s, len(body.note) - len(ins.note or ""))
         ins.note = body.note
     if body.order is not None:
         items.remove(ins)

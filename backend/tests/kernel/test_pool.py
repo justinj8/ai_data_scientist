@@ -29,6 +29,8 @@ def test_stopping_a_session_kernel_returns_its_user(settings):
     s.kernel_user = mgr.kernel_pool.acquire()
 
     class FakeKernel:
+        workdir = settings.data_dir / "work"
+
         def close_sync(self):
             pass
 
@@ -133,3 +135,46 @@ def test_failed_temp_cleanup_is_logged(monkeypatch, caplog):
     with caplog.at_level("WARNING"):
         pool_mod.clean_user_temp("kernel0")
     assert "could not clear temp files" in caplog.text and "password is required" in caplog.text
+
+
+def test_release_passes_the_kernel_workdir_to_the_reaper(tmp_path):
+    reaped = []
+    pool = KernelUserPool(["k0"], reaper=lambda *a: reaped.append(a))
+    pool.release(pool.acquire(), tmp_path)
+    pool.release(pool.acquire())
+    assert reaped == [("k0", tmp_path), ("k0",)]
+
+
+def test_tmpclean_also_empties_home(tmp_path, monkeypatch):
+    from adsci.kernel import tmpclean
+
+    seen = []
+    monkeypatch.setattr(tmpclean, "remove_own", lambda top, uid: seen.append(top) or 0)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    tmpclean.main()
+    assert seen == [*tmpclean.SHARED_TEMP, str(tmp_path)]
+    seen.clear()
+    monkeypatch.setenv("HOME", "/nonexistent")
+    tmpclean.main()
+    assert seen == list(tmpclean.SHARED_TEMP)
+
+
+def test_shared_workdir_replaces_a_planted_link_without_following_it(tmp_path):
+    import os
+    import stat
+
+    from adsci.kernel.manager import KernelSession, _share_dir
+
+    work = tmp_path / "work"
+    work.mkdir()
+    secret = tmp_path / "data"
+    secret.mkdir(mode=0o700)
+    (work / "tmp").symlink_to(secret)  # what a kernel could leave behind for its next start
+    KernelSession("s", work, "http://x", "t", run_as="k0", group=None)._prepare_shared_workdir()
+    assert stat.S_IMODE(os.stat(secret).st_mode) == 0o700  # untouched
+    assert not (work / "tmp").is_symlink() and stat.S_IMODE(os.stat(work / "tmp").st_mode) == 0o2770
+    link = tmp_path / "link"
+    link.symlink_to(secret)
+    with pytest.raises(OSError):  # a link swapped in after the check is refused, not followed
+        _share_dir(link, -1)
+    assert stat.S_IMODE(os.stat(secret).st_mode) == 0o700

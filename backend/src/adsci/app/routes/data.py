@@ -89,7 +89,7 @@ def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dic
     # In public mode the workspace as a whole is capped; a re-upload replaces its old copy.
     room = None
     if settings.public:
-        used = limits.workspace_bytes(s.dir) - (dest.stat().st_size if dest.exists() else 0)
+        used = limits.used_bytes(s) - (dest.stat().st_size if dest.exists() else 0)
         room = limits.PUBLIC_WORKSPACE_BYTES - used
     written = 0
     with dest.open("wb") as out:
@@ -103,8 +103,7 @@ def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dic
                     detail = (f"Files can be up to {file_cap // mb} MB here." if settings.public
                               else f"File is larger than {file_cap // mb} MB.")
                 else:
-                    detail = (f"This workspace is full ({limits.PUBLIC_WORKSPACE_BYTES // mb} MB). "
-                              "Remove a file or start a new workspace.")
+                    detail = limits.FULL.format(mb=limits.PUBLIC_WORKSPACE_BYTES // mb)
                 raise HTTPException(status_code=413, detail=detail)
             out.write(chunk)
     try:

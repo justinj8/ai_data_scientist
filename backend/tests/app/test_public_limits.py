@@ -211,3 +211,20 @@ def test_scheduled_sweep_cancels_briefings_on_the_event_loop(tmp_path, monkeypat
             time.sleep(0.01)
     assert seen and seen[0][0] == "w-idle"
     assert not seen[0][1].startswith("asyncio_")  # ran on the loop's thread, not the sweep's worker thread
+
+
+def test_pinned_charts_count_toward_the_workspace_cap(public_client, monkeypatch):
+    monkeypatch.setattr(limits, "PUBLIC_WORKSPACE_BYTES", 1 * MB)
+    a, _ = public_client
+    wid = _first_wid(a)
+    pin = {"title": "Big", "block": {"type": "text", "text": "x" * int(0.6 * MB), "format": "plain"}}
+    first = a.post(f"/api/workspaces/{wid}/insights", json=pin)
+    assert first.status_code == 200
+    r = a.post(f"/api/workspaces/{wid}/insights", json=pin)
+    assert r.status_code == 413 and "pinned chart" in r.json()["detail"]
+    assert len(a.get(f"/api/workspaces/{wid}/insights").json()["insights"]) == 1
+    r = a.patch(f"/api/workspaces/{wid}/insights/{first.json()['id']}", json={"note": "y" * int(0.5 * MB)})
+    assert r.status_code == 413
+    # Files and pins share the one budget.
+    r = a.post(f"/api/workspaces/{wid}/files", files={"file": ("one.csv", _csv(int(0.5 * MB)), "text/csv")})
+    assert r.status_code == 413

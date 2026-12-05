@@ -31,6 +31,19 @@ def workspace_bytes(session_dir: Path) -> int:
     return sum(p.stat().st_size for p in session_dir.rglob("*") if p.is_file())
 
 
+def board_bytes(insights) -> int:
+    """What a workspace's pinned charts take in the store."""
+    return sum(len(i.model_dump_json()) for i in insights)
+
+
+def used_bytes(session) -> int:
+    """A public workspace's share of the volume: its files plus its pinned charts (kept in the shared store)."""
+    return workspace_bytes(session.dir) + board_bytes(session.insights)
+
+
+FULL = "This workspace is full ({mb} MB). Remove a file or a pinned chart, or start a new workspace."
+
+
 def sweep_idle(
     sessions: SessionManager,
     store: WorkspaceStore,
