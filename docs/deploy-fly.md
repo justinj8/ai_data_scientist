@@ -71,13 +71,31 @@ Replace `<app>` with your app name.
 - `curl -s -o /dev/null -w "%{http_code}\n" https://<app>.fly.dev/api/credentials` prints `404`.
 - Open the site in two different browsers (or one normal and one private window): each shows its own, different workspace.
 - In one of them, add your own API key, load the sample data and ask: "Use Python to load the orders table with sql() and tell me the median order revenue." The answer should show a Python step that ran without an error. That step reads the data through the kernel's data bridge, so this proves the bridge works behind the firewall (the briefing alone doesn't: it runs inside the app).
-- Check the kernel firewall:
+- Check the kernel firewall. The tests need the app's port, so they run on a one-off machine from the deployed image
+  (the live app keeps serving):
 
   ```bash
-  fly ssh console -C "cd /app/backend && ADSCI_EGRESS_TEST=1 .venv/bin/pytest -m egress -k 'not bridge' -q"
+  IMG=$(fly machines list --json | python3 -c "import json,sys;print(json.load(sys.stdin)[0]['config']['image'])")
+  fly machine run "$IMG" --name egress-check --vm-memory 2048 --restart no -e ADSCI_PUBLIC=true -e ADSCI_EGRESS_TEST=1 \
+    --entrypoint /entrypoint.sh -- sh -c "cd /app/backend && .venv/bin/pytest -m egress -q -p no:cacheprovider"
+  fly logs --no-tail --machine <the id it printed> | grep passed
+  fly machine destroy <the id> --force
   ```
 
-  Expect the non-bridge egress tests to pass. The bridge test needs the app's port, which the running app holds; the Python question above proves the live bridge instead.
+  Expect `4 passed`: no internet, no DNS, no serving off loopback, and the data bridge still works.
+
+## Deploy on every push to main
+
+`.github/workflows/fly-deploy.yml` deploys main after CI passes on the same commit (or on demand from the Actions
+tab). It needs one repository secret, a deploy token scoped to this app only. Create it and store it in GitHub in one
+step, so the token never appears on screen:
+
+```bash
+fly tokens create deploy --expiry 8760h | gh secret set FLY_API_TOKEN --repo justinj8/ai_data_scientist
+```
+
+The token expires in a year; run the same command again to replace it. To pause automatic deploys, disable the
+workflow in the Actions tab.
 
 ## Logs
 

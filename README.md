@@ -53,7 +53,8 @@ See [Screenshots](#screenshots) below, and [docs/demo-script.md](docs/demo-scrip
 - **Reproducible:** export the whole session as a runnable Jupyter notebook, or as a Markdown report with pinned
   insights.
 
-<!-- TODO: add "Try it live" link here after the first Fly deploy (see docs/deploy-fly.md) -->
+**Try it live:** [apollo-ai-data-scientist.fly.dev](https://apollo-ai-data-scientist.fly.dev). Bring your own Claude,
+OpenAI or xAI API key; it stays in your browser tab. Files are deleted after 24 hours idle.
 
 ## Quick start
 
