@@ -92,15 +92,16 @@ export function trendFigure(
   return {
     data,
     layout: {
-      margin: { t: 8, r: 8, b: 32, l: 8 },
+      margin: { t: 8, r: 8, b: 36, l: 8 },
       dragmode: "select",
       selectdirection: "h",
       hovermode: single ? "closest" : "x unified",
       hoverlabel: HOVER,
       showlegend: !single,
       legend: { orientation: "h", y: 1.12, x: 0, font: { size: 11 } },
-      xaxis: { type: "date", showgrid: false, fixedrange: true },
-      yaxis: { ...tickFormat(opts.format), rangemode: "tozero", fixedrange: true },
+      // The dates sit a little below the baseline, so the first one never runs into the value axis's "0".
+      xaxis: { type: "date", showgrid: false, fixedrange: true, ticklabelstandoff: 8 },
+      yaxis: { ...tickFormat(opts.format), rangemode: "tozero", fixedrange: true, ticklabelstandoff: 6 },
       shapes,
     },
   };

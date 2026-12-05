@@ -118,6 +118,28 @@ test("under the system theme, a color-scheme change re-themes the chart", async 
   await waitFor(() => expect(react).toHaveBeenCalledTimes(2));
 });
 
+test("an animated chart glides to new values, except one with a gradient fill, which Plotly can't transition", async () => {
+  // Plotly keeps the drawn traces on the element; the next draw animates only from a chart already on screen.
+  react.mockImplementation((el: HTMLElement & { data?: unknown[] }, data: unknown[]) => void (el.data = data));
+  const { PlotlyChart } = await import("./PlotlyChart");
+  const bars = (y: number) => ({ data: [{ type: "bar", x: ["a"], y: [y] }], layout: {} });
+  const { rerender } = render(<PlotlyChart figure={bars(1)} animate />);
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(1));
+  expect(react.mock.calls[0][2].transition).toBeUndefined(); // the first draw appears at once
+  rerender(<PlotlyChart figure={bars(2)} animate />);
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(2));
+  expect(react.mock.calls[1][2].transition).toEqual(expect.objectContaining({ duration: expect.any(Number) }));
+
+  const area = (y: number) => ({
+    data: [{ type: "scatter", mode: "lines", x: [1, 2], y: [y, y + 1], fill: "tozeroy", fillgradient: { type: "vertical" } }],
+    layout: {},
+  });
+  rerender(<PlotlyChart figure={area(1)} animate />);
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(3));
+  expect(react.mock.calls[2][2].transition).toBeUndefined();
+  react.mockReset();
+});
+
 test("unmounting purges the plot", async () => {
   const { PlotlyChart } = await import("./PlotlyChart");
   const { unmount } = render(<PlotlyChart figure={figure} />);
