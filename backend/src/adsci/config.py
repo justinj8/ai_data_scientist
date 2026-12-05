@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +27,7 @@ class Settings(BaseSettings):
     internal_base_url: str = "http://127.0.0.1:8000"
     xai_oauth_client_id: str | None = None  # only an ID xAI issued to you; enables SuperGrok sign-in
     secret_key_file: Path | None = None
+    secret_key: SecretStr | None = None  # when set, wins over the key file and the keychain
     # Run analysis kernels as another OS user (Docker sets these) so they can't read credentials.
     # One OS user per running kernel (each with a same-named group); Docker creates them. Empty = no sandbox.
     kernel_users: list[str] = []
@@ -34,6 +36,9 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     # Host headers the API answers to; blocks DNS-rebinding attacks from web pages.
     allowed_hosts: list[str] = ["127.0.0.1", "localhost", "::1"]
+    public: bool = False  # public demo: per-visitor workspaces, caps and rate limits
+    demo_db: bool = False  # the Docker image runs the read-only sample Postgres on 127.0.0.1:5432
+    cookie_secure: bool = True  # Secure flag on the visitor cookie; off only for plain-http tests
     port: int = 8000  # set in Docker; otherwise the OS keychain holds the key
 
 

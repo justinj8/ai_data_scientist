@@ -90,6 +90,17 @@ def show(fig) -> None:
 
 KERNEL_STARTUP = """
 import os as _os
+# Files this kernel writes are its own: other kernels' users can't read them.
+_os.umask(0o077)
+# Setuid programs like sudo may drop TMPDIR (glibc counts it unsafe); if it was lost, restore it from TMP.
+if _os.environ.get("TMP") and not _os.environ.get("TMPDIR"):
+    _os.environ["TMPDIR"] = _os.environ["TMP"]
+# When memory runs out, the kernel goes first, not the app.
+try:
+    with open("/proc/self/oom_score_adj", "w") as _f:
+        _f.write("1000")
+except OSError:
+    pass
 from adsci.kernel.bootstrap import make_sql_client as _msc, setup_display as _sd, show, SQLError
 sql = _msc(_os.environ["ADSCI_INTERNAL_URL"], _os.environ["ADSCI_SESSION_ID"], _os.environ["ADSCI_TOKEN"])
 _sd(int(_os.environ.get("ADSCI_PREVIEW_ROWS", "50")))

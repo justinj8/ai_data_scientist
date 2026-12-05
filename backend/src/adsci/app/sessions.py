@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import HTTPException
 from pydantic import SecretStr, ValidationError
 
+from adsci.app.public.connections import check_public_connection, is_sample_db, needs_secret, without_secrets
 from adsci.app.store import WorkspaceRow, WorkspaceStore
 from adsci.auth.store import load_store_key
 from adsci.config import Settings
@@ -22,6 +23,8 @@ from adsci.data.base import DataSource
 from adsci.data.databases import ConnectionConfig, ConnectionFailed, SQLAlchemyDataSource
 from adsci.data.files import FileDataSource
 from adsci.kernel.pool import KernelUserPool
+
+REENTER_SECRET = "Passwords and keys aren't saved on the public demo. Reconnect to enter yours again."
 
 log = logging.getLogger(__name__)
 
@@ -143,13 +146,14 @@ class Session:
         """Free the kernel's memory; it restarts on the next Python step (variables are lost)."""
         if self.kernel is None:
             return False
+        workdir = getattr(self.kernel, "workdir", None)
         try:
             self.kernel.close_sync()
         except Exception:  # noqa: BLE001 - closing is best-effort
             pass
         self.kernel = None
         if self.kernel_pool is not None:
-            self.kernel_pool.release(self.kernel_user)
+            self.kernel_pool.release(self.kernel_user, workdir)
         self.kernel_user = None
         return True
 
@@ -174,8 +178,8 @@ class SessionManager:
 
     # -- naming ----------------------------------------------------------------------------------
 
-    def _unique_name(self, name: str, exclude: str | None = None) -> str:
-        taken = {w.name for w in self.store.list() if w.id != exclude}
+    def _unique_name(self, name: str, exclude: str | None = None, owner: str | None = None) -> str:
+        taken = {w.name for w in self.store.list(owner) if w.id != exclude}
         if name not in taken:
             return name
         n = 2
@@ -228,6 +232,9 @@ class SessionManager:
         if (d / "files.duckdb").exists():
             s.files  # noqa: B018 - opens the existing database and registers it as a source
         for name, cfg in self.store.sources(row.id):
+            if self.settings.public and needs_secret(cfg) and not is_sample_db(cfg, self.settings):
+                s.unavailable[name] = REENTER_SECRET  # never saved here, so don't even try (and don't connect)
+                continue
             try:
                 s.sources[name] = self._open_source(name, cfg)
             except ConnectionFailed as e:
@@ -252,7 +259,10 @@ class SessionManager:
             log.exception("Workspace %s: combined datasets could not be restored", s.id)
 
     def _open_source(self, name: str, cfg: ConnectionConfig) -> SQLAlchemyDataSource:
-        """Open a database source and check that it answers; raises ConnectionFailed (scrubbed) if not."""
+        """Open a database source and check that it answers; raises ConnectionFailed (scrubbed) if not.
+        In public mode only connections the demo allows are opened, pinned to the address checked."""
+        if self.settings.public:
+            cfg = check_public_connection(cfg, self.settings)
         src = SQLAlchemyDataSource(name, cfg, self.settings)
         try:
             src.test_connection()
@@ -261,7 +271,8 @@ class SessionManager:
             raise
         return src
 
-    def reconnect(self, s: Session, name: str, password: str | None = None) -> SQLAlchemyDataSource:
+    def reconnect(self, s: Session, name: str, password: str | None = None,
+                  credentials_json: str | None = None) -> SQLAlchemyDataSource:
         """Reopen a saved database source, optionally with a new password. On success the source leaves
         ``unavailable`` and its config is saved; on failure nothing changes and ConnectionFailed is raised."""
         cfg = dict(self.store.sources(s.id)).get(name)
@@ -269,33 +280,41 @@ class SessionManager:
             raise HTTPException(status_code=404, detail=f"No saved database source named '{name}'.")
         if password is not None:
             cfg = cfg.model_copy(update={"password": SecretStr(password)})
+        if credentials_json is not None:
+            cfg = cfg.model_copy(update={"credentials_json": SecretStr(credentials_json)})
         src = self._open_source(name, cfg)
         old = s.sources.pop(name, None)
         if old is not None:
             old.close()
         s.sources[name] = src
         s.unavailable.pop(name, None)
-        self.store.put_source(s.id, name, cfg)
+        self.store.put_source(s.id, name, self.storable(cfg))
         return src
+
+    def storable(self, cfg: ConnectionConfig) -> ConnectionConfig:
+        """The config to save: in public mode, a visitor's secrets stay in memory only (the sample's are public)."""
+        if self.settings.public and not is_sample_db(cfg, self.settings):
+            return without_secrets(cfg)
+        return cfg
 
     # -- lifecycle -------------------------------------------------------------------------------
 
-    def create(self, name: str = DEFAULT_NAME) -> Session:
+    def create(self, name: str = DEFAULT_NAME, owner: str | None = None) -> Session:
         with self._names:
-            row = self.store.create(self._unique_name(name))
+            row = self.store.create(self._unique_name(name, owner=owner), owner=owner)
         return self.get(row.id)
 
-    def ensure_default(self) -> list[WorkspaceRow]:
-        """All workspaces; a first launch seeds exactly one "My workspace"."""
+    def ensure_default(self, owner: str | None = None) -> list[WorkspaceRow]:
+        """All workspaces (an owner's own, in public mode); a first launch seeds exactly one "My workspace"."""
         with self._names:
-            if not self.store.list():
-                self.store.create(DEFAULT_NAME)
-        return self.store.list()
+            if not self.store.list(owner):
+                self.store.create(DEFAULT_NAME, owner=owner)
+        return self.store.list(owner)
 
     def rename(self, wid: str, name: str) -> WorkspaceRow:
         self.row(wid)
         with self._names:
-            row = self.store.update(wid, name=self._unique_name(name, exclude=wid))
+            row = self.store.update(wid, name=self._unique_name(name, exclude=wid, owner=self.row(wid).owner))
         with self._lock:
             if wid in self._sessions:
                 self._sessions[wid].name = row.name
@@ -338,7 +357,8 @@ class SessionManager:
         if FILES_SOURCE in src.sources:
             src.files.checkpoint()
         with self._names:
-            new = self.store.create(self._unique_name(f"{src.name[: MAX_NAME - 5]} copy"))
+            owner = self.row(wid).owner
+            new = self.store.create(self._unique_name(f"{src.name[: MAX_NAME - 5]} copy", owner=owner), owner=owner)
         try:
             shutil.copytree(src.dir, self._dir(new.id))
             self.store.copy_rows(src.id, new.id)

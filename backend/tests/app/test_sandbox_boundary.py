@@ -87,3 +87,23 @@ def test_internal_sql_never_builds_a_session_for_an_unauthenticated_call(tmp_pat
         ok = c.post(f"/internal/sessions/{wid}/sql", json={"query": "select 1 as a"},
                     headers={"x-adsci-token": s.internal_token})
         assert ok.status_code == 200
+
+
+def test_kernels_reach_the_bridge_when_only_the_public_host_is_allowed(tmp_path):
+    """On Fly the host list names only the public host; kernels still call the bridge as 127.0.0.1."""
+    settings = Settings(data_dir=tmp_path / "data", secret_key_file=tmp_path / "k", kernel_users=["kernel0"],
+                        allowed_hosts=["adsci-demo.fly.dev"])
+    with TestClient(create_app(settings), client=("127.0.0.1", 50000)) as kernel:
+        for host in ("127.0.0.1:8000", "localhost:8000"):
+            r = kernel.post("/internal/sessions/nope/sql", json={"query": "select 1"}, headers={"host": host})
+            assert r.status_code == 404, (host, r.status_code)  # the bridge answered; 400 would be "Invalid host"
+        assert kernel.get("/api/health", headers={"host": "127.0.0.1:8000"}).status_code == 200
+        # Loopback names reach nothing else, and other hosts are still refused.
+        assert kernel.get("/api/workspaces", headers={"host": "127.0.0.1:8000"}).status_code == 403
+        assert kernel.get("/api/health", headers={"host": "evil.example"}).status_code == 400
+
+
+def test_loopback_hosts_are_not_added_without_sandboxed_kernels(tmp_path):
+    settings = Settings(data_dir=tmp_path / "data", secret_key_file=tmp_path / "k", allowed_hosts=["adsci-demo.fly.dev"])
+    with TestClient(create_app(settings)) as c:
+        assert c.get("/api/health", headers={"host": "127.0.0.1:8000"}).status_code == 400

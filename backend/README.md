@@ -1,3 +1,3 @@
 # adsci
 
-Backend for AI Data Scientist. See the repository README.
+Backend for Apollo: The AI Data Scientist. See the repository README.

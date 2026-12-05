@@ -54,7 +54,7 @@ class NotebookRecorder:
 
     def to_ipynb(self) -> str:
         setup = (
-            "# Setup: reconnect to the AI Data Scientist session that produced this notebook.\n"
+            "# Setup: reconnect to the Apollo session that produced this notebook.\n"
             "# The session token only works on this machine while that session is open.\n"
             "from adsci.kernel.bootstrap import make_sql_client, setup_display, show\n"
             "import numpy as np, pandas as pd, plotly.express as px, plotly.graph_objects as go\n"
@@ -68,7 +68,7 @@ class NotebookRecorder:
         nb = new_notebook(
             cells=[
                 new_markdown_cell(
-                    "# AI Data Scientist session\n"
+                    "# Apollo session\n"
                     f"Data sources: {', '.join(f'`{s}`' for s in self.sources) or 'none'}."
                 ),
                 new_code_cell(setup),

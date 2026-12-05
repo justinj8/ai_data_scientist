@@ -1,6 +1,7 @@
 import { ArrowUp, Square } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useWorkspaceStore, useWorkspaceStoreApi } from "../../state/workspaces";
+import { Button } from "../../ui/Button";
 
 const MAX_HEIGHT = 160;
 
@@ -18,6 +19,8 @@ export function Composer({
   placeholder,
   onSend,
   onStop,
+  needsKey = false,
+  onAddModel,
 }: {
   wid: string;
   running: boolean;
@@ -26,6 +29,9 @@ export function Composer({
   placeholder: string;
   onSend: (question: string) => void;
   onStop: () => void;
+  /** The public demo, before the visitor has added their own key: Ask can't run yet. */
+  needsKey?: boolean;
+  onAddModel?: () => void;
 }) {
   const store = useWorkspaceStoreApi();
   const prefill = useWorkspaceStore((s) => s.workspaces[wid]?.prefill ?? null);
@@ -100,20 +106,31 @@ export function Composer({
       onSubmit={onSubmit}
       className="sticky bottom-[22px] z-10 mx-auto mt-6 mb-[22px] flex w-[min(640px,90%)] items-end gap-3 rounded-[18px] bg-[color-mix(in_srgb,var(--surface)_88%,transparent)] py-3 pr-3 pl-[18px] shadow-[0_0_0_.5px_rgba(0,0,0,.1),0_14px_40px_-10px_rgba(0,0,0,.22)] backdrop-blur-[24px] backdrop-saturate-[180%] dark:shadow-[0_0_0_.5px_rgba(255,255,255,.14),0_14px_40px_-10px_rgba(0,0,0,.7)] has-[textarea:focus-visible]:ring-[3px] has-[textarea:focus-visible]:ring-[color-mix(in_srgb,var(--accent)_30%,transparent)]"
     >
-      <label htmlFor={id} className="sr-only">
-        Question
-      </label>
-      <textarea
-        ref={input}
-        id={id}
-        rows={1}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={onKeyDown}
-        placeholder={placeholder}
-        className="min-h-8 flex-1 resize-none bg-transparent py-[5px] text-[15px] leading-[22px] text-label placeholder:text-tertiary focus:outline-none focus-visible:outline-none"
-      />
-      {running ? (
+      {needsKey ? (
+        <div className="flex min-h-8 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <p className="py-[5px] text-[15px] leading-[22px] text-secondary">Ask runs on your own API key. Add one to start.</p>
+          <Button variant="primary" size="sm" onClick={onAddModel}>
+            Add a model
+          </Button>
+        </div>
+      ) : (
+        <>
+          <label htmlFor={id} className="sr-only">
+            Question
+          </label>
+          <textarea
+            ref={input}
+            id={id}
+            rows={1}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder={placeholder}
+            className="min-h-8 flex-1 resize-none bg-transparent py-[5px] text-[15px] leading-[22px] text-label placeholder:text-tertiary focus:outline-none focus-visible:outline-none"
+          />
+        </>
+      )}
+      {needsKey ? null : running ? (
         <button type="button" onClick={onStop} aria-label="Stop" className={ROUND_BUTTON}>
           <Square size={11} strokeWidth={1.75} fill="currentColor" aria-hidden="true" />
         </button>

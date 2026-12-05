@@ -349,9 +349,11 @@ export default function DataMapView({ wid }: ViewProps) {
               <Button size="sm" onClick={actions.pickFiles}>
                 <Upload size={13} strokeWidth={2} /> Upload files
               </Button>
-              <Button size="sm" onClick={actions.openConnect}>
-                <Database size={13} strokeWidth={2} /> Connect a database
-              </Button>
+              {actions.canConnect && (
+                <Button size="sm" onClick={actions.openConnect}>
+                  <Database size={13} strokeWidth={2} /> Connect a database
+                </Button>
+              )}
             </div>
           </div>
         </div>

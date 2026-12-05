@@ -149,7 +149,7 @@ def test_delete_stops_running_kernel_and_releases_pool_user(client):
     s.kernel = FakeKernel()
     released = []
     s.kernel_user = "k0"
-    mgr.kernel_pool.release = lambda u: released.append(u)
+    mgr.kernel_pool.release = lambda u, workdir=None: released.append(u)
     assert client.delete(f"/api/workspaces/{wid}").status_code == 204
     assert stopped == [True] and released == ["k0"]
 

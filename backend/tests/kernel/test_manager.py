@@ -1,3 +1,5 @@
+import os
+
 import httpx
 
 from adsci.kernel.manager import KernelSession
@@ -138,3 +140,11 @@ async def test_cancelled_step_interrupts_the_kernel(kernel):
     t0 = time.monotonic()
     r = await kernel.execute("print('next')", 15)
     assert r.stdout.strip() == "next" and time.monotonic() - t0 < 10
+
+
+async def test_kernel_files_are_private_and_it_dies_first(kernel):
+    r = await kernel.execute("import os\nm = os.umask(0)\nos.umask(m)\nprint(oct(m))", 20)
+    assert r.stdout.strip() == "0o77"
+    if os.path.exists("/proc/self/oom_score_adj"):
+        r = await kernel.execute("print(open('/proc/self/oom_score_adj').read().strip())", 20)
+        assert r.stdout.strip() == "1000"

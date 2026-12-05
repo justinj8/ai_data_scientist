@@ -56,6 +56,7 @@ class ConnectionConfig(BaseModel):
     dataset: str | None = None
     credentials_json: SecretStr | None = None  # BigQuery service-account JSON
     url: SecretStr | None = None  # raw SQLAlchemy URL; overrides the fields above
+    hostaddr: str | None = None  # an address checked for ``host``: connect there (the public demo pins it)
 
     def secrets(self) -> list[str]:
         out = [s.get_secret_value() for s in (self.password, self.credentials_json, self.url) if s]
@@ -81,6 +82,12 @@ def build_url(cfg: ConnectionConfig) -> URL:
             "snowflake", username=cfg.username, password=password, host=cfg.account, database=database, query=query
         )
     query = {}
+    host = cfg.host
+    if cfg.hostaddr:
+        if cfg.engine == "postgresql":
+            query["hostaddr"] = cfg.hostaddr  # libpq connects here and still checks TLS against ``host``
+        elif not cfg.ssl:
+            host = cfg.hostaddr  # with TLS, MySQL verifies the name, so it keeps it (the firewall backstops)
     if cfg.ssl and cfg.engine == "postgresql":
         # Encrypt AND verify the server certificate and hostname against the system CA store (libpq >= 16).
         query["sslmode"] = "verify-full"
@@ -89,7 +96,7 @@ def build_url(cfg: ConnectionConfig) -> URL:
         _DRIVERS[cfg.engine],
         username=cfg.username,
         password=password,
-        host=cfg.host,
+        host=host,
         port=cfg.port or _DEFAULT_PORTS.get(cfg.engine),
         database=cfg.database,
         query=query,

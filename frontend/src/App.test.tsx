@@ -8,6 +8,7 @@ import { createWorkspaceStore, WorkspaceStoreProvider, type WorkspaceStore } fro
 
 vi.mock("./api/client", () => ({
   api: {
+    getConfig: vi.fn(),
     listWorkspaces: vi.fn(),
     createWorkspace: vi.fn(),
     updateWorkspace: vi.fn(),
@@ -54,6 +55,7 @@ beforeAll(() => {
 beforeEach(() => {
   user = userEvent.setup();
   localStorage.clear();
+  mocked.getConfig.mockResolvedValue({ public: false });
   mocked.listWorkspaces.mockResolvedValue({ workspaces: [ws("W1", "Retail"), ws("W2", "Churn")] });
   mocked.getSchema.mockResolvedValue({ sources: [] });
   mocked.getInsights.mockResolvedValue({ insights: [] });
@@ -118,4 +120,24 @@ test("a failed first load offers Retry", RADIX, async () => {
   expect(alert).toHaveTextContent("Failed to fetch");
   await user.click(within(alert).getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(store.getState().activeId).toBe("W1"));
+});
+
+test("while config is loading, no local-only UI renders", RADIX, async () => {
+  mocked.getConfig.mockReturnValue(new Promise(() => {}));
+  renderApp();
+  await waitFor(() => expect(mocked.listWorkspaces).toHaveBeenCalled());
+  await waitFor(() => expect(store.getState().activeId).toBe("W1"));
+  expect(screen.queryByRole("navigation", { name: "Sidebar" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Connect a database")).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+});
+
+test("a config failure shows the error with Retry, not local-mode UI", RADIX, async () => {
+  mocked.getConfig.mockRejectedValueOnce(new Error("Config unreachable"));
+  renderApp();
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Config unreachable");
+  expect(screen.queryByRole("navigation", { name: "Sidebar" })).not.toBeInTheDocument();
+  await user.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("navigation", { name: "Sidebar" })).toBeInTheDocument();
 });

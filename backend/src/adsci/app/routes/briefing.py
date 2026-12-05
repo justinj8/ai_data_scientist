@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 
+from adsci.app.public.visitor import owned_workspace
 from adsci.app.sessions import Session
 from adsci.briefing.models import BriefingStatus
 from adsci.briefing.runner import BriefingRunner
 
-router = APIRouter(prefix="/api/workspaces")
+router = APIRouter(prefix="/api/workspaces", dependencies=[Depends(owned_workspace)])
 
 
 def _runner(request: Request) -> BriefingRunner:

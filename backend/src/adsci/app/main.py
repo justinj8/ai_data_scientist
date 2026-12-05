@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import mimetypes
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from adsci.agent.orchestrator import Orchestrator
 from adsci.agent.verifier import Verifier
 from adsci.app.boundary import SandboxBoundaryMiddleware
+from adsci.app.public import limits
+from adsci.app.public.bodylimit import BodyLimitMiddleware
+from adsci.app.public.keys import install_log_redaction
+from adsci.app.public.visitor import VisitorMiddleware
 from adsci.app.routes import (
     auth,
     briefing,
@@ -26,6 +31,7 @@ from adsci.app.routes import (
     internal,
     models,
     preferences,
+    public,
     workspaces,
 )
 from adsci.app.sessions import SessionManager
@@ -35,10 +41,13 @@ from adsci.auth.grok import GrokAuth
 from adsci.auth.store import CredentialStore, load_store_key
 from adsci.briefing.runner import BriefingRunner
 from adsci.config import Settings, get_settings
+from adsci.kernel.pool import BUSY_MESSAGE, PoolExhausted
 from adsci.llm.registry import AdapterFactory, ModelRegistry
 from adsci.tools.base import default_registry
 
 REAP_INTERVAL_S = 300
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+log = logging.getLogger(__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -56,21 +65,64 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await asyncio.sleep(REAP_INTERVAL_S)
                 await asyncio.to_thread(sessions.reap_idle, datetime.now(UTC))
 
-        app.state.briefings.bind(asyncio.get_running_loop())
-        task = asyncio.create_task(reaper())
+        loop = asyncio.get_running_loop()
+
+        async def cancel(wid: str) -> None:
+            app.state.briefings.cancel(wid)
+
+        def cancel_briefing(wid: str) -> None:
+            # Called from the sweep's thread: the briefing's task belongs to the event loop.
+            asyncio.run_coroutine_threadsafe(cancel(wid), loop).result(timeout=10)
+
+        async def sweeper() -> None:
+            while True:
+                await asyncio.sleep(limits.SWEEP_INTERVAL_S)
+                try:
+                    await asyncio.to_thread(
+                        limits.sweep_idle, sessions, workspace_store, datetime.now(UTC), cancel_briefing
+                    )
+                except Exception:  # noqa: BLE001 - keep sweeping on the next tick
+                    log.warning("idle sweep failed", exc_info=True)
+
+        app.state.briefings.bind(loop)
+        tasks = [asyncio.create_task(reaper())]
+        if settings.public:
+            tasks.append(asyncio.create_task(sweeper()))
         try:
             yield
         finally:
-            task.cancel()
+            for t in tasks:
+                t.cancel()
             await app.state.briefings.shutdown()
             await asyncio.to_thread(sessions.close_all)
 
-    app = FastAPI(title="AI Data Scientist", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Apollo: The AI Data Scientist", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+
+    @app.exception_handler(PoolExhausted)
+    async def busy(request: Request, exc: PoolExhausted) -> JSONResponse:
+        # Every sandbox kernel is taken; inside the Ask stream the orchestrator answers this itself.
+        return JSONResponse({"detail": BUSY_MESSAGE}, status_code=503)
+
+    hosts = list(settings.allowed_hosts)
+    if settings.kernel_users:
+        # Kernels call the data bridge on loopback even when the public host list replaces the defaults;
+        # the boundary below keeps loopback callers to /internal/ and the health check.
+        hosts += [h for h in LOOPBACK_HOSTS if h not in hosts]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
     if settings.kernel_users:
         # Sandboxed kernels (Docker) must not reach the control API through localhost.
         app.add_middleware(SandboxBoundaryMiddleware)
+    if settings.public and not settings.kernel_users:
+        log.warning(
+            "PUBLIC MODE WITHOUT SANDBOXED KERNELS: visitors' analysis code will run as the app's own user, with "
+            "its files and network. Set ADSCI_KERNEL_USERS (the Docker image does) before exposing this server."
+        )
+    if settings.public:
+        app.add_middleware(VisitorMiddleware, secret=load_store_key(settings), secure=settings.cookie_secure)
+        # Outermost, so an oversized body is refused before anything reads it.
+        app.add_middleware(BodyLimitMiddleware, file_limit=limits.max_upload_bytes(settings))
+        install_log_redaction()
     app.state.store = workspace_store
     app.state.sessions = sessions
     store = CredentialStore(settings.data_dir / "credentials.enc", load_store_key(settings))
@@ -88,6 +140,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/api/config")
+    def config() -> dict[str, bool]:
+        return {"public": settings.public, "demo_db": settings.demo_db}
+
     app.include_router(workspaces.router)
     app.include_router(data.router)
     app.include_router(datasets.router)
@@ -99,6 +155,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(briefing.router)
     app.include_router(dashboard.router)
     app.include_router(preferences.router)
+    app.include_router(public.router)
     if settings.static_dir is not None and (settings.static_dir / "index.html").exists():
         _mount_frontend(app, settings.static_dir)
     return app

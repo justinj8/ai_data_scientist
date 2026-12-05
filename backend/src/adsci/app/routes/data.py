@@ -6,10 +6,14 @@ import re
 import shutil
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from adsci.app.public import limits
+from adsci.app.public.connections import SAMPLE_DB, SAMPLE_DB_NAME, check_public_connection
+from adsci.app.public.ratelimit import connect_limit, upload_limit
+from adsci.app.public.visitor import owned_workspace
 from adsci.app.sessions import FILES_SOURCE, Session
 from adsci.combine.source import COMBINED_SOURCE
 from adsci.data.base import LoadReport, TableInfo
@@ -17,7 +21,6 @@ from adsci.data.databases import ConnectionConfig, ConnectionFailed, SQLAlchemyD
 from adsci.samples import ensure_samples
 
 router = APIRouter(prefix="/api")
-MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 ALLOWED_SUFFIXES = {".csv", ".xlsx"}
 SAMPLE_SQLITE = "retail_sqlite"
 RESERVED_NAMES = {FILES_SOURCE, COMBINED_SOURCE}  # the uploads and the combined datasets
@@ -52,6 +55,7 @@ class UnavailableSourceOut(BaseModel):
 
 class Reconnect(BaseModel):
     password: str | None = None  # omitted or null keeps the saved password
+    credentials_json: str | None = None  # BigQuery; omitted or null keeps the saved key
 
 
 class NewConnection(BaseModel):
@@ -59,7 +63,7 @@ class NewConnection(BaseModel):
     config: ConnectionConfig
 
 
-@router.get("/workspaces/{wid}/schema")
+@router.get("/workspaces/{wid}/schema", dependencies=[Depends(owned_workspace)])
 def get_schema(request: Request, wid: str) -> dict[str, list[SourceOut | UnavailableSourceOut]]:
     s = _session(request, wid)
     out: list[SourceOut | UnavailableSourceOut] = []
@@ -70,7 +74,7 @@ def get_schema(request: Request, wid: str) -> dict[str, list[SourceOut | Unavail
     return {"sources": out}
 
 
-@router.post("/workspaces/{wid}/files")
+@router.post("/workspaces/{wid}/files", dependencies=[Depends(owned_workspace), Depends(upload_limit)])
 def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dict[str, list[LoadReport]]:
     s = _session(request, wid)
     name = re.sub(r"[^\w.\- ]", "_", file.filename or "upload")
@@ -79,14 +83,28 @@ def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dic
         raise HTTPException(status_code=415, detail="Only .csv and .xlsx files are supported.")
     dest = s.dir / "uploads" / name
     dest.parent.mkdir(parents=True, exist_ok=True)
+    settings = request.app.state.settings
+    file_cap = limits.max_upload_bytes(settings)
+    mb = 1024 * 1024
+    # In public mode the workspace as a whole is capped; a re-upload replaces its old copy.
+    room = None
+    if settings.public:
+        used = limits.used_bytes(s) - (dest.stat().st_size if dest.exists() else 0)
+        room = limits.PUBLIC_WORKSPACE_BYTES - used
     written = 0
     with dest.open("wb") as out:
         while chunk := file.file.read(1024 * 1024):
             written += len(chunk)
-            if written > MAX_UPLOAD_BYTES:
+            too_big = written > file_cap
+            if too_big or (room is not None and written > room):
                 out.close()
                 dest.unlink(missing_ok=True)
-                raise HTTPException(status_code=413, detail="File is larger than 200 MB.")
+                if too_big:
+                    detail = (f"Files can be up to {file_cap // mb} MB here." if settings.public
+                              else f"File is larger than {file_cap // mb} MB.")
+                else:
+                    detail = limits.FULL.format(mb=limits.PUBLIC_WORKSPACE_BYTES // mb)
+                raise HTTPException(status_code=413, detail=detail)
             out.write(chunk)
     try:
         reports = s.files.add_file(dest)
@@ -98,10 +116,16 @@ def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dic
     return {"tables": reports}
 
 
-@router.post("/connections/test")
+def _allowed(request: Request, cfg: ConnectionConfig) -> ConnectionConfig:
+    """``cfg`` as it may be opened: on the public demo, checked and pinned (raises ConnectionFailed)."""
+    settings = request.app.state.settings
+    return check_public_connection(cfg, settings) if settings.public else cfg
+
+
+@router.post("/connections/test", dependencies=[Depends(connect_limit)])
 def test_connection(request: Request, cfg: ConnectionConfig) -> dict[str, object]:
     try:
-        src = SQLAlchemyDataSource("test", cfg, request.app.state.settings)
+        src = SQLAlchemyDataSource("test", _allowed(request, cfg), request.app.state.settings)
         try:
             src.test_connection()
         finally:
@@ -111,32 +135,56 @@ def test_connection(request: Request, cfg: ConnectionConfig) -> dict[str, object
     return {"ok": True, "error": None}
 
 
-@router.post("/workspaces/{wid}/connections")
+@router.post("/workspaces/{wid}/connections", dependencies=[Depends(owned_workspace), Depends(connect_limit)])
 def add_connection(request: Request, wid: str, body: NewConnection) -> dict[str, object]:
+    return _connect(request, wid, body.name, body.config)
+
+
+@router.post("/workspaces/{wid}/connections/sample", dependencies=[Depends(owned_workspace)])
+def add_sample_database(request: Request, wid: str) -> dict[str, object]:
+    """Connect the built-in, read-only sample Postgres (the Docker image's public demo runs one)."""
+    if not request.app.state.settings.demo_db:
+        raise HTTPException(status_code=404, detail="There's no sample database here.")
     s = _session(request, wid)
-    if body.name in RESERVED_NAMES:
-        raise HTTPException(status_code=409, detail=f"'{body.name}' is reserved. Pick another name.")
-    if body.name in s.sources or body.name in s.unavailable:
-        raise HTTPException(status_code=409, detail=f"A source named '{body.name}' already exists.")
+    if SAMPLE_DB_NAME in s.sources:
+        return {"name": SAMPLE_DB_NAME, "tables": s.sources[SAMPLE_DB_NAME].schema()}
+    if SAMPLE_DB_NAME in s.unavailable:  # it was down when the workspace opened; try again
+        s.unavailable.pop(SAMPLE_DB_NAME)
+        request.app.state.store.delete_source(wid, SAMPLE_DB_NAME)
+    return _connect(request, wid, SAMPLE_DB_NAME, SAMPLE_DB, unavailable="The sample database isn't running "
+                    "right now. Try again in a minute, or load the sample files instead.")
+
+
+def _connect(request: Request, wid: str, name: str, cfg: ConnectionConfig,
+             unavailable: str | None = None) -> dict[str, object]:
+    s = _session(request, wid)
+    if name in RESERVED_NAMES:
+        raise HTTPException(status_code=409, detail=f"'{name}' is reserved. Pick another name.")
+    if name in s.sources or name in s.unavailable:
+        raise HTTPException(status_code=409, detail=f"A source named '{name}' already exists.")
     try:
-        src = SQLAlchemyDataSource(body.name, body.config, s.settings)
-        src.test_connection()
-        tables = src.schema()
+        src = SQLAlchemyDataSource(name, _allowed(request, cfg), s.settings)
+        try:
+            src.test_connection()
+            tables = src.schema()
+        except BaseException:
+            src.close()
+            raise
     except ConnectionFailed as e:
-        raise HTTPException(status_code=400, detail=str(e)) from None
-    s.sources[body.name] = src
-    request.app.state.store.put_source(wid, body.name, body.config)
+        raise HTTPException(status_code=503 if unavailable else 400, detail=unavailable or str(e)) from None
+    s.sources[name] = src
+    request.app.state.store.put_source(wid, name, request.app.state.sessions.storable(cfg))
     if s.combine is not None:
-        s.combine.source_changed(body.name)  # datasets left Broken when a source of this name was removed come back
+        s.combine.source_changed(name)  # datasets left Broken when a source of this name was removed come back
     _data_changed(request, s)
-    return {"name": body.name, "tables": tables}
+    return {"name": name, "tables": tables}
 
 
 def _and(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-@router.delete("/workspaces/{wid}/sources/{name}", status_code=204)
+@router.delete("/workspaces/{wid}/sources/{name}", status_code=204, dependencies=[Depends(owned_workspace)])
 def delete_source(request: Request, wid: str, name: str, force: bool = False) -> Response:
     """Remove a source. When combined datasets read it, answer 409 with their names unless ``force``; with
     ``force`` they stay, shown as broken ("Missing input: ..."), never deleted silently."""
@@ -168,11 +216,12 @@ def delete_source(request: Request, wid: str, name: str, force: bool = False) ->
     return Response(status_code=204)
 
 
-@router.post("/workspaces/{wid}/sources/{name}/reconnect")
+@router.post("/workspaces/{wid}/sources/{name}/reconnect", dependencies=[Depends(owned_workspace), Depends(connect_limit)])
 def reconnect_source(request: Request, wid: str, name: str, body: Reconnect | None = None) -> dict[str, object]:
     s = _session(request, wid)
+    body = body or Reconnect()
     try:
-        src = request.app.state.sessions.reconnect(s, name, (body or Reconnect()).password)
+        src = request.app.state.sessions.reconnect(s, name, body.password, body.credentials_json)
         tables = src.schema()
     except ConnectionFailed as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
@@ -182,7 +231,7 @@ def reconnect_source(request: Request, wid: str, name: str, body: Reconnect | No
     return {"name": name, "tables": tables}
 
 
-@router.post("/workspaces/{wid}/sources/{name}/refresh")
+@router.post("/workspaces/{wid}/sources/{name}/refresh", dependencies=[Depends(owned_workspace)])
 def refresh_source(request: Request, wid: str, name: str) -> dict[str, object]:
     """Read a source's tables and row counts again (database schemas are cached until this is called)."""
     s = _session(request, wid)
@@ -202,7 +251,7 @@ def refresh_source(request: Request, wid: str, name: str) -> dict[str, object]:
     return {"name": name, "tables": tables}
 
 
-@router.post("/workspaces/{wid}/samples/{dataset}")
+@router.post("/workspaces/{wid}/samples/{dataset}", dependencies=[Depends(owned_workspace)])
 def load_sample(request: Request, wid: str, dataset: str) -> dict[str, object]:
     if dataset != "retail":
         raise HTTPException(status_code=404, detail="Unknown sample dataset. Available: retail.")

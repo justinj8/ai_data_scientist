@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
+import { clearModelKey, setModelKey, useIsPublic } from "../../api/publicMode";
 import type { Provider, ProviderStatus } from "../../api/types";
 import { Button } from "../../ui/Button";
 import { fieldClass } from "../../ui/field";
@@ -32,13 +33,25 @@ export function ProviderCard({ provider, status }: { provider: Provider; status:
   const [waiting, setWaiting] = useState(false);
   const poll = useRef<number | null>(null);
   const info = NAMES[provider];
+  const isPublic = useIsPublic();
 
   const refresh = () =>
     Promise.all(["credentials", "models", "models-all"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
   useEffect(() => () => { if (poll.current) window.clearInterval(poll.current); }, []);
 
-  const save = useMutation({ mutationFn: () => api.setApiKey(provider, key), onSuccess: () => { setKey(""); void refresh(); } });
-  const removeKey = useMutation({ mutationFn: () => api.removeCredentials(provider, "api_key"), onSuccess: () => void refresh() });
+  // On the public demo the key is checked, then kept in this tab only; it never reaches the credentials routes.
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!isPublic) return api.setApiKey(provider, key);
+      const { models } = await api.checkKey(provider, key.trim());
+      setModelKey(provider, key.trim(), models);
+    },
+    onSuccess: () => { setKey(""); void refresh(); },
+  });
+  const removeKey = useMutation({
+    mutationFn: async () => (isPublic ? clearModelKey() : api.removeCredentials(provider, "api_key")),
+    onSuccess: () => void refresh(),
+  });
   const signOut = useMutation({ mutationFn: () => api.logout(provider), onSuccess: () => void refresh() });
 
   function stopPolling() {
@@ -110,7 +123,7 @@ export function ProviderCard({ provider, status }: { provider: Provider; status:
       </div>
       {save.error && <p className="t-callout mt-1.5 text-red" role="alert">{save.error.message}</p>}
 
-      <div className="t-callout mt-4 border-t-[0.5px] border-separator pt-3">
+      {!isPublic && <div className="t-callout mt-4 border-t-[0.5px] border-separator pt-3">
         {provider === "anthropic" && <p className="text-secondary">{status.subscription_note}</p>}
 
         {provider === "openai" && (status.has_subscription ? (
@@ -153,7 +166,7 @@ export function ProviderCard({ provider, status }: { provider: Provider; status:
           <p className="text-secondary">{status.subscription_note}</p>
         ))}
         {signInError && <p className="mt-1.5 text-red" role="alert">{signInError}</p>}
-      </div>
+      </div>}
     </section>
   );
 }

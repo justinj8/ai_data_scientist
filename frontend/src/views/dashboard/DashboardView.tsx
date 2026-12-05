@@ -722,10 +722,12 @@ function NoData({ wid }: { wid: string }) {
           <Upload {...ICON} />
           Upload files
         </Button>
-        <Button onClick={data.openConnect} disabled={data.busy}>
-          <Database {...ICON} />
-          Connect a database
-        </Button>
+        {data.canConnect && (
+          <Button onClick={data.openConnect} disabled={data.busy}>
+            <Database {...ICON} />
+            Connect a database
+          </Button>
+        )}
         <Button onClick={data.loadSample} disabled={data.busy}>
           <FlaskConical {...ICON} />
           Load sample data

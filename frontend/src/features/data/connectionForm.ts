@@ -1,5 +1,8 @@
 import type { ConnectionConfig, Engine } from "../../api/types";
 
+/** The built-in sample database's name in a workspace (the server picks it). */
+export const SAMPLE_DB_NAME = "retail_postgres";
+
 export type FieldSpec = {
   key: keyof ConnectionConfig;
   label: string;

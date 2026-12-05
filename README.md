@@ -1,4 +1,4 @@
-# AI Data Scientist
+# Apollo: The AI Data Scientist
 
 Ask questions about your data in plain English. An agent plans the analysis, runs SQL, Python, statistical tests
 and machine-learning models, **checks every number in its answer against the results**, and shows each step's
@@ -50,6 +50,11 @@ code so you can verify it.
   the answer is stamped *Verified* or *Needs review*.
 - **Reproducible:** export the whole session as a runnable Jupyter notebook, or as a Markdown report with pinned
   insights.
+
+**Try it live:** [apollo-ai-data-scientist.fly.dev](https://apollo-ai-data-scientist.fly.dev). Bring your own Claude,
+OpenAI or xAI API key; it stays in your browser tab. Files are deleted after 24 hours idle. Connect the read-only
+sample database with one click, or your own database if it's reachable from the internet; its password is used while
+the demo is awake and never saved.
 
 ## Quick start
 

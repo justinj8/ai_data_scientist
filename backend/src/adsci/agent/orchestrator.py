@@ -28,6 +28,7 @@ from adsci.agent.history import compact_history
 from adsci.agent.prompts import build_system_prompt
 from adsci.agent.verifier import VerificationResult, Verifier
 from adsci.config import Settings
+from adsci.kernel.pool import BUSY_MESSAGE, PoolExhausted
 from adsci.llm.base import LLMAdapter, ProviderError
 from adsci.llm.types import (
     Message,
@@ -122,6 +123,9 @@ class Orchestrator:
                 result = await self.verifier.verify(question, run.answer, run.outputs, adapter, model)
         except ProviderError as e:
             yield ErrorEvent(message=e.message, user_action=e.user_action)
+            return
+        except PoolExhausted:
+            yield ErrorEvent(message=BUSY_MESSAGE, user_action="retry")
             return
         except Exception as e:  # noqa: BLE001 - the stream must end with an event the UI understands
             yield ErrorEvent(message=f"Something went wrong while answering: {type(e).__name__}: {e}",

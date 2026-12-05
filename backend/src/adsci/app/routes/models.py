@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from adsci.app.public.guards import local_only
 from adsci.auth.store import PROVIDERS, ApiKeyCredential
 from adsci.llm.base import ProviderError
 from adsci.llm.registry import DEFAULT_KEY
@@ -57,7 +58,7 @@ async def list_all(request: Request) -> dict:
     return {"models": [m.model_dump(mode="json") for m in await request.app.state.models.all_models()]}
 
 
-@router.get("/credentials")
+@router.get("/credentials", dependencies=[Depends(local_only)])
 def credentials(request: Request) -> dict:
     status = request.app.state.credentials.status()
     available = {"anthropic": False, "openai": True, "xai": request.app.state.grok.available}
@@ -69,7 +70,7 @@ def credentials(request: Request) -> dict:
     }
 
 
-@router.put("/credentials/{provider}/api-key")
+@router.put("/credentials/{provider}/api-key", dependencies=[Depends(local_only)])
 async def set_api_key(request: Request, provider: str, body: ApiKeyBody) -> dict:
     _check(provider)
     key = body.api_key.strip()
@@ -84,7 +85,7 @@ async def set_api_key(request: Request, provider: str, body: ApiKeyBody) -> dict
     return {"ok": True}
 
 
-@router.delete("/credentials/{provider}", status_code=204)
+@router.delete("/credentials/{provider}", status_code=204, dependencies=[Depends(local_only)])
 def delete_credentials(request: Request, provider: str, kind: str | None = None) -> Response:
     _check(provider)
     request.app.state.credentials.delete(provider, kind)

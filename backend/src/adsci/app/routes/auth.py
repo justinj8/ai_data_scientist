@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import html
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from adsci.app.public.guards import local_only
 from adsci.auth.chatgpt import SignInError
 from adsci.auth.grok import GrokSignInUnavailable
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(local_only)])
 
 
 def _page(title: str, message: str, ok: bool) -> HTMLResponse:
@@ -19,7 +20,7 @@ def _page(title: str, message: str, ok: bool) -> HTMLResponse:
 <meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="font-family:system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;color:#1d1d1f">
 <h1 style="color:{color};font-size:1.4rem">{html.escape(title)}</h1><p>{html.escape(message)}</p>
-<p style="color:#666">You can close this tab and return to AI Data Scientist.</p></body></html>"""
+<p style="color:#666">You can close this tab and return to Apollo.</p></body></html>"""
     return HTMLResponse(body, status_code=200 if ok else 400)
 
 

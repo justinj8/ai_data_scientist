@@ -6,6 +6,8 @@ The encryption key lives in the OS keychain (via ``keyring``) when running nativ
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import threading
@@ -145,6 +147,9 @@ class CredentialStore:
 
 
 def load_store_key(settings: Settings) -> bytes:
+    if settings.secret_key is not None:
+        digest = hashlib.sha256(settings.secret_key.get_secret_value().encode()).digest()
+        return base64.urlsafe_b64encode(digest)
     if settings.secret_key_file is not None:
         f = Path(settings.secret_key_file)
         if not f.exists():

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
+import { useIsPublic, useModelKey } from "../../api/publicMode";
 import type { ViewProps } from "../../shell/views";
 import { useWorkspaceModel } from "../../shell/workspaceQueries";
 import { useWorkspaceStore, useWorkspaceStoreApi } from "../../state/workspaces";
@@ -24,6 +25,9 @@ export default function AskView({ wid, openSettings }: ViewProps) {
   const running = useWorkspaceStore((s) => (s.workspaces[wid]?.streaming ?? null) !== null);
   const hydrated = useWorkspaceStore((s) => s.workspaces[wid]?.hydrated ?? false);
   const { model, ready } = useWorkspaceModel(wid);
+  const isPublic = useIsPublic();
+  const hasKey = useModelKey() !== null;
+  const needsKey = isPublic && !hasKey;
   const { reduced } = useReducedMotionSafe();
   const [historyFailed, setHistoryFailed] = useState(false);
   const end = useRef<HTMLDivElement>(null);
@@ -73,6 +77,8 @@ export default function AskView({ wid, openSettings }: ViewProps) {
         placeholder={turns.length > 0 ? "Ask a follow-up" : "Ask anything about your data"}
         onSend={ask}
         onStop={() => stopAsk(store, wid)}
+        needsKey={needsKey}
+        onAddModel={openSettings}
       />
       <div ref={end} aria-hidden="true" />
     </div>

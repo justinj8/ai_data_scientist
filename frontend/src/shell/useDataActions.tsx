@@ -88,6 +88,8 @@ export function useDataActions(wid: string) {
     pickFiles: () => fileInput.current?.click(),
     uploadFiles: (files: File[]) => upload.mutate(files),
     openConnect: () => setConnectOpen(true),
+    /** Databases can be connected everywhere; the public demo allows internet hosts and its sample database. */
+    canConnect: true,
     loadSample: () => sample.mutate(),
     /** Open the guided Combine sheet, optionally pre-filled or editing a saved dataset (`{ datasetId }`). */
     combine: (prefill?: CombinePrefill) => setCombining({ open: true, prefill }),

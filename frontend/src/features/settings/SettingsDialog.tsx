@@ -2,7 +2,8 @@ import * as Switch from "@radix-ui/react-switch";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, type ReactNode } from "react";
 import { api } from "../../api/client";
-import type { Preferences, Provider } from "../../api/types";
+import { useIsPublic, useModelKey, type StoredModelKey } from "../../api/publicMode";
+import type { Preferences, Provider, ProviderStatus } from "../../api/types";
 import { useTheme, type Theme } from "../../hooks/useTheme";
 import { Sheet } from "../../ui/Sheet";
 import { ProviderCard } from "./ProviderCard";
@@ -15,9 +16,27 @@ const THEMES: { value: Theme; label: string }[] = [
 ];
 const PREFS_KEY = ["preferences"];
 
+/** What a provider card shows on the public demo, where the only credential is the key held in this tab. */
+function publicStatus(provider: Provider, own: StoredModelKey | null): ProviderStatus {
+  const mine = own?.provider === provider;
+  return {
+    configured: mine,
+    has_api_key: mine,
+    masked: mine ? `…${own.key.slice(-4)}` : null,
+    has_subscription: false,
+    from_env: false,
+    subscription_supported: false,
+    subscription_experimental: false,
+    subscription_available: false,
+    subscription_note: "",
+  };
+}
+
 /** Settings: appearance, how the briefing is written, and the model providers' credentials. */
 export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const creds = useQuery({ queryKey: ["credentials"], queryFn: api.credentials, enabled: open });
+  const isPublic = useIsPublic();
+  const own = useModelKey();
+  const creds = useQuery({ queryKey: ["credentials"], queryFn: api.credentials, enabled: open && !isPublic });
   return (
     <Sheet open={open} onOpenChange={(o) => !o && onClose()} title="Settings">
       <div className="space-y-7 pt-2">
@@ -25,14 +44,17 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
           <AppearancePicker />
         </Section>
 
-        <Section title="Briefing">
-          <BriefingSwitch enabled={open} />
-        </Section>
+        {!isPublic && (
+          <Section title="Briefing">
+            <BriefingSwitch enabled={open} />
+          </Section>
+        )}
 
         <Section title="Models and credentials">
           <p className="t-callout mb-3 max-w-[62ch] text-secondary">
-            Connect at least one provider. Keys and sign-ins are stored encrypted on this machine and sent only to their
-            own provider. The model picker uses the newest Opus, Sonnet, GPT and Grok models your credentials can reach.
+            {isPublic
+              ? "Ask runs on your own API key. It stays in this tab, is sent only with your questions, and is gone when you close the tab."
+              : "Connect at least one provider. Keys and sign-ins are stored encrypted on this machine and sent only to their own provider. The model picker uses the newest Opus, Sonnet, GPT and Grok models your credentials can reach."}
           </p>
           {creds.error && (
             <p role="alert" className="t-callout mb-3 text-red">
@@ -40,7 +62,9 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
             </p>
           )}
           <div className="space-y-3">
-            {creds.data && ORDER.map((p) => <ProviderCard key={p} provider={p} status={creds.data.providers[p]} />)}
+            {isPublic
+              ? ORDER.map((p) => <ProviderCard key={p} provider={p} status={publicStatus(p, own)} />)
+              : creds.data && ORDER.map((p) => <ProviderCard key={p} provider={p} status={creds.data.providers[p]} />)}
           </div>
         </Section>
       </div>

@@ -9,8 +9,9 @@ import threading
 import time
 from collections import OrderedDict
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from adsci.app.public.visitor import owned_workspace
 from adsci.briefing.runner import LOAD_ROWS, dataset_inputs, dataset_state, list_tables, pick_tables
 from adsci.combine.source import COMBINED_SOURCE
 from adsci.dashboard.builder import DashboardError, DashboardQuery, Prepared, build, prepare
@@ -98,6 +99,6 @@ def _load(request: Request, wid: str, q: DashboardQuery) -> dict:
     return {"source": source, "table": table, "empty": False, "table_rows": row_count, "sampled": sampled, **out}
 
 
-@router.post("/workspaces/{wid}/dashboard")
+@router.post("/workspaces/{wid}/dashboard", dependencies=[Depends(owned_workspace)])
 async def dashboard(request: Request, wid: str, q: DashboardQuery) -> dict:
     return await asyncio.to_thread(_load, request, wid, q)

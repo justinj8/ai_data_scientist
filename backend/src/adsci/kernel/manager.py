@@ -37,7 +37,7 @@ def sandbox_kernelspec(user: str) -> dict:
     """A kernelspec that starts the kernel as another OS user, so it can't read the app's files (credentials)."""
     return {
         "argv": ["sudo", "-n", "-u", user, sys.executable, "-m", "ipykernel_launcher", "-f", "{connection_file}"],
-        "display_name": "AI Data Scientist (sandboxed)",
+        "display_name": "Apollo (sandboxed)",
         "language": "python",
         "interrupt_mode": "signal",
     }
@@ -154,21 +154,38 @@ class KernelSession:
         if self.run_as:
             # Sandbox users are reused across sessions: give each kernel a fresh home inside its own session
             # directory and ignore per-user site-packages, so nothing planted by an earlier session runs here.
+            # Temp files go there too, not to the /tmp every kernel shares.
+            tmp = str(self.tmpdir)
             extra.update(
                 HOME=str(self.workdir),
                 IPYTHONDIR=str(self.workdir / ".ipython"),
                 MPLCONFIGDIR=str(self.workdir / ".config" / "matplotlib"),
                 PYTHONNOUSERSITE="1",
+                TMPDIR=tmp,
+                TEMP=tmp,
+                TMP=tmp,
             )
         return kernel_env(extra)
 
+    @property
+    def tmpdir(self) -> Path:
+        return self.workdir / "tmp"
+
     def _prepare_shared_workdir(self) -> None:
-        """Let the sandbox user (a member of ``group``) use the work directory, and nothing else of ours."""
+        """Let the sandbox user (a member of ``group``) use the work directory and its temp directory, and
+        nothing else of ours. The work directory is group-writable and reused, so an earlier kernel may have
+        swapped ``tmp`` for a link to one of our directories: links are removed, never followed."""
+        gid = -1
         if self.group:
             import grp
 
-            os.chown(self.workdir, -1, grp.getgrnam(self.group).gr_gid)
-        os.chmod(self.workdir, 0o2770)
+            gid = grp.getgrnam(self.group).gr_gid
+        _share_dir(self.workdir, gid)
+        tmp = self.tmpdir
+        if tmp.is_symlink() or (tmp.exists() and not tmp.is_dir()):
+            tmp.unlink()
+        tmp.mkdir(exist_ok=True)
+        _share_dir(tmp, gid)
 
     async def _connect(self) -> None:
         assert self._km is not None
@@ -295,3 +312,15 @@ class KernelSession:
             self._kc.stop_channels()
         if self._km is not None and await self._km.is_alive():
             await self._km.shutdown_kernel(now=True)
+
+
+def _share_dir(path: Path, gid: int) -> None:
+    """Give ``path`` group ``gid`` and mode 2770 without following a link: if it is one (swapped in after any
+    check), opening it fails instead of changing whatever it points to."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if gid != -1:
+            os.fchown(fd, -1, gid)
+        os.fchmod(fd, 0o2770)
+    finally:
+        os.close(fd)
