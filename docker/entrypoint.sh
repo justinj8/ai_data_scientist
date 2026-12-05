@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs as root. In public mode, firewall the analysis kernels (uids 2000-2015, the kernel0..kernel15 users) so
 # they reach nothing but the app's data bridge on 127.0.0.1:<app port>; then run the app as "adsci".
-# Fails closed: if a rule can't be installed, the container exits instead of serving.
+# Fails closed: if the rules can't be installed, the container exits instead of serving (set -e).
 set -eu
 
 KERNEL_UIDS=2000-2015
@@ -20,19 +20,23 @@ case "$port" in
 esac
 
 if [ "$mode" = public ]; then
-    # -I keeps these ahead of any rule already in the chain.
-    iptables -I OUTPUT 1 -o lo -p tcp --dport "$port" -d 127.0.0.1 -m owner --uid-owner "$KERNEL_UIDS" -j ACCEPT
-    # Replies to the app's Jupyter connections into the kernel, on loopback only: a kernel listening on another
-    # address can't answer anyone (traffic to the container's own address also runs over lo, hence -d).
-    iptables -I OUTPUT 2 -o lo -d 127.0.0.1 -m owner --uid-owner "$KERNEL_UIDS" -m conntrack --ctdir REPLY -j ACCEPT
-    iptables -I OUTPUT 3 -m owner --uid-owner "$KERNEL_UIDS" -j REJECT
-    # Without IPv6 in the kernel there is nothing to block; with it, ip6tables must work or we stop here.
-    if [ -e /proc/net/if_inet6 ]; then
-        ip6tables -I OUTPUT 1 -o lo -d ::1 -m owner --uid-owner "$KERNEL_UIDS" -m conntrack --ctdir REPLY -j ACCEPT
-        ip6tables -I OUTPUT 2 -m owner --uid-owner "$KERNEL_UIDS" -j REJECT
-    else
-        echo "entrypoint: IPv6 is off in this kernel; no ip6tables rules needed" >&2
-    fi
+    # nftables matches the sending user natively (meta skuid). iptables' "-m owner" needs a kernel module that
+    # Fly's kernel doesn't have. One inet table covers IPv4 and IPv6; nft -f loads it atomically or not at all.
+    nft -f - <<EOF
+table inet adsci_kernels {
+    chain output {
+        type filter hook output priority filter; policy accept;
+        # The data bridge: the app's own port on loopback.
+        meta skuid $KERNEL_UIDS oifname "lo" ip daddr 127.0.0.1 tcp dport $port accept
+        # Replies to the app's Jupyter connections into the kernel, on loopback only: a kernel listening on another
+        # address can't answer anyone (traffic to the machine's own address also runs over lo, hence daddr).
+        meta skuid $KERNEL_UIDS oifname "lo" ip daddr 127.0.0.1 ct direction reply accept
+        meta skuid $KERNEL_UIDS oifname "lo" ip6 daddr ::1 ct direction reply accept
+        # Everything else a kernel sends, IPv4 or IPv6.
+        meta skuid $KERNEL_UIDS reject
+    }
+}
+EOF
     echo "entrypoint: public mode; kernels may only reach 127.0.0.1:$port" >&2
 fi
 

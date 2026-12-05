@@ -33,7 +33,7 @@ ENV ADSCI_HOST=0.0.0.0 \
 # The app runs as "adsci". Each running analysis kernel gets its own user (kernel0..kernel15) with a private
 # group shared only with the app, so kernels can't read /app/data (credentials) or each other's files/processes.
 # Kernel users have no persistent home: each kernel's HOME is its fresh session directory.
-RUN apt-get update && apt-get install -y --no-install-recommends sudo procps iptables util-linux && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends sudo procps nftables util-linux && rm -rf /var/lib/apt/lists/* \
  && groupadd adsci-kernel \
  && useradd --create-home --uid 1000 adsci \
  && for i in $(seq 0 15); do \
