@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Briefing, BriefingStatus, Finding, SourceOut } from "../../api/types";
@@ -131,11 +131,12 @@ test("one card is open at a time, and Escape closes it", RADIX, async () => {
   expect(screen.getByRole("button", { name: /Sentence for finding 1\./ })).toHaveFocus();
 });
 
-test("Show N more findings reveals the rest", async () => {
+test("Show N more findings reveals the rest and focuses the first new card", async () => {
   renderView();
   await user.click(await screen.findByRole("button", { name: "Show 2 more findings" }));
   expect(screen.getByRole("button", { name: /Sentence for finding 4\./ })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /more finding/ })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: /Sentence for finding 3\./ })).toHaveFocus());
 });
 
 test("Pin to Board saves the chart with the text as its note, then toasts", RADIX, async () => {
@@ -208,20 +209,44 @@ test("a briefing that never starts stops polling after a minute and offers Try a
   }
 });
 
-test("with no data it offers upload, connect and the sample", async () => {
+test("with no data it welcomes the visitor and loads the sample in one click", async () => {
   mocked.getSchema.mockResolvedValue({ sources: [] });
   mocked.loadSample.mockResolvedValue({ sources: ["files"] });
   renderView();
-  expect(await screen.findByRole("heading", { level: 1, name: "Add data to get a briefing" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { level: 1, name: "Your data, briefed in seconds." })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Upload files" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Connect a database" })).toBeInTheDocument();
+  // The three steps say what happens next.
+  const steps = within(screen.getByRole("list", { name: "How Apollo works" })).getAllByRole("listitem");
+  expect(steps.map((li) => li.textContent)).toEqual([
+    expect.stringContaining("Briefing"),
+    expect.stringContaining("Ask"),
+    expect.stringContaining("Board"),
+  ]);
   expect(mocked.getBriefing).not.toHaveBeenCalled();
   await waitFor(() => expect(mocked.getSchema).toHaveBeenCalled());
   const before = mocked.getSchema.mock.calls.length;
-  await user.click(screen.getByRole("button", { name: "Load sample data" }));
+  await user.click(screen.getByRole("button", { name: "Try it with sample data" }));
   await waitFor(() => expect(mocked.loadSample).toHaveBeenCalledWith(WID));
   // Loading the sample refreshes the schema (the same flow as the sidebar's Data + menu).
   await waitFor(() => expect(mocked.getSchema.mock.calls.length).toBeGreaterThan(before));
+});
+
+test("files dropped on the welcome are uploaded; other kinds are named and skipped", async () => {
+  mocked.getSchema.mockResolvedValue({ sources: [] });
+  mocked.uploadFile.mockResolvedValue({ tables: [] });
+  renderView();
+  const zone = await screen.findByTestId("welcome");
+  const csv = new File(["a,b\n1,2"], "orders.csv", { type: "text/csv" });
+  const pdf = new File(["%PDF"], "deck.pdf", { type: "application/pdf" });
+  const dataTransfer = { types: ["Files"], files: [csv, pdf] };
+  fireEvent.dragEnter(zone, { dataTransfer });
+  expect(screen.getByText("Drop to load these files")).toBeInTheDocument();
+  fireEvent.drop(zone, { dataTransfer });
+  expect(screen.queryByText("Drop to load these files")).not.toBeInTheDocument();
+  await waitFor(() => expect(mocked.uploadFile).toHaveBeenCalledWith(WID, csv));
+  expect(mocked.uploadFile).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("alert")).toHaveTextContent("skipped deck.pdf");
 });
 
 test("a failed build says so and offers to try again", async () => {

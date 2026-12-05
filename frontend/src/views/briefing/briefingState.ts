@@ -34,6 +34,12 @@ export function visibleFindings(findings: Finding[], expanded: boolean): Finding
   return expanded ? findings : findings.slice(0, FIRST_FINDINGS);
 }
 
+/** Seconds before card `index` starts its entrance: a beat after the headline, then one card after another.
+ *  Cards revealed by "Show more" start their own sequence instead of waiting behind the first row. */
+export function enterDelay(index: number): number {
+  return 0.08 + (index % FIRST_FINDINGS) * 0.06;
+}
+
 export function moreLabel(n: number): string {
   if (n <= 0) return "";
   return `Show ${n} more ${n === 1 ? "finding" : "findings"}`;

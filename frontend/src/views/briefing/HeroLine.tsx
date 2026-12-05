@@ -5,10 +5,12 @@ import { useReducedMotionSafe } from "../../ui/motion";
 import { useWidth } from "../../ui/useWidth";
 import type { MiniSeries } from "./miniSeries";
 
-const HEIGHT = 150;
+const HEIGHT = 64;
+/** Room at the right for the end dot, so it is never clipped. */
+const PAD = 6;
 
-/** The headline's own trend, drawn wide and faint behind it: the one entrance on the page, played the
- *  first time this briefing is shown. */
+/** The headline's own trend, drawn as a wide, quiet band under the text (never across it): the past fades in
+ *  from the left and the line ends on today's value. Its entrance plays the first time this briefing is shown. */
 export function HeroLine({ series, playKey }: { series: MiniSeries; playKey: string }) {
   const { ref, width } = useWidth();
   const { reduced } = useReducedMotionSafe();
@@ -20,18 +22,19 @@ export function HeroLine({ series, playKey }: { series: MiniSeries; playKey: str
   const lo = Math.min(...values);
   const hi = Math.max(...values);
   const span = hi - lo || 1;
-  const x = (i: number) => (i / Math.max(1, values.length - 1)) * width;
-  const y = (v: number) => 18 + (1 - (v - lo) / span) * (HEIGHT - 36);
+  const x = (i: number) => (i / Math.max(1, values.length - 1)) * (width - PAD * 2) + PAD;
+  const y = (v: number) => 8 + (1 - (v - lo) / span) * (HEIGHT - 16);
   const line = values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
-  const area = `${line}L${width},${HEIGHT}L0,${HEIGHT}Z`;
+  const area = `${line}L${x(values.length - 1).toFixed(1)},${HEIGHT}L${x(0).toFixed(1)},${HEIGHT}Z`;
   const last = values.length - 1;
 
   return (
     <span
       ref={ref}
       aria-hidden="true"
-      // Fades out at both ends, so the line reads as a backdrop rather than a chart with edges.
-      className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 block [mask-image:linear-gradient(to_right,transparent,black_18%,black_82%,transparent)]"
+      // In the flow under the subtitle; the ask bar below overlaps its fading foot. The left end fades in, so
+      // the line reads as a backdrop rather than a chart with edges.
+      className="pointer-events-none relative mt-4 -mb-3 block w-[min(720px,100%)] [mask-image:linear-gradient(to_right,transparent,black_30%)]"
       style={{ height: HEIGHT }}
     >
       {width > 0 && (
