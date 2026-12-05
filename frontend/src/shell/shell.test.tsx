@@ -6,6 +6,7 @@ import type { DatasetOut, Insight, SourceOut, Workspace } from "../api/types";
 import { createWorkspaceStore, WorkspaceStoreProvider, type View, type WorkspaceStore } from "../state/workspaces";
 import { OPEN_PALETTE_EVENT } from "../palette/openPalette";
 import { AppShell, type ViewComponents } from "./AppShell";
+import { openShortcuts } from "./shortcuts";
 
 vi.mock("../api/client", async (importActual) => ({
   ...(await importActual<typeof import("../api/client")>()),
@@ -206,6 +207,24 @@ test("view shortcuts are ignored while typing", async () => {
   await user.click(await screen.findByRole("textbox", { name: "Stub field" }));
   await user.keyboard("{Control>}2{/Control}");
   expect(view()).toBe("briefing");
+});
+
+test("? shows the keyboard shortcuts, but not while typing", RADIX, async () => {
+  renderShell();
+  await user.click(await screen.findByRole("textbox", { name: "Stub field" }));
+  await user.keyboard("?");
+  expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).not.toBeInTheDocument();
+  await user.click(document.body);
+  await user.keyboard("?");
+  const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+  // The view shortcuts are listed by name, in tab order.
+  const views = within(within(sheet).getByRole("region", { name: "Views" })).getAllByRole("term");
+  expect(views.map((t) => t.textContent)).toEqual(["Briefing", "Dashboard", "Ask", "Board", "Data"]);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).not.toBeInTheDocument());
+  // The palette (or anything else) can ask for them too.
+  act(() => openShortcuts());
+  expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeInTheDocument();
 });
 
 test("Ctrl+K opens the command palette, even from a text field", RADIX, async () => {

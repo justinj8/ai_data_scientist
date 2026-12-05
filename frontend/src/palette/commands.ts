@@ -91,6 +91,8 @@ export type CommandContext = {
     /** Optional so callers built before the Dashboard tab still type-check. */
     openDashboard?: () => void;
     refreshSnapshots: () => void;
+    /** Optional so callers built before the shortcuts sheet still type-check. */
+    showShortcuts?: () => void;
   };
 };
 
@@ -114,6 +116,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     action("export-report", "Export report", a.exportReport, ["download", "markdown", "md"]),
     action("toggle-theme", "Toggle appearance", a.toggleTheme, ["dark mode", "light mode", "theme"]),
     action("settings", "Open settings", a.openSettings, ["models", "keys", "providers", "preferences"]),
+    ...(a.showShortcuts ? [action("shortcuts", "Keyboard shortcuts", a.showShortcuts, ["keys", "hotkeys", "help"])] : []),
     ...ctx.workspaces
       .filter((w) => w.id !== ctx.activeId)
       .map<Command>((w) => ({ id: `workspace:${w.id}`, group: "Workspaces", title: `Switch to ${w.name}`, run: () => a.switchWorkspace(w.id) })),

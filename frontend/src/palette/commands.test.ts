@@ -198,3 +198,27 @@ test("palette opens the Dashboard", () => {
   cmd.run();
   expect(openDashboard).toHaveBeenCalledOnce();
 });
+
+test("Keyboard shortcuts is listed when the shell can show them", () => {
+  const ctx = {
+    workspaces: [],
+    activeId: "W1",
+    tables: [],
+    models: [],
+    currentModel: "opus",
+    datasets: [],
+    actions: {
+      newWorkspace: vi.fn(), upload: vi.fn(), sample: vi.fn(), regenerate: vi.fn(),
+      exportNotebook: vi.fn(), exportReport: vi.fn(), toggleTheme: vi.fn(), openSettings: vi.fn(),
+      switchWorkspace: vi.fn(), openTable: vi.fn(), useModel: vi.fn(),
+      combine: vi.fn(), openDataMap: vi.fn(), refreshSnapshots: vi.fn(),
+    },
+  };
+  expect(buildCommands(ctx).map((c) => c.title)).not.toContain("Keyboard shortcuts");
+  const showShortcuts = vi.fn();
+  const cmds = buildCommands({ ...ctx, actions: { ...ctx.actions, showShortcuts } });
+  const found = filterCommands(cmds, "hotkeys")[0];
+  expect(found.title).toBe("Keyboard shortcuts");
+  found.run();
+  expect(showShortcuts).toHaveBeenCalledOnce();
+});
