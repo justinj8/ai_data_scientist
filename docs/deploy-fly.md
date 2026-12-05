@@ -32,10 +32,10 @@ It reads the checked-in `fly.toml`. Answer the prompts with the app name from st
 ## 4. Create the data volume
 
 ```bash
-fly volumes create adsci_data --size 10
+fly volumes create adsci_data --size 5 --region iad
 ```
 
-Use the region from `fly.toml` (`iad`) when asked. This is the persistent disk mounted at `/app/data`. Expect a volume listed as `adsci_data`.
+This is the persistent disk mounted at `/app/data`. Expect a volume listed as `adsci_data`.
 
 ## 5. Set the secret
 
@@ -94,4 +94,4 @@ Streams the app output. Add `-a <app>` if you are outside the project folder.
 
 ## Cost
 
-You pay only for the machine and the 10 GB volume. With auto-stop the machine sleeps when nobody is using it and wakes on the next request (a short cold start). Model usage is on each visitor's own API key, not yours.
+You pay only for the machine and the 5 GB volume (the Free plan allows volumes up to 5 GB). With auto-stop the machine sleeps when nobody is using it and wakes on the next request (a short cold start). Model usage is on each visitor's own API key, not yours.
