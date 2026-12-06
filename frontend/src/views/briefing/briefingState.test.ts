@@ -4,6 +4,7 @@ import {
   briefingPhase,
   EMPTY_POLL_LIMIT_MS,
   dataSignature,
+  enterDelay,
   hasData,
   insightBlock,
   metricRows,
@@ -11,6 +12,7 @@ import {
   shouldPoll,
   visibleFindings,
 } from "./briefingState";
+import { acceptedFiles } from "./dropFiles";
 
 const finding = (i: number, extra: Partial<Finding> = {}): Finding => ({
   id: `f${i}`,
@@ -190,4 +192,17 @@ test("the pinned block is the chart, else the number", () => {
   const chart = { data: [{ type: "bar" }] };
   expect(insightBlock(finding(1, { chart }))).toEqual({ type: "chart", figure: chart, title: "Finding 1" });
   expect(insightBlock(finding(2))).toEqual({ type: "metrics", items: [{ label: "Label 2", value: "2%" }] });
+});
+
+test("cards enter one after another, and Show more starts a new sequence", () => {
+  expect([0, 1, 2].map(enterDelay)).toEqual([0.08, 0.14, 0.2]);
+  expect(enterDelay(3)).toBe(enterDelay(0));
+  expect(enterDelay(4)).toBe(enterDelay(1));
+});
+
+test("dropped files keep CSV and Excel and name the rest", () => {
+  const f = (name: string) => new File([""], name);
+  const { ok, skipped } = acceptedFiles([f("a.csv"), f("B.XLSX"), f("c.xls"), f("notes.txt")]);
+  expect(ok.map((x) => x.name)).toEqual(["a.csv", "B.XLSX"]);
+  expect(skipped).toEqual(["c.xls", "notes.txt"]);
 });

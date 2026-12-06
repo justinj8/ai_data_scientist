@@ -9,6 +9,8 @@ import { lazyRetry } from "../ui/lazyRetry";
 import { fadeSlide, useReducedMotionSafe } from "../ui/motion";
 import { Shimmer } from "../ui/Shimmer";
 import { PublicNotice } from "./PublicNotice";
+import { isShortcutsKey, onOpenShortcuts } from "./shortcuts";
+import { ShortcutsSheet } from "./ShortcutsSheet";
 import { Sidebar } from "./Sidebar";
 import { Toolbar } from "./Toolbar";
 import { DEFAULT_VIEWS, PANEL_ID, tabId, VIEW_ORDER, type ViewComponents } from "./views";
@@ -59,6 +61,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const inspecting = useWorkspaceStore((s) => (s.activeId ? s.workspaces[s.activeId]?.inspector != null : false));
   const [inspectorLoaded, setInspectorLoaded] = useState(false);
   const { transition } = useReducedMotionSafe();
@@ -69,12 +72,20 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
     if (wid) store.dispatch(wid, { type: "view", view: v });
   };
 
-  // ⌘1–⌘5 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field.
+  useEffect(() => onOpenShortcuts(() => setShortcutsOpen(true)), []);
+
+  // ⌘1–⌘5 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field;
+  // ? shows the shortcuts, except while typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isPaletteShortcut(e, mac)) {
         e.preventDefault();
         openPalette();
+        return;
+      }
+      if (isShortcutsKey(e) && !isEditable(e.target) && !e.defaultPrevented) {
+        e.preventDefault();
+        setShortcutsOpen(true);
         return;
       }
       const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
@@ -172,6 +183,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
         {settingsLoaded && <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />}
       </Suspense>
       {wid && <PaletteHost wid={wid} onOpenSettings={() => setSettingsOpen(true)} />}
+      <ShortcutsSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 }

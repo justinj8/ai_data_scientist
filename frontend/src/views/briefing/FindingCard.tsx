@@ -1,11 +1,18 @@
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, type Variants } from "motion/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Finding } from "../../api/types";
 import { CountUp } from "../../ui/CountUp";
-import { fadeSlide, spring, useReducedMotionSafe } from "../../ui/motion";
+import { spring, useReducedMotionSafe } from "../../ui/motion";
+import { enterDelay } from "./briefingState";
 import { FindingDetail } from "./FindingDetail";
 import { MiniChart } from "./MiniChart";
 import { miniSeries } from "./miniSeries";
+
+/** Cards rise a little further than other entrances, so the row reads as arriving after the headline. */
+const rise: Variants = {
+  hidden: { opacity: 0, y: 10 },
+  visible: { opacity: 1, y: 0 },
+};
 
 /** Translucent card surface shared by finding cards and their reading placeholders. */
 export const CARD_SURFACE = "card-surface";
@@ -48,11 +55,11 @@ export function FindingCard({
       ref={card}
       // Cards slide to their new places when one opens; the opened card itself jumps to full width.
       layout={reduced ? false : "position"}
-      variants={fadeSlide}
+      variants={rise}
       initial="hidden"
       animate="visible"
-      // A short stagger so the three cards arrive as one sequence; the whole thing settles under 300 ms.
-      transition={reduced ? transition : { ...spring, delay: Math.min(index, 3) * 0.03 }}
+      // A stagger so each row of three arrives as one sequence, settling in about half a second.
+      transition={reduced ? transition : { ...spring, delay: enterDelay(index) }}
       onKeyDown={(e) => {
         if (e.key === "Escape" && open) {
           e.stopPropagation();

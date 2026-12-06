@@ -110,8 +110,10 @@ export function PlotlyChart({
     const muted = cssVar("--tertiary") || secondary;
     const data = styleTraces(recolor(figure.data, colors) as unknown[], cssVar("--raised") || "#fff", colors);
     const styled = styleLayout(data, { grid, muted });
-    // Only a chart that is already on screen animates: the first draw appears at once.
+    // Only a chart that is already on screen animates: the first draw appears at once. Plotly can't transition
+    // a gradient fill (it throws mid-draw and the chart is lost), so charts with one update in place instead.
     const drawn = ((el as GraphDiv & { data?: unknown[] }).data?.length ?? 0) > 0;
+    const gradient = data.some((t) => typeof t === "object" && t !== null && "fillgradient" in t);
     const layout = {
       bargap: styled.bargap,
       ...(styled.hovermode ? { hovermode: styled.hovermode } : {}),
@@ -146,7 +148,7 @@ export function PlotlyChart({
       title: figure.layout?.title
         ? { ...(figure.layout.title as object), font: { family: DISPLAY_FONT, size: 14, color: cssVar("--label") }, x: 0, xanchor: "left" }
         : undefined,
-      transition: animate && drawn && !reduced ? { duration: TRANSITION_MS, easing: "cubic-in-out" } : undefined,
+      transition: animate && drawn && !reduced && !gradient ? { duration: TRANSITION_MS, easing: "cubic-in-out" } : undefined,
     };
     Promise.resolve(
       plot.react(el, data as PlotlyTypes.Data[], recolor(layout, colors) as Partial<PlotlyTypes.Layout>, {

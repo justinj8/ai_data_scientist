@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { api } from "../api/client";
 import { useTheme } from "../hooks/useTheme";
 import { useInvalidateCombined } from "../shell/combinedQueries";
+import { openShortcuts } from "../shell/shortcuts";
 import { useDataActions } from "../shell/useDataActions";
 import { usePatchWorkspace, useWorkspaces, useWorkspaceModel, WORKSPACES_KEY } from "../shell/workspaceQueries";
 import { useWorkspaceStoreApi, type InspectTarget } from "../state/workspaces";
@@ -119,6 +120,7 @@ export function CommandPalette({
         exportReport: exportAs("report"),
         toggleTheme: theme.toggle,
         openSettings: onOpenSettings,
+        showShortcuts: openShortcuts,
         switchWorkspace: (id) => store.setActive(id),
         openTable: (target) => store.dispatch(wid, { type: "inspect", target }),
         combine: () => data.combine(),

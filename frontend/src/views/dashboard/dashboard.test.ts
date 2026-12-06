@@ -117,6 +117,25 @@ test("the trend dashes a partial last period and shades the date filter", () => 
   expect([shapes[0].x0, shapes[0].x1]).toEqual(["2024-02-01", "2024-04-10"]);
 });
 
+test("the trend's dates stand off the baseline, clear of the value axis's 0", () => {
+  const trend: DashTrend = {
+    date: "order_date",
+    grain: "month",
+    split: null,
+    series: [{ name: "revenue", points: [["2024-01-01", 0], ["2024-02-01", 2], ["2024-03-01", 3]] }],
+    min: "2024-01-01",
+    max: "2024-03-31",
+    partial_last: false,
+  };
+  const layout = trendFigure(trend, { format: "money", measure: "revenue", agg: "sum", from: null, to: null }).layout as {
+    xaxis: { ticklabelstandoff?: number };
+    margin: { b: number };
+  };
+  expect(layout.xaxis.ticklabelstandoff).toBeGreaterThan(0);
+  // The bottom margin grows to make room for the lowered dates.
+  expect(layout.margin.b).toBeGreaterThan(32);
+});
+
 test("theme colors take an alpha", () => {
   expect(withAlpha("#0071e3", 0.1)).toBe("rgba(0,113,227,0.1)");
   expect(withAlpha("#fff", 0.5)).toBe("rgba(255,255,255,0.5)");

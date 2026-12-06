@@ -1,17 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, FlaskConical, Upload } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { Briefing } from "../../api/types";
 import { openPalette } from "../../palette/openPalette";
 import type { ViewProps } from "../../shell/views";
-import { useDataActions } from "../../shell/useDataActions";
 import { Button } from "../../ui/Button";
-import { Glyph } from "../../ui/Glyph";
 import { Shimmer } from "../../ui/Shimmer";
-import { Spinner } from "../../ui/Spinner";
 import { AskBar } from "./AskBar";
 import { CARD_SURFACE, FindingCard } from "./FindingCard";
+import { Hero, Page } from "./Hero";
 import { HeroLine } from "./HeroLine";
 import { miniSeries } from "./miniSeries";
 import {
@@ -26,8 +24,8 @@ import {
   STALLED_MESSAGE,
   visibleFindings,
 } from "./briefingState";
+import { Welcome } from "./Welcome";
 
-const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const GRID = "mx-auto mt-[30px] grid w-[min(860px,94%)] grid-cols-1 gap-[14px] min-[700px]:grid-cols-3";
 
 /** The Briefing: the top finding as a Spotlight-style headline, an ask bar, and the findings as cards. */
@@ -93,7 +91,7 @@ export default function BriefingView({ wid }: ViewProps) {
 
   switch (phase) {
     case "nodata":
-      return <NoData wid={wid} />;
+      return <Welcome wid={wid} />;
     case "reading":
       return <Reading onAsk={ask} />;
     case "error":
@@ -136,23 +134,6 @@ export default function BriefingView({ wid }: ViewProps) {
   }
 }
 
-function Page({ children }: { children: ReactNode }) {
-  return <div className="mx-auto flex max-w-[860px] flex-col items-stretch pt-[30px] pb-6 text-center">{children}</div>;
-}
-
-function Hero({ caption, title, subtitle, backdrop }: { caption?: ReactNode; title: string; subtitle?: string; backdrop?: ReactNode }) {
-  return (
-    <header className="relative isolate flex flex-col items-center px-2">
-      {backdrop}
-      {caption}
-      <h1 className="mx-auto mt-[14px] mb-[6px] max-w-[820px] t-display text-[clamp(34px,7.5vw,58px)] leading-[1.04] tracking-[-0.038em] text-balance text-label">
-        {title}
-      </h1>
-      {subtitle && <p className="mx-auto max-w-[620px] text-[17px] leading-[22px] text-pretty text-secondary">{subtitle}</p>}
-    </header>
-  );
-}
-
 function Ready({
   wid,
   briefing,
@@ -179,6 +160,12 @@ function Ready({
   }, [briefing.findings]);
   const shown = visibleFindings(briefing.findings, expanded);
   const more = expanded ? "" : moreLabel(briefing.findings.length - FIRST_FINDINGS);
+  // "Show more" disappears once pressed: hand focus to the first card it revealed, not to the page.
+  const grid = useRef<HTMLDivElement>(null);
+  const showMore = () => {
+    setExpanded(true);
+    requestAnimationFrame(() => grid.current?.querySelectorAll<HTMLElement>("[aria-expanded]")[FIRST_FINDINGS]?.focus());
+  };
 
   const caption = (
     <p className="inline-flex items-center gap-1 rounded-full bg-fill px-3 py-1 text-[12px] leading-4 text-secondary">
@@ -201,7 +188,7 @@ function Ready({
         caption={caption}
         title={briefing.headline}
         subtitle={briefing.subtitle}
-        backdrop={heroSeries && <HeroLine series={heroSeries} playKey={`hero:${briefing.fingerprint}`} />}
+        after={heroSeries && <HeroLine series={heroSeries} playKey={`hero:${briefing.fingerprint}`} />}
       />
       {regenerateError && (
         <p role="alert" className="t-callout mt-2 text-red">
@@ -211,7 +198,7 @@ function Ready({
       <AskBar onOpen={onAsk} />
 
       {shown.length > 0 && (
-        <div className={GRID}>
+        <div ref={grid} className={GRID}>
           {shown.map((f, i) => (
             <FindingCard
               key={f.id}
@@ -229,10 +216,11 @@ function Ready({
       {more && (
         <button
           type="button"
-          onClick={() => setExpanded(true)}
-          className="mx-auto mt-[18px] text-[13px] leading-[18px] text-accent hover:underline"
+          onClick={showMore}
+          className="group mx-auto mt-[18px] inline-flex items-center gap-1 rounded-full px-3 py-1 text-[13px] leading-[18px] text-accent transition-colors duration-150 hover:bg-fill"
         >
           {more}
+          <ChevronDown size={14} strokeWidth={1.75} aria-hidden="true" className="transition-transform duration-150 group-hover:translate-y-px" />
         </button>
       )}
 
@@ -262,54 +250,6 @@ function Reading({ onAsk }: { onAsk: () => void }) {
           </div>
         ))}
       </div>
-    </Page>
-  );
-}
-
-function NoData({ wid }: { wid: string }) {
-  const data = useDataActions(wid);
-  return (
-    <Page>
-      <Hero
-        caption={<Glyph name="chart" className="mb-2" />}
-        title="Add data to get a briefing"
-        subtitle={data.canConnect ? "Upload CSV or Excel files, connect a database, or start with the sample retail data." : "Upload CSV or Excel files, or start with the sample retail data."}
-      />
-      <div className="mt-6 flex flex-wrap justify-center gap-2">
-        <Button variant="primary" onClick={data.pickFiles} disabled={data.busy}>
-          <Upload {...ICON} />
-          Upload files
-        </Button>
-        {data.canConnect && (
-          <Button onClick={data.openConnect} disabled={data.busy}>
-            <Database {...ICON} />
-            Connect a database
-          </Button>
-        )}
-        <Button onClick={data.loadSample} disabled={data.busy}>
-          <FlaskConical {...ICON} />
-          Load sample data
-        </Button>
-      </div>
-      {data.busy && (
-        <p className="mt-4 flex items-center justify-center gap-2 text-[13px] text-secondary">
-          <Spinner size={14} label="Loading data" />
-          {data.uploading ? "Loading files…" : "Loading sample data…"}
-        </p>
-      )}
-      {data.error && (
-        <p role="alert" className="t-callout mt-4 text-red">
-          {data.error.message}
-        </p>
-      )}
-      {data.warnings.length > 0 && (
-        <ul className="mt-3 space-y-0.5 text-[12px] leading-4 text-orange">
-          {data.warnings.map((w) => (
-            <li key={w}>{w}</li>
-          ))}
-        </ul>
-      )}
-      {data.host}
     </Page>
   );
 }
