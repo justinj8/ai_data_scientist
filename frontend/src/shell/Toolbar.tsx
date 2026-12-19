@@ -47,9 +47,9 @@ export function Toolbar({
   };
 
   return (
-    <header className="flex min-w-0 items-center gap-4 px-[22px] py-[11px] text-[13px] text-secondary max-[560px]:gap-2 max-[560px]:px-3">
+    <header className="flex min-w-0 items-center gap-4 px-[22px] pt-3 pb-2 text-[13px] text-secondary max-[560px]:gap-2 max-[560px]:px-3">
       {narrow && (
-        <IconButton label="Show sidebar" onClick={onShowSidebar} className="-ml-1 h-7 w-7 shrink-0">
+        <IconButton label="Show sidebar" onClick={onShowSidebar} className="glass -ml-1 h-8 w-8 shrink-0 rounded-full">
           <PanelLeft size={17} strokeWidth={1.75} />
         </IconButton>
       )}
@@ -58,7 +58,7 @@ export function Toolbar({
         role="tablist"
         aria-label="Views"
         // On a narrow screen the pill scrolls sideways inside itself rather than widening the page.
-        className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full bg-fill p-[3px] shadow-[inset_0_0_0_0.5px_var(--separator)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="glass flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full p-[3px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onKeyDown={move}
       >
         {VIEW_ORDER.map((v, i) => {
@@ -85,7 +85,7 @@ export function Toolbar({
                   layoutId="view-tab"
                   transition={transition}
                   aria-hidden="true"
-                  className="absolute inset-0 rounded-full bg-surface shadow-[0_0_0_0.5px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.12)] dark:bg-raised dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.12),0_1px_3px_rgba(0,0,0,0.5)]"
+                  className="absolute inset-0 rounded-full bg-white/85 shadow-[0_0_0_0.5px_rgba(255,255,255,0.6),0_1px_4px_rgba(14,36,66,0.16)] dark:bg-white/[0.16] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.2),0_1px_4px_rgba(0,0,0,0.45)]"
                 />
               )}
               {/* The hidden bold copy reserves width so the row never shifts when the weight changes. */}
@@ -100,9 +100,9 @@ export function Toolbar({
         })}
       </div>
       </LayoutGroup>
-      <div className="ml-auto flex shrink-0 items-center gap-1">
+      <div className="glass ml-auto flex shrink-0 items-center gap-0.5 rounded-full py-[3px] pr-[3px] pl-2">
         <ModelPicker value={model} onChange={setModel} onOpenSettings={onOpenSettings} />
-        <IconButton label="Settings" onClick={onOpenSettings} className="h-7 w-7">
+        <IconButton label="Settings" onClick={onOpenSettings} className="h-7 w-7 rounded-full">
           <Settings size={16} strokeWidth={1.75} />
         </IconButton>
       </div>

@@ -406,7 +406,7 @@ function Controls({
 /** A labelled pop-up menu styled as a pill. The native select keeps the real menu and keyboard support. */
 function Picker({ label, value, onChange, children }: { label: string; value: string; onChange: (v: string) => void; children: ReactNode }) {
   return (
-    <label className="relative inline-flex h-8 items-center gap-1.5 rounded-full bg-fill pr-7 pl-3 text-[13px] text-label hover:brightness-95 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_30%,transparent)]">
+    <label className="glass-control relative inline-flex h-8 items-center gap-1.5 rounded-full pr-7 pl-3 text-[13px] text-label hover:bg-[var(--control-hover)] focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_30%,transparent)]">
       <span className="text-secondary">{label}</span>
       <select
         value={value}
@@ -432,7 +432,7 @@ function Segmented({
   onChange: (v: string) => void;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex h-8 items-center rounded-full bg-fill p-0.5 text-[13px]">
+    <div role="radiogroup" aria-label={label} className="glass-control inline-flex h-8 items-center rounded-full p-0.5 text-[13px]">
       {options.map(([v, text]) => (
         <button
           key={v}
@@ -440,7 +440,7 @@ function Segmented({
           role="radio"
           aria-checked={value === v}
           onClick={() => onChange(v)}
-          className={`h-7 rounded-full px-3 transition-colors ${value === v ? "bg-raised font-medium text-label shadow-[0_1px_3px_rgba(0,0,0,.12)]" : "text-secondary hover:text-label"}`}
+          className={`h-7 rounded-full px-3 transition-colors ${value === v ? "bg-white/85 font-medium text-label shadow-[0_1px_3px_rgba(14,36,66,.14)] dark:bg-white/[0.16] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.18)]" : "text-secondary hover:text-label"}`}
         >
           {text}
         </button>
@@ -478,7 +478,7 @@ function FilterBar({ d, state, update }: { d: Ready; state: DashState; update: (
 
 function Chip({ children, onRemove, label }: { children: ReactNode; onRemove: () => void; label: string }) {
   return (
-    <span className="inline-flex h-7 items-center gap-1 rounded-full bg-accent/12 pr-1 pl-3 text-[12.5px] font-medium text-label">
+    <span className="glass-control inline-flex h-7 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--accent)_16%,var(--control))] pr-1 pl-3 text-[12.5px] font-medium text-label">
       <span className="max-w-[320px] truncate">{children}</span>
       <button
         type="button"
@@ -699,7 +699,7 @@ function Skeleton() {
 
 function Problem({ title, detail, onRetry, retryLabel = "Try again" }: { title: string; detail: string; onRetry: () => void; retryLabel?: string }) {
   return (
-    <div className="mx-auto flex max-w-[560px] flex-col items-center pt-[72px] text-center">
+    <div className="glass mx-auto flex flex-col items-center rounded-[var(--r-pane)] px-8 py-9 text-center max-[560px]:px-5 mt-[72px] max-w-[560px]">
       <h1 className="t-title text-label">{title}</h1>
       <p role="alert" className="t-callout mt-2 text-secondary">
         {detail}
@@ -714,7 +714,7 @@ function Problem({ title, detail, onRetry, retryLabel = "Try again" }: { title: 
 function NoData({ wid }: { wid: string }) {
   const data = useDataActions(wid);
   return (
-    <div className="mx-auto flex max-w-[560px] flex-col items-center pt-[72px] text-center">
+    <div className="glass mx-auto flex flex-col items-center rounded-[var(--r-pane)] px-8 py-9 text-center max-[560px]:px-5 mt-[72px] max-w-[560px]">
       <h1 className="t-title text-label">Add data to build a dashboard</h1>
       <p className="t-callout mt-2 text-secondary">Every table and combined dataset gets one automatically: headline numbers, trends, breakdowns and more.</p>
       <div className="mt-6 flex flex-wrap justify-center gap-2">

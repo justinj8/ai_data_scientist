@@ -241,7 +241,7 @@ function Empty({ wid }: { wid: string }) {
   const store = useWorkspaceStoreApi();
   const go = (view: "briefing" | "dashboard" | "ask") => store.dispatch(wid, { type: "view", view });
   return (
-    <div className="flex flex-col items-center px-4 pt-[7vh] text-center">
+    <div className="glass mx-auto flex flex-col items-center rounded-[var(--r-pane)] px-8 py-9 text-center max-[560px]:px-5 mt-[7vh] max-w-[540px]">
       <Glyph name="board" />
       <h2 className="t-heading mt-5 mb-0 text-[20px] leading-[26px] text-label">Nothing pinned yet</h2>
       <p className="t-body mt-1.5 mb-0 max-w-[380px] text-pretty text-secondary">

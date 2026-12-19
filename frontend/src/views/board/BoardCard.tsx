@@ -20,10 +20,10 @@ const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const CHART_HEIGHT = 240;
 
 const SHADOW = {
-  rest: "0 0 0 var(--hairline) var(--separator), var(--shadow-card)",
-  ring: "0 0 0 2px var(--accent), var(--shadow-card)",
-  target: "0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent), var(--shadow-card)",
-  lifted: "0 0 0 var(--hairline) var(--separator), var(--shadow-float)",
+  rest: "var(--glass-edge)",
+  ring: "0 0 0 2px var(--accent), var(--glass-edge)",
+  target: "0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent), var(--glass-edge)",
+  lifted: "var(--glass-edge), var(--shadow-float)",
 };
 
 // dnd-kit's own settle animation would fight the layout animation that moves cards into place.
@@ -88,7 +88,7 @@ export function BoardCard({ insight, index, orderKey, flash, onRename, onNote, o
         transition={layoutTransition}
         aria-label={insight.title}
         data-flash={flash || undefined}
-        className="rounded-card bg-surface px-4 pt-3 pb-3.5 transition-[box-shadow] duration-200"
+        className="glass rounded-[20px] px-4 pt-3 pb-3.5 transition-[box-shadow] duration-200"
         style={{ boxShadow: shadow }}
       >
         <header className="flex items-start gap-1">

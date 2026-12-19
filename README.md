@@ -43,8 +43,10 @@ code so you can verify it.
   store, so they come back after a restart. Database passwords are stored encrypted.
 - **More analyses:** an A/B test readout (sample ratio mismatch check, power, minimum detectable effect),
   cohort retention, and what-if scenarios. A what-if result is a model prediction, not a causal estimate.
-- **Mac-style interface:** a ⌘K command palette, a table inspector with virtualized tables, toasts, and light
-  and dark themes that follow your system.
+- **Glass over mountains:** every view sits on a mountain photograph (a daytime range in light mode, a night sky
+  in dark mode) with the interface on frosted-glass panes. Light and dark follow your system or a choice in
+  Settings, and the panes turn solid when your system asks for reduced transparency. Also a ⌘K command palette, a
+  table inspector with virtualized tables, and toasts.
 - **Verified answers:** every number in an answer must appear in a tool result (at the precision shown), and a
   reviewer pass checks for causal over-reach, ignored assumptions and small samples. Problems trigger one revision;
   the answer is stamped *Verified* or *Needs review*.
@@ -153,6 +155,9 @@ Removing a source that datasets use asks first ("Used by ..."); if you go ahead,
 | Briefing: findings computed from the data | Ask: a streamed answer with "How I got this" |
 | ![Board](docs/screenshots/v2-board.png) | ![Dark theme](docs/screenshots/v2-dark.png) |
 | Board: pinned results, reorderable and exportable | Dark theme |
+
+Background photographs are from [Unsplash](https://unsplash.com), used under the
+[Unsplash License](https://unsplash.com/license).
 
 ## Models and credentials
 

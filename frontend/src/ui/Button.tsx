@@ -5,7 +5,7 @@ export type ButtonSize = "sm" | "md";
 
 const VARIANT: Record<ButtonVariant, string> = {
   primary: "bg-accent text-white hover:brightness-110 active:brightness-95",
-  secondary: "bg-fill text-label hover:brightness-95 active:brightness-90",
+  secondary: "glass-control text-label hover:bg-[var(--control-hover)] active:brightness-95",
   plain: "bg-transparent text-accent hover:bg-fill",
   destructive: "bg-red text-white hover:brightness-110 active:brightness-95",
 };

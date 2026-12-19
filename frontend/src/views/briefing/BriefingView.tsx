@@ -168,7 +168,7 @@ function Ready({
   };
 
   const caption = (
-    <p className="inline-flex items-center gap-1 rounded-full bg-fill px-3 py-1 text-[12px] leading-4 text-secondary">
+    <p className="glass-control inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] leading-4 text-secondary">
       <span>Written when you loaded the data</span>
       <span aria-hidden="true">·</span>
       <button
@@ -217,7 +217,7 @@ function Ready({
         <button
           type="button"
           onClick={showMore}
-          className="group mx-auto mt-[18px] inline-flex items-center gap-1 rounded-full px-3 py-1 text-[13px] leading-[18px] text-accent transition-colors duration-150 hover:bg-fill"
+          className="glass-control group mx-auto mt-[18px] inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-[13px] leading-[18px] font-medium text-accent transition-colors duration-150 hover:bg-[var(--control-hover)]"
         >
           {more}
           <ChevronDown size={14} strokeWidth={1.75} aria-hidden="true" className="transition-transform duration-150 group-hover:translate-y-px" />
