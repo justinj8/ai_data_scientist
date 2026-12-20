@@ -251,8 +251,18 @@ async def test_concurrent_asks_one_409(live_app_with_slow_fake):
 async def test_lock_released_after_disconnect(live_app_with_slow_fake):
     app, base, wid = live_app_with_slow_fake
     await open_ask_and_close_immediately(base, wid)
-    assert await _wait_unlocked(app, wid)
-    assert await post_ask(base, wid) == 200
+    # The hung-up ask may reach the server a moment after the socket closes, or be dropped before it takes the
+    # lock, so a single check can pass before it starts and the next ask then meets it holding the lock (a 409).
+    # What must hold is that the lock comes free: a new ask gets in within the deadline.
+    deadline = time.monotonic() + 10
+    status = None
+    while time.monotonic() < deadline:
+        assert await _wait_unlocked(app, wid)
+        status = await post_ask(base, wid)
+        if status == 200:
+            break
+        await asyncio.sleep(0.05)
+    assert status == 200
 
 
 def _request(app) -> Request:
