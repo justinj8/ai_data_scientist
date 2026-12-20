@@ -3,6 +3,7 @@ import { DataSection } from "./DataSection";
 import { PinnedSection } from "./PinnedSection";
 import { SectionHeader, SidebarItem } from "./SidebarItem";
 import { WorkspaceMenu } from "./WorkspaceMenu";
+import { ApolloSignature } from "../ui/BrandMark";
 import { useWorkspaces } from "./workspaceQueries";
 
 /** The floating glass column: switcher, workspaces, data and pinned items. */
@@ -41,6 +42,8 @@ export function Sidebar({ onNavigate, className = "" }: { onNavigate?: () => voi
 
       {activeId && <DataSection key={`data-${activeId}`} wid={activeId} onNavigate={onNavigate} />}
       {activeId && <PinnedSection key={`pinned-${activeId}`} wid={activeId} onNavigate={onNavigate} />}
+
+      <ApolloSignature />
     </nav>
   );
 }
