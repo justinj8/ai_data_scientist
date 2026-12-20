@@ -68,6 +68,13 @@
   --font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   /* Titles and figures: a tight grotesk with tabular numerals. Body text stays the system face. */
   --font-display: "Instrument Sans Variable", -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+  /* Apollo's mark: a gold sun over a blue sky by day. */
+  --apollo-sky-top: #1f6fd6;
+  --apollo-sky-bottom: #8cc8ff;
+  --apollo-sun: #ffcf5c;
+  --apollo-land: #0b2c55;
+  --apollo-ridge: #ffffff;
+  --apollo-shade: 0;
   /* Older names, now the glass. */
   --card-edge: var(--glass-edge);
   --card-fill: var(--glass);
@@ -121,6 +128,13 @@
   --red: #ff5a50;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px -12px rgba(0, 0, 0, 0.6);
   --shadow-float: 0 24px 64px -12px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.4);
+  /* Apollo's mark: a crescent moon over the night range. */
+  --apollo-sky-top: #0a1430;
+  --apollo-sky-bottom: #2b4486;
+  --apollo-sun: #eef2ff;
+  --apollo-land: #050a18;
+  --apollo-ridge: #c9d8ff;
+  --apollo-shade: 1;
   --backdrop: rgba(2, 6, 16, 0.5);
 }
 
@@ -128,6 +142,13 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
+    /* Apollo's mark: a crescent moon over the night range. */
+    --apollo-sky-top: #0a1430;
+    --apollo-sky-bottom: #2b4486;
+    --apollo-sun: #eef2ff;
+    --apollo-land: #050a18;
+    --apollo-ridge: #c9d8ff;
+    --apollo-shade: 1;
     --scenery: url("/art/mountains-night.webp");
     --scenery-sm: url("/art/mountains-night-sm.webp");
     --scenery-position: 50% 62%;
@@ -309,5 +330,79 @@
     transition-duration: 0s !important;
     transition-delay: 0s !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Apollo's mark (src/ui/BrandMark.tsx). The sun rests low behind the ridge and rises when the pointer is over the
+   mark or over the .group that holds it; --sun-dx and --sun-dy, set by the sidebar signature, steer it across the
+   sky. In dark mode a shade covers part of the disc so it reads as a crescent moon. */
+.apollo-logo .apollo-sun {
+  transform: translate(var(--sun-dx, 0px), 5.5px);
+  transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.apollo-logo:hover .apollo-sun,
+.group:hover .apollo-logo .apollo-sun,
+.apollo-logo[data-awake] .apollo-sun {
+  transform: translate(var(--sun-dx, 0px), var(--sun-dy, 0px));
+  transition-duration: 0.7s;
+}
+.apollo-logo .apollo-disc {
+  fill: var(--apollo-sun);
+}
+.apollo-logo .apollo-shade {
+  fill: #000; /* in the disc's mask: where it is opaque the disc is cut away */
+  opacity: var(--apollo-shade);
+}
+.apollo-logo .apollo-land {
+  fill: var(--apollo-land);
+}
+.apollo-logo .apollo-ridge {
+  fill: none;
+  stroke: var(--apollo-ridge);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.apollo-logo .apollo-rays {
+  stroke: var(--apollo-sun);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  opacity: 0;
+  transform: scale(0.6);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: opacity 0.5s ease, transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.apollo-logo:hover .apollo-rays,
+.group:hover .apollo-logo .apollo-rays,
+.apollo-logo[data-awake] .apollo-rays {
+  opacity: calc(0.9 - 0.9 * var(--apollo-shade)); /* the moon has no rays */
+  transform: scale(1);
+  animation: apollo-turn 16s linear infinite;
+}
+.apollo-logo .apollo-pulse {
+  fill: none;
+  stroke: var(--apollo-sun);
+  stroke-width: 1.2;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+[data-pulse] .apollo-logo .apollo-pulse {
+  animation: apollo-pulse 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes apollo-turn {
+  to {
+    transform: scale(1) rotate(360deg);
+  }
+}
+@keyframes apollo-pulse {
+  from {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.6);
   }
 }

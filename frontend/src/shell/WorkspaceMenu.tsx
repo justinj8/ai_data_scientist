@@ -131,7 +131,7 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace | undefined 
           <button
             type="button"
             aria-label={`Workspace menu, ${name}`}
-            className="flex w-full min-w-0 items-center gap-2 rounded-[7px] px-2 py-1 text-left font-semibold text-label transition-colors duration-100 hover:bg-black/[0.035] data-[state=open]:bg-black/6 dark:hover:bg-white/[0.06] dark:data-[state=open]:bg-white/10"
+            className="group flex w-full min-w-0 items-center gap-2 rounded-[7px] px-2 py-1 text-left font-semibold text-label transition-colors duration-100 hover:bg-black/[0.035] data-[state=open]:bg-black/6 dark:hover:bg-white/[0.06] dark:data-[state=open]:bg-white/10"
           >
             <BrandMark size={22} />
             <span className="min-w-0 flex-1 truncate">{name || " "}</span>

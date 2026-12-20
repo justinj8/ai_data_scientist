@@ -1,8 +1,9 @@
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useTheme } from "../hooks/useTheme";
+import { ApolloSignature } from "./BrandMark";
 import { Button } from "./Button";
 import { Menu } from "./Menu";
 import { Sheet } from "./Sheet";
@@ -107,4 +108,18 @@ test("Menu opens and fires the selected item", async () => {
 
 test("spring constants", () => {
   expect(spring).toEqual({ type: "spring", stiffness: 400, damping: 35 });
+});
+
+test("the Apollo signature steers the sun with the pointer, settles on leave and pulses on click", () => {
+  render(<ApolloSignature />);
+  const sig = screen.getByTestId("apollo-signature");
+  sig.getBoundingClientRect = () => ({ left: 0, width: 200, top: 0, height: 30, right: 200, bottom: 30, x: 0, y: 0, toJSON: () => ({}) });
+  fireEvent.pointerMove(sig, { clientX: 100 });
+  expect(sig.style.getPropertyValue("--sun-dx")).toBe("-4.00px");
+  expect(sig.style.getPropertyValue("--sun-dy")).toBe("-2.20px");
+  fireEvent.pointerLeave(sig);
+  expect(sig.style.getPropertyValue("--sun-dx")).toBe("");
+  fireEvent.click(sig);
+  expect(sig.hasAttribute("data-pulse")).toBe(true);
+  expect(sig.getAttribute("aria-hidden")).toBe("true");
 });

@@ -1,6 +1,6 @@
 import { Database, FileUp, FlaskConical, LayoutGrid, LineChart, MessageSquareText, Upload } from "lucide-react";
 import { motion } from "motion/react";
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useDataActions } from "../../shell/useDataActions";
 import { BrandMark } from "../../ui/BrandMark";
 import { Button } from "../../ui/Button";
@@ -31,6 +31,12 @@ export function Welcome({ wid }: { wid: string }) {
   const { reduced, transition } = useReducedMotionSafe();
   const [dragging, setDragging] = useState(false);
   const [skipped, setSkipped] = useState<string[]>([]);
+  // The sun in the caption's mark rises once, just after the page settles: the welcome's one flourish.
+  const [sunrise, setSunrise] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setSunrise(true), 450);
+    return () => window.clearTimeout(t);
+  }, []);
   // dragenter/dragleave fire for every child crossed; count them so the highlight doesn't flicker.
   const depth = useRef(0);
 
@@ -71,7 +77,7 @@ export function Welcome({ wid }: { wid: string }) {
           <Hero
             caption={
               <p className="glass-control inline-flex items-center gap-1.5 rounded-full py-1 pr-3 pl-1.5 text-[12px] leading-4 text-secondary">
-                <BrandMark size={16} />
+                <BrandMark size={16} awake={sunrise} />
                 Apollo, your AI data scientist
               </p>
             }
