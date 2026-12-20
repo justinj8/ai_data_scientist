@@ -340,7 +340,7 @@ export default function DataMapView({ wid }: ViewProps) {
 
       {cards.length < 2 && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-          <div className="pointer-events-auto max-w-[340px] rounded-card bg-surface px-6 py-5 text-center shadow-card">
+          <div className="glass pointer-events-auto max-w-[340px] rounded-[var(--r-pane)] px-6 py-5 text-center">
             <p className="text-[15px] leading-5 font-semibold text-label">Add another source to combine data</p>
             <p className="mt-1.5 text-[13px] leading-[18px] text-secondary">
               Each table shows here as a card. Drag a column onto the matching column of another table to combine them.

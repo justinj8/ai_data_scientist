@@ -22,9 +22,10 @@ export default function App() {
       {workspaceId && config.isSuccess ? (
         <AppShell />
       ) : (
-        <main className="flex h-full items-center justify-center px-6" style={{ background: "var(--glow)" }}>
+        <main className="flex h-full items-center justify-center px-6">
+          <div aria-hidden="true" className="scenery" />
           {error && (
-            <div role="alert" className="max-w-[440px] text-center">
+            <div role="alert" className="glass max-w-[440px] rounded-[var(--r-pane)] px-8 py-7 text-center">
               <h1 className="t-title">Couldn't open a workspace</h1>
               <p className="t-body mt-2 text-secondary">{error}</p>
               <p className="t-callout mt-1 text-tertiary">

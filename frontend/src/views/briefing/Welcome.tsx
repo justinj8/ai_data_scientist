@@ -70,7 +70,7 @@ export function Welcome({ wid }: { wid: string }) {
         <motion.div variants={fadeSlide} initial="hidden" animate="visible" transition={enter(0)}>
           <Hero
             caption={
-              <p className="inline-flex items-center gap-1.5 rounded-full bg-fill py-1 pr-3 pl-1.5 text-[12px] leading-4 text-secondary">
+              <p className="glass-control inline-flex items-center gap-1.5 rounded-full py-1 pr-3 pl-1.5 text-[12px] leading-4 text-secondary">
                 <BrandMark size={16} />
                 Apollo, your AI data scientist
               </p>
@@ -126,10 +126,10 @@ export function Welcome({ wid }: { wid: string }) {
           initial="hidden"
           animate="visible"
           transition={enter(2)}
-          className="mx-auto mt-14 grid w-[min(760px,100%)] grid-cols-1 gap-px overflow-hidden rounded-[18px] bg-separator text-left shadow-[var(--card-edge)] min-[700px]:grid-cols-3"
+          className="glass mx-auto mt-14 grid w-[min(760px,100%)] grid-cols-1 divide-y divide-separator overflow-hidden rounded-[var(--r-pane)] text-left min-[700px]:grid-cols-3 min-[700px]:divide-x min-[700px]:divide-y-0"
         >
           {STEPS.map((s, i) => (
-            <li key={s.title} className="flex flex-col gap-1.5 bg-[var(--card-fill)] px-5 py-4 backdrop-blur-[20px]">
+            <li key={s.title} className="flex flex-col gap-1.5 px-5 py-4">
               <span className="flex items-center gap-2 text-[13px] leading-[18px] font-medium text-label">
                 <span className="inline-flex size-6 items-center justify-center rounded-[7px] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] text-accent">
                   {s.icon}

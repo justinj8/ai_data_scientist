@@ -15,8 +15,8 @@ import { BOTTOM_PAD, CARD_W, cardFooter, cardKey, FOOTER_H, HEADER_H, MAX_COLUMN
 export type DragData = { type: "card"; key: string } | { type: "column"; key: string; column: string };
 
 // The hairline is the separator token: rgba(0,0,0,.08) in light, still visible in dark.
-export const CARD_SHADOW = "0 0 0 .5px var(--separator), 0 8px 28px -12px rgba(0,0,0,.2)";
-const LIFTED_SHADOW = "0 0 0 .5px var(--separator), 0 18px 40px -14px rgba(0,0,0,.3)";
+export const CARD_SHADOW = "var(--glass-edge)";
+const LIFTED_SHADOW = "var(--glass-edge), var(--shadow-float)";
 const ICON = { size: 15, strokeWidth: 1.75 } as const;
 
 export interface SourceCardProps {
@@ -132,7 +132,7 @@ export function SourceCard(props: SourceCardProps) {
       role="group"
       aria-label={card.name}
       data-card={key}
-      className={`group/card absolute rounded-card bg-surface text-[13px] leading-4 text-label transition-shadow duration-150 ${
+      className={`group/card glass absolute rounded-card text-[13px] leading-4 text-label transition-shadow duration-150 ${
         lifted ? "z-20" : "z-10"
       } ${isOver && !lifted ? "outline-2 outline-offset-2 outline-accent" : ""}`}
       style={{ left: pos.x, top: pos.y, width: CARD_W, boxShadow: lifted ? LIFTED_SHADOW : CARD_SHADOW }}

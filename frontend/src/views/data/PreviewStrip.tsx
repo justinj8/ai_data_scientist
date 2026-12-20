@@ -24,7 +24,7 @@ export function PreviewStrip({ name, preview, loading, paused, errors, snapshot 
   return (
     <section
       aria-label="Preview of the combined rows"
-      className="absolute right-5 bottom-4 left-5 z-30 overflow-hidden rounded-card bg-surface shadow-[0_0_0_.5px_var(--separator),0_10px_32px_-12px_rgba(0,0,0,.22)]"
+      className="material absolute right-5 bottom-4 left-5 z-30 overflow-hidden rounded-[18px] shadow-[var(--glass-edge)]"
       style={{ animation: "ui-fade-in 160ms ease-out" }}
     >
       <header className="flex h-9 items-center gap-2 px-3.5 text-[12.5px] leading-4">
@@ -47,7 +47,7 @@ export function PreviewStrip({ name, preview, loading, paused, errors, snapshot 
           </ul>
         ) : showRows ? (
           <table aria-label="Combined rows" className="w-max min-w-full border-collapse text-left text-[12px] leading-4 tabular-nums">
-            <thead className="sticky top-0 bg-surface">
+            <thead className="sticky top-0 bg-[var(--material)]">
               <tr>
                 {preview.columns.map((c) => (
                   <th key={c} scope="col" className="px-3.5 py-1.5 font-medium whitespace-nowrap text-secondary shadow-[inset_0_-.5px_0_var(--separator)]">

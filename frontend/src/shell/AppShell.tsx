@@ -52,7 +52,8 @@ function ViewFallback() {
   );
 }
 
-/** The Mac-app frame: a 212 px sidebar beside a glowing canvas that hosts the active view. */
+/** The frame: a mountain scene behind everything, a floating glass sidebar, and the canvas that hosts the active
+ *  view. Every view is transparent, so the panes in it read as glass over the scene. */
 export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) {
   const store = useWorkspaceStoreApi();
   const wid = useWorkspaceStore((s) => s.activeId);
@@ -117,15 +118,20 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
   const map = view === "data";
 
   return (
-    <div className={`grid h-full bg-bg ${narrow ? "grid-cols-1" : "grid-cols-[212px_1fr]"}`}>
-      {!narrow && <Sidebar />}
+    <div className={`grid h-full ${narrow ? "grid-cols-1" : "grid-cols-[236px_1fr]"}`}>
+      <div aria-hidden="true" className="scenery" />
+      {!narrow && (
+        <div className="min-h-0 py-3 pl-3">
+          <Sidebar />
+        </div>
+      )}
       {narrow && (
         <Dialog.Root open={sidebarOpen} onOpenChange={setSidebarOpen}>
           <Dialog.Portal>
             <Dialog.Overlay className="fixed inset-0 z-40 bg-[var(--backdrop)]" style={{ animation: "ui-fade-in 200ms ease-out" }} />
             <Dialog.Content
               aria-describedby={undefined}
-              className="shadow-float fixed inset-y-0 left-0 z-50 w-[260px] max-w-[85vw] bg-bg outline-none"
+              className="fixed inset-y-0 left-0 z-50 w-[272px] max-w-[85vw] p-2 outline-none"
               style={{ animation: "ui-slide-in-left 220ms cubic-bezier(0.2, 0.9, 0.3, 1)" }}
             >
               <Dialog.Title className="sr-only">Sidebar</Dialog.Title>
@@ -135,8 +141,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
         </Dialog.Root>
       )}
 
-      {/* The Ask canvas is plain surface; the others glow. */}
-      <main className="canvas flex min-h-0 min-w-0 flex-col" style={{ background: ask ? "var(--surface)" : "var(--glow)" }}>
+      <main className="flex min-h-0 min-w-0 flex-col">
         <Toolbar
           wid={wid}
           view={view}
@@ -148,7 +153,6 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
         />
         <PublicNotice />
         <div className={`relative min-h-0 flex-1 ${map ? "overflow-hidden" : "overflow-y-auto"}`}>
-          {view === "briefing" && <div aria-hidden="true" className="hero-art" />}
           <div
             role="tabpanel"
             id={PANEL_ID}
@@ -156,7 +160,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
             // Ask fills the canvas height so its composer can float at the bottom; the map fills it edge to edge;
             // the others pad below.
             className={
-              map ? "h-full" : `mx-auto box-content max-w-[1040px] px-5 sm:px-10 ${ask ? "flex min-h-full flex-col" : "pb-16"}`
+              `on-scene ${map ? "h-full" : `mx-auto box-content max-w-[1040px] px-5 sm:px-10 ${ask ? "flex min-h-full flex-col" : "pb-16"}`}`
             }
           >
             <Suspense fallback={<ViewFallback />}>

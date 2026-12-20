@@ -1,6 +1,6 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
-/** One sidebar row: 5px 10px, radius 7, a quiet fill when active, an optional trailing count. */
+/** One sidebar row: 5px 10px, radius 9, a brighter pane of glass when active, an optional trailing count. */
 export const SidebarItem = forwardRef<
   HTMLButtonElement,
   ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean; trailing?: ReactNode }
@@ -10,8 +10,10 @@ export const SidebarItem = forwardRef<
       ref={ref}
       type="button"
       aria-current={active ? "true" : undefined}
-      className={`flex w-full min-w-0 items-center gap-2 rounded-[7px] px-2.5 py-[5px] text-left text-label outline-offset-0 transition-colors duration-100 ${
-        active ? "bg-black/6 font-medium dark:bg-white/10" : "hover:bg-black/[0.035] dark:hover:bg-white/[0.06]"
+      className={`flex w-full min-w-0 items-center gap-2 rounded-[9px] px-2.5 py-[5px] text-left text-label outline-offset-0 transition-colors duration-100 ${
+        active
+          ? "bg-white/70 font-medium shadow-[0_1px_2px_rgba(14,36,66,0.08)] dark:bg-white/[0.13] dark:shadow-[inset_0_0.5px_0_rgba(255,255,255,0.14)]"
+          : "hover:bg-white/40 dark:hover:bg-white/[0.07]"
       } ${className}`}
       {...rest}
     >

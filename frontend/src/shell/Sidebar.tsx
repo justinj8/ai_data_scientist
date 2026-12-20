@@ -5,7 +5,7 @@ import { SectionHeader, SidebarItem } from "./SidebarItem";
 import { WorkspaceMenu } from "./WorkspaceMenu";
 import { useWorkspaces } from "./workspaceQueries";
 
-/** The quiet translucent column: switcher, workspaces, data and pinned items. */
+/** The floating glass column: switcher, workspaces, data and pinned items. */
 export function Sidebar({ onNavigate, className = "" }: { onNavigate?: () => void; className?: string }) {
   const store = useWorkspaceStoreApi();
   const activeId = useWorkspaceStore((s) => s.activeId);
@@ -16,7 +16,7 @@ export function Sidebar({ onNavigate, className = "" }: { onNavigate?: () => voi
   return (
     <nav
       aria-label="Sidebar"
-      className={`material flex h-full min-h-0 flex-col gap-5 overflow-y-auto border-r-[0.5px] border-separator px-[10px] py-4 text-[13px] leading-[18px] ${className}`}
+      className={`glass flex h-full min-h-0 flex-col gap-5 overflow-y-auto rounded-[var(--r-pane)] px-[10px] py-4 text-[13px] leading-[18px] ${className}`}
     >
       <WorkspaceMenu workspace={active} />
 

@@ -113,7 +113,7 @@ function TurnView({
         </p>
       </div>
 
-      <div className="mt-[22px]" aria-busy={live}>
+      <div className="glass mt-[14px] rounded-[var(--r-pane)] px-6 pt-5 pb-5 max-[560px]:px-4" aria-busy={live}>
         {streaming ? (
           <>
             <LiveSteps turn={turn} />
@@ -169,7 +169,7 @@ function Empty({ wid, onAsk }: { wid: string; onAsk: (question: string) => void 
   const sources = schema.data?.sources ?? [];
   const starters = starterQuestions(sources);
   return (
-    <div className="flex flex-col items-center pt-[8vh] text-center">
+    <div className="glass mx-auto flex flex-col items-center rounded-[var(--r-pane)] px-8 py-9 text-center max-[560px]:px-5 mt-[8vh] w-full max-w-[680px]">
       <Glyph name="ask" className="mb-5" />
       <h2 className="t-title text-label">Ask a question about your data</h2>
       <p className="mx-auto mt-1.5 max-w-[460px] text-[15px] leading-[22px] text-pretty text-secondary">

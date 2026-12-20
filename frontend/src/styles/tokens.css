@@ -1,144 +1,177 @@
-/* Design tokens. Light is the default; dark applies via data-theme="dark" or,
-   when the user follows the system, prefers-color-scheme. */
+/* Design tokens. Light is the default; dark applies via data-theme="dark" or, when the user follows the system,
+   prefers-color-scheme.
+
+   The look: every view sits on a mountain photograph (day in light mode, night in dark mode) and the interface
+   floats over it as frosted glass. Panes take --glass with the .glass class; anything that pops over the page
+   (menus, sheets, the palette) takes the denser --material. Text that sits straight on the photograph gets a
+   soft halo from .on-scene so it stays readable wherever the picture is busy. */
 :root {
   color-scheme: light;
-  --bg: #f5f5f7;
-  --surface: #ffffff;
-  --raised: #ffffff;
-  --label: #1d1d1f;
-  --secondary: #6e6e73;
-  --tertiary: #86868b;
-  --separator: rgba(0, 0, 0, 0.08);
-  --fill: rgba(0, 0, 0, 0.05);
-  --accent: #0071e3;
+  /* The scene: a daylight range under a blue sky, with a pale mist rising from the bottom so text and charts
+     low on the page stay readable. */
+  --scenery: url("/art/mountains-day.webp");
+  --scenery-sm: url("/art/mountains-day-sm.webp");
+  --scenery-position: 50% 42%;
+  --scenery-fallback: #c9d6e4;
+  --veil: linear-gradient(180deg, rgba(226, 236, 247, 0.26) 0%, rgba(232, 239, 247, 0.08) 34%, rgba(236, 241, 247, 0.36) 68%, rgba(240, 244, 249, 0.78) 100%);
+  --scene-halo: 0 0 18px rgba(240, 245, 251, 0.9), 0 0 2px rgba(240, 245, 251, 0.6);
+
+  /* Glass: a pale frost with a lit top edge. */
+  --glass: rgba(255, 255, 255, 0.5);
+  --glass-hover: rgba(255, 255, 255, 0.62);
+  --glass-blur: blur(24px) saturate(170%);
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.8), inset 0 0 0 1px rgba(255, 255, 255, 0.42),
+    0 1px 2px rgba(14, 36, 66, 0.06), 0 20px 44px -24px rgba(14, 36, 66, 0.42);
+  --material: rgba(247, 250, 253, 0.8);
+  /* A small control of glass (a button, a pill, a picker) on the scene or on a pane. */
+  --control: rgba(255, 255, 255, 0.56);
+  --control-hover: rgba(255, 255, 255, 0.74);
+  --control-edge: inset 0 0 0 0.5px rgba(255, 255, 255, 0.75), 0 0 0 0.5px rgba(12, 26, 44, 0.06), 0 1px 3px rgba(14, 36, 66, 0.1);
+  --glass-solid: #f3f6fa; /* the panes when the system asks for less transparency */
+
+  --bg: transparent;
+  --surface: rgba(255, 255, 255, 0.62); /* a pane inside a pane: code, a chart's frame, a settings row */
+  --raised: rgba(255, 255, 255, 0.92); /* a selected segment, a chart tooltip */
+  --label: #0c1a2c; /* a deep glacier navy rather than neutral black, so ink belongs to the scene */
+  --secondary: rgba(12, 26, 44, 0.7);
+  --tertiary: rgba(12, 26, 44, 0.52);
+  --separator: rgba(12, 26, 44, 0.12);
+  --fill: rgba(12, 26, 44, 0.06);
+  --accent: #0068d6;
   --chart-2: #5856d6;
-  --chart-3: #30b0c7;
-  --chart-4: #ff9500;
-  --chart-5: #af52de;
-  --chart-6: #34c759;
-  --chart-7: #ff2d55;
-  --chart-8: #8e8e93;
-  --green: #1d8a3a;
+  --chart-3: #1f9bb5;
+  --chart-4: #e98400;
+  --chart-5: #a347d1;
+  --chart-6: #26a64a;
+  --chart-7: #e8264d;
+  --chart-8: #7d8794;
+  --green: #17803a;
   --green-fill: #34c759;
-  --green-tint: rgba(52, 199, 89, 0.16);
-  --orange: #c35d00;
-  --red: #d70015;
+  --green-tint: rgba(52, 199, 89, 0.2);
+  --orange: #b85600;
+  --red: #c8001a;
   --purple: #5e5ce6; /* combined datasets; the same in dark mode */
-  --map-link: #c7c7cc; /* the data map's dashed dataset-input lines */
+  --map-link: rgba(12, 26, 44, 0.32); /* the data map's dashed dataset-input lines */
   /* source chips: files green, databases blue, combined datasets purple */
-  --tint-file: #e6f4ea;
-  --tint-database: #e8f0fe;
-  --tint-combined: #f1ecff;
-  /* Two-tone, like the app icon: blue from the left, violet from the right, over the page color. */
-  --glow: radial-gradient(900px 440px at 22% -14%, rgba(43, 140, 255, 0.13), transparent 62%),
-    radial-gradient(820px 420px at 84% -18%, rgba(94, 92, 230, 0.11), transparent 62%), #fff;
-  --grid-dot: rgba(0, 0, 0, 0.075); /* the graph-paper dots behind every view */
-  --hero-art: url("/art/hero-light.webp"); /* the soft fold of color behind the Briefing headline */
-  --hero-blend: multiply; /* its white ground drops out */
-  --hero-opacity: 1;
-  --material: rgba(246, 246, 248, 0.72);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.05);
-  --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
-  --backdrop: rgba(0, 0, 0, 0.28);
-  --r-sheet: 18px;
-  --r-card: 14px;
+  --tint-file: rgba(52, 199, 89, 0.2);
+  --tint-database: rgba(0, 113, 227, 0.16);
+  --tint-combined: rgba(94, 92, 230, 0.18);
+  --shadow-card: 0 1px 2px rgba(14, 36, 66, 0.06), 0 8px 24px -10px rgba(14, 36, 66, 0.22);
+  --shadow-float: 0 24px 60px -12px rgba(14, 36, 66, 0.36), 0 2px 8px rgba(14, 36, 66, 0.1);
+  --backdrop: rgba(12, 22, 38, 0.26);
+  --r-sheet: 22px;
+  --r-card: 16px;
   --r-control: 10px;
+  --r-pane: 22px; /* the big glass panes: cards, the sidebar, answers */
   --hairline: 0.5px;
   --font-system: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
   --font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   /* Titles and figures: a tight grotesk with tabular numerals. Body text stays the system face. */
   --font-display: "Instrument Sans Variable", -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
-  /* Card edge: a hairline, a soft drop and (in dark mode) a lit top edge, so cards read as raised panes. */
-  --card-edge: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.03), 0 10px 28px -14px rgba(15, 23, 42, 0.16);
-  --card-fill: color-mix(in srgb, var(--surface) 82%, transparent);
-  --card-fill-hover: var(--surface);
+  /* Older names, now the glass. */
+  --card-edge: var(--glass-edge);
+  --card-fill: var(--glass);
+  --card-fill-hover: var(--glass-hover);
 }
 
 /* SYNC: the dark token values below are duplicated in the prefers-color-scheme block; edit both. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #000000;
-  --surface: #18181a;
-  --raised: #2c2c2e;
-  --label: #f5f5f7;
-  --secondary: #a1a1a6;
-  --tertiary: rgba(235, 235, 245, 0.38);
-  --separator: rgba(84, 84, 88, 0.55);
-  --fill: rgba(120, 120, 128, 0.24);
-  --accent: #0a84ff;
-  --chart-2: #5e5ce6;
-  --chart-3: #40c8e0;
-  --chart-4: #ff9f0a;
-  --chart-5: #bf5af2;
-  --chart-6: #30d158;
-  --chart-7: #ff375f;
-  --chart-8: #98989d;
-  --green: #32d74b;
+  /* The scene: the same kind of range under a night sky, dimmed toward the bottom. */
+  --scenery: url("/art/mountains-night.webp");
+  --scenery-sm: url("/art/mountains-night-sm.webp");
+  --scenery-position: 50% 62%;
+  --scenery-fallback: #0b1222;
+  --veil: linear-gradient(180deg, rgba(5, 9, 20, 0.5) 0%, rgba(5, 9, 20, 0.34) 42%, rgba(5, 9, 20, 0.42) 72%, rgba(5, 9, 20, 0.7) 100%);
+  --scene-halo: 0 1px 14px rgba(2, 6, 16, 0.9), 0 0 3px rgba(2, 6, 16, 0.75);
+  --glass: rgba(20, 27, 44, 0.44);
+  --glass-hover: rgba(28, 36, 56, 0.54);
+  --glass-blur: blur(24px) saturate(150%);
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.3), 0 24px 52px -22px rgba(0, 0, 0, 0.75);
+  --material: rgba(22, 28, 44, 0.82);
+  --control: rgba(255, 255, 255, 0.1);
+  --control-hover: rgba(255, 255, 255, 0.16);
+  --control-edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --glass-solid: #161d2d;
+  --bg: transparent;
+  --surface: rgba(40, 48, 70, 0.5);
+  --raised: rgba(52, 60, 84, 0.94);
+  --label: #f2f5fb;
+  --secondary: rgba(228, 235, 248, 0.72);
+  --tertiary: rgba(228, 235, 248, 0.56);
+  --separator: rgba(255, 255, 255, 0.13);
+  --fill: rgba(255, 255, 255, 0.09);
+  --accent: #3b9bff;
+  --chart-2: #8583ff;
+  --chart-3: #4fd0e6;
+  --chart-4: #ffad33;
+  --chart-5: #cf7bff;
+  --chart-6: #3ddc68;
+  --chart-7: #ff5577;
+  --chart-8: #a3adbd;
+  --green: #3ee05a;
   --green-fill: #30d158;
-  --green-tint: rgba(50, 215, 75, 0.2);
-  --map-link: #48484a;
-  --tint-file: rgba(50, 215, 75, 0.2);
-  --tint-database: rgba(10, 132, 255, 0.22);
-  --tint-combined: rgba(94, 92, 230, 0.3);
-  --orange: #ff9f0a;
-  --red: #ff453a;
-  --glow: radial-gradient(900px 440px at 22% -14%, rgba(43, 140, 255, 0.2), transparent 62%),
-    radial-gradient(820px 420px at 84% -18%, rgba(94, 92, 230, 0.2), transparent 62%), #000;
-  --grid-dot: rgba(255, 255, 255, 0.075);
-  --hero-art: url("/art/hero-dark.webp");
-  --hero-blend: screen; /* its black ground drops out */
-  --hero-opacity: 0.85;
-  --material: rgba(30, 30, 32, 0.66);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.4);
-  --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
-  --backdrop: rgba(0, 0, 0, 0.5);
-  --card-edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.09), 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 12px 32px -16px rgba(0, 0, 0, 0.8);
-  --card-fill: color-mix(in srgb, var(--surface) 72%, transparent);
-  --card-fill-hover: color-mix(in srgb, var(--raised) 70%, transparent);
+  --green-tint: rgba(50, 215, 75, 0.22);
+  --map-link: rgba(228, 235, 248, 0.34);
+  --tint-file: rgba(50, 215, 75, 0.22);
+  --tint-database: rgba(59, 155, 255, 0.24);
+  --tint-combined: rgba(133, 131, 255, 0.3);
+  --orange: #ffad33;
+  --red: #ff5a50;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px -12px rgba(0, 0, 0, 0.6);
+  --shadow-float: 0 24px 64px -12px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --backdrop: rgba(2, 6, 16, 0.5);
 }
 
 /* SYNC: mirrors :root[data-theme="dark"] above. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #000000;
-    --surface: #18181a;
-    --raised: #2c2c2e;
-    --label: #f5f5f7;
-    --secondary: #a1a1a6;
-    --tertiary: rgba(235, 235, 245, 0.38);
-    --separator: rgba(84, 84, 88, 0.55);
-    --fill: rgba(120, 120, 128, 0.24);
-    --accent: #0a84ff;
-    --chart-2: #5e5ce6;
-    --chart-3: #40c8e0;
-    --chart-4: #ff9f0a;
-    --chart-5: #bf5af2;
-    --chart-6: #30d158;
-    --chart-7: #ff375f;
-    --chart-8: #98989d;
-    --green: #32d74b;
+    --scenery: url("/art/mountains-night.webp");
+    --scenery-sm: url("/art/mountains-night-sm.webp");
+    --scenery-position: 50% 62%;
+    --scenery-fallback: #0b1222;
+    --veil: linear-gradient(180deg, rgba(5, 9, 20, 0.5) 0%, rgba(5, 9, 20, 0.34) 42%, rgba(5, 9, 20, 0.42) 72%, rgba(5, 9, 20, 0.7) 100%);
+    --scene-halo: 0 1px 14px rgba(2, 6, 16, 0.9), 0 0 3px rgba(2, 6, 16, 0.75);
+    --glass: rgba(20, 27, 44, 0.44);
+    --glass-hover: rgba(28, 36, 56, 0.54);
+    --glass-blur: blur(24px) saturate(150%);
+    --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+      0 1px 2px rgba(0, 0, 0, 0.3), 0 24px 52px -22px rgba(0, 0, 0, 0.75);
+    --material: rgba(22, 28, 44, 0.82);
+    --control: rgba(255, 255, 255, 0.1);
+    --control-hover: rgba(255, 255, 255, 0.16);
+    --control-edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 3px rgba(0, 0, 0, 0.3);
+    --glass-solid: #161d2d;
+    --bg: transparent;
+    --surface: rgba(40, 48, 70, 0.5);
+    --raised: rgba(52, 60, 84, 0.94);
+    --label: #f2f5fb;
+    --secondary: rgba(228, 235, 248, 0.72);
+    --tertiary: rgba(228, 235, 248, 0.56);
+    --separator: rgba(255, 255, 255, 0.13);
+    --fill: rgba(255, 255, 255, 0.09);
+    --accent: #3b9bff;
+    --chart-2: #8583ff;
+    --chart-3: #4fd0e6;
+    --chart-4: #ffad33;
+    --chart-5: #cf7bff;
+    --chart-6: #3ddc68;
+    --chart-7: #ff5577;
+    --chart-8: #a3adbd;
+    --green: #3ee05a;
     --green-fill: #30d158;
-  --green-tint: rgba(50, 215, 75, 0.2);
-    --map-link: #48484a;
-    --tint-file: rgba(50, 215, 75, 0.2);
-    --tint-database: rgba(10, 132, 255, 0.22);
-    --tint-combined: rgba(94, 92, 230, 0.3);
-    --orange: #ff9f0a;
-    --red: #ff453a;
-    --glow: radial-gradient(900px 440px at 22% -14%, rgba(43, 140, 255, 0.2), transparent 62%),
-      radial-gradient(820px 420px at 84% -18%, rgba(94, 92, 230, 0.2), transparent 62%), #000;
-    --grid-dot: rgba(255, 255, 255, 0.075);
-    --hero-art: url("/art/hero-dark.webp");
-    --hero-blend: screen;
-    --hero-opacity: 0.85;
-    --material: rgba(30, 30, 32, 0.66);
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.4);
-    --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
-    --backdrop: rgba(0, 0, 0, 0.5);
-    --card-edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.09), 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 12px 32px -16px rgba(0, 0, 0, 0.8);
-    --card-fill: color-mix(in srgb, var(--surface) 72%, transparent);
-    --card-fill-hover: color-mix(in srgb, var(--raised) 70%, transparent);
+    --green-tint: rgba(50, 215, 75, 0.22);
+    --map-link: rgba(228, 235, 248, 0.34);
+    --tint-file: rgba(50, 215, 75, 0.22);
+    --tint-database: rgba(59, 155, 255, 0.24);
+    --tint-combined: rgba(133, 131, 255, 0.3);
+    --orange: #ffad33;
+    --red: #ff5a50;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px -12px rgba(0, 0, 0, 0.6);
+    --shadow-float: 0 24px 64px -12px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.4);
+    --backdrop: rgba(2, 6, 16, 0.5);
   }
 }
 
@@ -152,14 +185,33 @@
   --bad-soft: color-mix(in srgb, var(--red) 14%, transparent);
 }
 
-/* Materials and hairlines */
+/* Materials and hairlines. The material is the denser frost for things that pop over the page. */
 .material {
   background: var(--material);
-  -webkit-backdrop-filter: blur(30px) saturate(180%);
-  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
+  backdrop-filter: blur(36px) saturate(180%);
 }
 .hairline {
   box-shadow: 0 0 0 var(--hairline) var(--separator);
+}
+
+/* The scene behind every view: the photograph, then the veil that keeps text readable over it. Fixed to the
+   window, so the glass slides over a still landscape as the page scrolls. */
+.scenery {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--scenery-fallback);
+  background-image: var(--veil), var(--scenery);
+  background-size: cover;
+  background-position: var(--scenery-position);
+  background-repeat: no-repeat;
+}
+@media (max-width: 899px) {
+  .scenery {
+    background-image: var(--veil), var(--scenery-sm);
+  }
 }
 
 /* In the components layer so a utility class (a size, a colour) can adjust them. */
@@ -176,12 +228,34 @@
   /* A card or section heading in the display face. */
   .t-heading { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.01em; }
 
-  /* The shared raised pane (finding cards, dashboard cards). */
+  /* A pane of frosted glass over the scene: cards, the sidebar, answers, the composer. A shadow utility can
+     replace its edge (a lifted card, a focus ring). */
+  .glass {
+    background: var(--glass);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-edge);
+  }
+  /* The older name for the same pane (finding cards, dashboard cards). */
   .card-surface {
-    background: var(--card-fill);
-    -webkit-backdrop-filter: blur(20px) saturate(160%);
-    backdrop-filter: blur(20px) saturate(160%);
-    box-shadow: var(--card-edge);
+    background: var(--glass);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-edge);
+  }
+  .glass-control {
+    background: var(--control);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
+    box-shadow: var(--control-edge);
+  }
+  /* Text set straight on the photograph: a soft halo in the page's own tone lifts it off busy rock and sky.
+     Panes and filled buttons have their own ground, so the halo stops at their edge. */
+  .on-scene {
+    text-shadow: var(--scene-halo);
+  }
+  .on-scene :is(.glass, .card-surface, .material, .glass-control, .bg-accent, .bg-red, .bg-green, button[class*="bg-"]) {
+    text-shadow: none;
   }
 
   .tabular, .t-display, .t-title, .t-headline, .t-body, .t-callout, .t-caption {
@@ -214,6 +288,18 @@
 @keyframes ui-pop-in {
   from { opacity: 0; transform: scale(0.97); }
   to { opacity: 1; transform: scale(1); }
+}
+
+/* Less transparency, when the system asks: solid panes, and the photograph only shows in the gaps. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .card-surface,
+  .material,
+  .glass-control {
+    background: var(--glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

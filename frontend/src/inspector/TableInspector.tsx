@@ -94,7 +94,7 @@ export function TableInspector({ wid }: { wid: string }) {
             animate={{ x: 0 }}
             exit={reduced ? { opacity: 0, transition: { duration: 0 } } : { x: WIDTH + 24 }}
             transition={transition}
-            className="material hairline shadow-float fixed inset-y-0 right-0 z-30 flex max-w-full flex-col text-label outline-none"
+            className="material fixed inset-y-3 right-3 z-30 flex max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[var(--r-pane)] text-label shadow-[var(--glass-edge),var(--shadow-float)] outline-none"
             style={{ width: WIDTH }}
           >
             <header className="flex items-start gap-3 px-5 pt-4 pb-3">
