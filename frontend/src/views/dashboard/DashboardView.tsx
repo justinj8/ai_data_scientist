@@ -1,11 +1,12 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownRight, ArrowUpRight, ChevronDown, Database, FlaskConical, Pin, RefreshCw, Upload, X } from "lucide-react";
-import { lazy, Suspense, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, ApiError } from "../../api/client";
-import type { Dashboard, DashKpi, PlotlyFigure } from "../../api/types";
+import type { Dashboard, DashAgg, DashBreakdown, DashDistribution, DashFormat, DashKpi, PlotlyFigure } from "../../api/types";
 import { resolveFigure } from "../../components/chartTheme";
 import type { ChartPoint } from "../../components/PlotlyChart";
+import { loadPlotly } from "../../components/chartLibrary";
 import type { ViewProps } from "../../shell/views";
 import { useDataActions } from "../../shell/useDataActions";
 import { useWorkspaceStoreApi } from "../../state/workspaces";
@@ -94,6 +95,11 @@ export default function DashboardView({ wid }: ViewProps) {
     mutationFn: () => api.dashboard(wid, { ...query, reload: true }),
     onSuccess: (d) => qc.setQueryData(key, d),
   });
+  // There is data, so there will be charts: start fetching Plotly (~1.4 MB) now, while the dashboard is
+  // still being built, rather than after the first chart mounts. A failed load is retried by the charts.
+  useEffect(() => {
+    if (withData) loadPlotly().catch(() => {});
+  }, [withData]);
 
   if (schema.isPending) return null;
   if (schema.error) return <Problem title="Couldn't read your data" detail={schema.error.message} onRetry={() => void schema.refetch()} />;
@@ -165,6 +171,19 @@ function Board({
   };
   const n = filterCount(state);
   const measure = measureLabel(d.measure, d.agg);
+  // Figures are memoised on the slice of the response they draw. The Board re-renders on every fetch (the busy
+  // spinner, the faded stale state), and a new figure object makes its chart run a full Plotly redraw; an
+  // unchanged slice keeps the same figure, so only the charts whose data changed redraw. React Query keeps
+  // unchanged parts of a refetched response as the same objects.
+  const { trend, correlation, scatter, pivot, quality, format, agg } = d;
+  const trendFig = useMemo(
+    () => trend && trendFigure(trend, { format, measure: d.measure, agg, from: d.date_from, to: d.date_to }),
+    [trend, format, d.measure, agg, d.date_from, d.date_to],
+  );
+  const correlationFig = useMemo(() => correlation && correlationFigure(correlation), [correlation]);
+  const scatterFig = useMemo(() => scatter && scatterFigure(scatter), [scatter]);
+  const pivotFig = useMemo(() => pivot && pivotFigure(pivot, format), [pivot, format]);
+  const missingFig = useMemo(() => missingFigure(quality), [quality]);
 
   return (
     <div className="pt-[26px]" aria-busy={busy}>
@@ -199,15 +218,15 @@ function Board({
       <div className={`transition-opacity duration-200 ${stale ? "opacity-60" : ""}`}>
         <Kpis kpis={d.kpis} />
 
-        {d.trend && (
+        {d.trend && trendFig && (
           <Card
             title={`${measure} over time`}
             subtitle={`By ${d.trend.grain}${d.trend.split ? `, split by ${human(d.trend.split)}` : ""} · drag across the chart to filter dates`}
-            onPin={() => pin(`${measure} over time`, trendFigure(d.trend!, { format: d.format, measure: d.measure, agg: d.agg, from: d.date_from, to: d.date_to }))}
+            onPin={() => pin(`${measure} over time`, trendFig)}
             className="mt-4"
           >
             <PlotlyChart
-              figure={trendFigure(d.trend, { format: d.format, measure: d.measure, agg: d.agg, from: d.date_from, to: d.date_to })}
+              figure={trendFig}
               height={300}
               onSelectX={(r) => r && update((s) => setRange(s, r))}
             />
@@ -216,77 +235,44 @@ function Board({
 
         {d.breakdowns.length > 0 && (
           <Section title="Breakdowns" hint="Click a bar to filter everything by it">
-            {d.breakdowns.map((b) => {
-              const t = `${measure} by ${human(b.column)}`;
-              const fig = breakdownFigure(b, d.format, d.agg);
-              return (
-                <Card
-                  key={b.column}
-                  title={t}
-                  subtitle={b.levels > b.bars.length ? `${b.timeline ? "Latest" : "Top"} ${b.bars.length} of ${b.levels}` : `${b.levels} ${b.levels === 1 ? "value" : "values"}`}
-                  onPin={() => pin(t, fig)}
-                  active={b.selected.length > 0}
-                >
-                  {b.bars.length ? (
-                    <PlotlyChart figure={fig} height={barHeight(b.bars.length + (b.other != null ? 1 : 0))} onPointClick={onBar(b.column)} />
-                  ) : (
-                    <Empty>No rows match the other filters.</Empty>
-                  )}
-                </Card>
-              );
-            })}
+            {d.breakdowns.map((b) => (
+              <BreakdownCard key={b.column} b={b} format={d.format} agg={d.agg} measure={measure} pin={pin} onBar={onBar(b.column)} />
+            ))}
           </Section>
         )}
 
         {d.distributions.length > 0 && (
           <Section title="Distributions" hint="Dotted line: median">
-            {d.distributions.map((dist, i) => {
-              const t = `Distribution of ${human(dist.column)}`;
-              const fig = histogramFigure(dist, i);
-              return (
-                <Card key={dist.column} title={capitalize(human(dist.column))} subtitle={`${dist.count.toLocaleString("en-US")} values`} onPin={() => pin(t, fig)}>
-                  <PlotlyChart figure={fig} height={200} />
-                  <Stats
-                    items={[
-                      ["Median", formatValue(dist.stats.median, dist.format)],
-                      ["Mean", formatValue(dist.stats.mean, dist.format)],
-                      ["Middle half", `${formatValue(dist.stats.p25, dist.format)} – ${formatValue(dist.stats.p75, dist.format)}`],
-                      ["Range", `${formatValue(dist.stats.min, dist.format)} – ${formatValue(dist.stats.max, dist.format)}`],
-                    ]}
-                  />
-                  {dist.clipped > 0 && (
-                    <p className="t-caption mt-1 text-tertiary">{dist.clipped.toLocaleString("en-US")} extreme values sit outside the chart.</p>
-                  )}
-                </Card>
-              );
-            })}
+            {d.distributions.map((dist, i) => (
+              <DistributionCard key={dist.column} dist={dist} index={i} pin={pin} />
+            ))}
           </Section>
         )}
 
         {(d.correlation || d.scatter) && (
           <Section title="Relationships">
-            {d.correlation && (
+            {d.correlation && correlationFig && (
               <Card
                 title="How the numbers move together"
                 subtitle="Correlation: 1 rises together, −1 opposite, 0 unrelated"
-                onPin={() => pin("Correlation matrix", correlationFigure(d.correlation!))}
+                onPin={() => pin("Correlation matrix", correlationFig)}
               >
-                <PlotlyChart figure={correlationFigure(d.correlation)} height={Math.max(220, 34 * d.correlation.columns.length + 70)} />
+                <PlotlyChart figure={correlationFig} height={Math.max(220, 34 * d.correlation.columns.length + 70)} />
               </Card>
             )}
-            {d.scatter && (
+            {d.scatter && scatterFig && (
               <Card
                 title={`${capitalize(human(d.scatter.y))} vs ${human(d.scatter.x)}`}
                 subtitle={`Strongest pair · r = ${d.scatter.r?.toFixed(2) ?? "—"}${d.scatter.n > d.scatter.points.length ? ` · ${d.scatter.points.length.toLocaleString("en-US")} of ${d.scatter.n.toLocaleString("en-US")} points` : ""}`}
-                onPin={() => pin(`${human(d.scatter!.y)} vs ${human(d.scatter!.x)}`, scatterFigure(d.scatter!))}
+                onPin={() => pin(`${human(d.scatter!.y)} vs ${human(d.scatter!.x)}`, scatterFig)}
               >
-                <PlotlyChart figure={scatterFigure(d.scatter)} height={Math.max(220, 34 * (d.correlation?.columns.length ?? 4) + 70)} />
+                <PlotlyChart figure={scatterFig} height={Math.max(220, 34 * (d.correlation?.columns.length ?? 4) + 70)} />
               </Card>
             )}
           </Section>
         )}
 
-        {d.pivot && (
+        {d.pivot && pivotFig && (
           <Card
             title={
               d.pivot.kind === "calendar"
@@ -294,10 +280,10 @@ function Board({
                 : `${measure} by ${human(d.pivot.rows_label)} and ${human(d.pivot.cols_label)}`
             }
             subtitle={d.pivot.kind === "calendar" ? "When it happens" : "Where it concentrates"}
-            onPin={() => pin(`${measure} heatmap`, pivotFigure(d.pivot!, d.format))}
+            onPin={() => pin(`${measure} heatmap`, pivotFig)}
             className="mt-4"
           >
-            <PlotlyChart figure={pivotFigure(d.pivot, d.format)} height={Math.max(200, 36 * d.pivot.rows.length + 50)} />
+            <PlotlyChart figure={pivotFig} height={Math.max(200, 36 * d.pivot.rows.length + 50)} />
           </Card>
         )}
 
@@ -307,7 +293,7 @@ function Board({
           </Card>
           <Card title="Missing values" subtitle={d.quality.missing.length ? "Share of rows with no value" : "Every column is filled in"}>
             {d.quality.missing.length ? (
-              <PlotlyChart figure={missingFigure(d.quality)} height={barHeight(d.quality.missing.length)} />
+              <PlotlyChart figure={missingFig} height={barHeight(d.quality.missing.length)} />
             ) : (
               <Empty>No missing values.</Empty>
             )}
@@ -315,6 +301,65 @@ function Board({
         </Section>
       </div>
     </div>
+  );
+}
+
+type Pin = (title: string, figure: PlotlyFigure) => void;
+
+function BreakdownCard({
+  b,
+  format,
+  agg,
+  measure,
+  pin,
+  onBar,
+}: {
+  b: DashBreakdown;
+  format: DashFormat;
+  agg: DashAgg;
+  measure: string;
+  pin: Pin;
+  onBar: (p: ChartPoint) => void;
+}) {
+  const t = `${measure} by ${human(b.column)}`;
+  const fig = useMemo(() => breakdownFigure(b, format, agg), [b, format, agg]);
+  return (
+    <Card
+      title={t}
+      subtitle={b.levels > b.bars.length ? `${b.timeline ? "Latest" : "Top"} ${b.bars.length} of ${b.levels}` : `${b.levels} ${b.levels === 1 ? "value" : "values"}`}
+      onPin={() => pin(t, fig)}
+      active={b.selected.length > 0}
+    >
+      {b.bars.length ? (
+        <PlotlyChart figure={fig} height={barHeight(b.bars.length + (b.other != null ? 1 : 0))} onPointClick={onBar} />
+      ) : (
+        <Empty>No rows match the other filters.</Empty>
+      )}
+    </Card>
+  );
+}
+
+function DistributionCard({ dist, index, pin }: { dist: DashDistribution; index: number; pin: Pin }) {
+  const fig = useMemo(() => histogramFigure(dist, index), [dist, index]);
+  return (
+    <Card
+      title={capitalize(human(dist.column))}
+      subtitle={`${dist.count.toLocaleString("en-US")} values`}
+      onPin={() => pin(`Distribution of ${human(dist.column)}`, fig)}
+    >
+      <PlotlyChart figure={fig} height={200} />
+      <Stats
+        items={[
+          ["Median", formatValue(dist.stats.median, dist.format)],
+          ["Mean", formatValue(dist.stats.mean, dist.format)],
+          ["Middle half", `${formatValue(dist.stats.p25, dist.format)} – ${formatValue(dist.stats.p75, dist.format)}`],
+          ["Range", `${formatValue(dist.stats.min, dist.format)} – ${formatValue(dist.stats.max, dist.format)}`],
+        ]}
+      />
+      {dist.clipped > 0 && (
+        <p className="t-caption mt-1 text-tertiary">{dist.clipped.toLocaleString("en-US")} extreme values sit outside the chart.</p>
+      )}
+    </Card>
   );
 }
 

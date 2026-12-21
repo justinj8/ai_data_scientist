@@ -6,23 +6,64 @@ import { useReducedMotionSafe } from "../ui/motion";
 import { Shimmer } from "../ui/Shimmer";
 import { layer, styleLayout, styleTraces } from "./chartStyle";
 import { colorway, cssVar, recolor } from "./chartTheme";
+import { loadPlotly, type PlotlyApi } from "./chartLibrary";
 
 const UI_FONT = "-apple-system, BlinkMacSystemFont, SF Pro Text, Inter, sans-serif";
 const DISPLAY_FONT = "Instrument Sans Variable, -apple-system, BlinkMacSystemFont, sans-serif";
 const TRANSITION_MS = 450;
 
-type PlotlyApi = (typeof import("plotly.js-dist-min"))["default"];
+/** Charts draw one at a time: each Plotly draw blocks the main thread for tens of milliseconds, so a page of
+ * charts drawn at once freezes scrolling and input for most of a second. After each draw the queue waits for
+ * the next frame (and the task after it) so the browser can paint and handle input in between. */
+const drawQueue: (() => Promise<void>)[] = [];
+let draining = false;
 
-let plotly: Promise<PlotlyApi> | undefined;
-
-/** Plotly is ~4 MB, so it loads on the first chart and is shared by every chart (and the PNG export) after. */
-function loadPlotly(): Promise<PlotlyApi> {
-  plotly ??= import("plotly.js-dist-min").then((m) => m.default).catch((e) => {
-    plotly = undefined; // let the next chart retry after a failed load
-    throw e;
+function nextTurn(): Promise<void> {
+  return new Promise((resolve) => {
+    const later = () => setTimeout(resolve, 0);
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(later);
+    else later();
   });
-  return plotly;
 }
+
+async function drain() {
+  if (draining) return;
+  draining = true;
+  try {
+    while (drawQueue.length) {
+      try {
+        await drawQueue.shift()!();
+      } catch {
+        // A draw reports its own failure; the charts after it still draw.
+      }
+      await nextTurn();
+    }
+  } finally {
+    draining = false;
+  }
+}
+
+/** Queues a draw and returns a function that takes it back out if it hasn't started yet. */
+function queueDraw(draw: () => Promise<void>): () => void {
+  drawQueue.push(draw);
+  void drain();
+  return () => {
+    const i = drawQueue.indexOf(draw);
+    if (i >= 0) drawQueue.splice(i, 1);
+  };
+}
+
+/** The nearest scrolling ancestor. The app scrolls inside a pane, not the window, and an observer rooted at the
+ * viewport can't see past that pane's edge, so the look-ahead margin has to be measured from the pane. */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(p).overflowY)) return p;
+  }
+  return null;
+}
+
+/** How far outside the scroll area a chart starts drawing, so it is usually ready by the time it scrolls in. */
+const LOOKAHEAD = "300px";
 
 /** The clicked point: its x and y, and the trace's customdata for that point when it has one. */
 export type ChartPoint = { x: unknown; y: unknown; customdata?: unknown; curveNumber: number };
@@ -62,6 +103,25 @@ export function PlotlyChart({
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [theme, setTheme] = useState(0); // bumped on a light/dark switch to redraw in the new colors
+  // A chart draws only once it is near the scroll area: a dashboard of a dozen charts then draws the few on
+  // screen first instead of all of them at once. Without IntersectionObserver (old browsers, tests) every
+  // chart counts as visible.
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
+
+  useEffect(() => {
+    const el = ref.current;
+    if (visible || !el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        observer.disconnect(); // once drawn, a chart stays drawn
+        setVisible(true);
+      },
+      { root: scrollParent(el), rootMargin: LOOKAHEAD },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visible, failed]); // after a failed load, Retry renders a new plot div to watch
 
   // Load Plotly once per mount (or retry), follow the theme, and free the chart on unmount. Drawing is a
   // separate effect, so a new figure updates the chart in place and can animate from the old one.
@@ -103,79 +163,83 @@ export function PlotlyChart({
   useEffect(() => {
     const el = ref.current;
     const plot = api.current;
-    if (!el || !plot || !ready || failed) return;
-    const secondary = cssVar("--secondary");
-    const grid = cssVar("--separator");
-    const colors = colorway();
-    const muted = cssVar("--tertiary") || secondary;
-    const data = styleTraces(recolor(figure.data, colors) as unknown[], cssVar("--raised") || "#fff", colors);
-    const styled = styleLayout(data, { grid, muted });
-    // Only a chart that is already on screen animates: the first draw appears at once. Plotly can't transition
-    // a gradient fill (it throws mid-draw and the chart is lost), so charts with one update in place instead.
-    const drawn = ((el as GraphDiv & { data?: unknown[] }).data?.length ?? 0) > 0;
-    const gradient = data.some((t) => typeof t === "object" && t !== null && "fillgradient" in t);
-    const layout = {
-      bargap: styled.bargap,
-      ...(styled.hovermode ? { hovermode: styled.hovermode } : {}),
-      ...(figure.layout ?? {}),
-      template: undefined,
-      height,
-      autosize: true,
-      paper_bgcolor: "rgba(0,0,0,0)",
-      plot_bgcolor: "rgba(0,0,0,0)",
-      font: { family: UI_FONT, size: 12, color: secondary },
-      // Hover cards match the app's raised panes rather than Plotly's coloured boxes.
-      hoverlabel: {
-        bgcolor: cssVar("--raised"),
-        bordercolor: grid,
-        font: { family: UI_FONT, size: 12, color: cssVar("--label") },
-        ...((figure.layout?.hoverlabel as object) ?? {}),
-      },
-      colorway: colors,
-      margin: { l: 48, r: 12, t: figure.layout?.title ? 40 : 16, b: 36, ...((figure.layout?.margin as object) ?? {}) },
-      // automargin grows the margins to fit tick and axis labels, so category names are never clipped.
-      xaxis: { ...layer(styled.xaxis as Record<string, unknown>, figure.layout?.xaxis), automargin: true },
-      yaxis: { ...layer(styled.yaxis as Record<string, unknown>, figure.layout?.yaxis), automargin: true },
-      legend: {
-        orientation: "h",
-        x: 0,
-        y: 1.02,
-        yanchor: "bottom",
-        font: { size: 11, color: secondary },
-        itemsizing: "constant",
-        ...((figure.layout?.legend as object) ?? {}),
-      },
-      title: figure.layout?.title
-        ? { ...(figure.layout.title as object), font: { family: DISPLAY_FONT, size: 14, color: cssVar("--label") }, x: 0, xanchor: "left" }
-        : undefined,
-      transition: animate && drawn && !reduced && !gradient ? { duration: TRANSITION_MS, easing: "cubic-in-out" } : undefined,
+    if (!el || !plot || !ready || failed || !visible) return;
+    // Styling reads the theme when the draw runs, not when it was queued.
+    const draw = (): Promise<void> => {
+      const secondary = cssVar("--secondary");
+      const grid = cssVar("--separator");
+      const colors = colorway();
+      const muted = cssVar("--tertiary") || secondary;
+      const data = styleTraces(recolor(figure.data, colors) as unknown[], cssVar("--raised") || "#fff", colors);
+      const styled = styleLayout(data, { grid, muted });
+      // Only a chart that is already on screen animates: the first draw appears at once. Plotly can't transition
+      // a gradient fill (it throws mid-draw and the chart is lost), so charts with one update in place instead.
+      const drawn = ((el as GraphDiv & { data?: unknown[] }).data?.length ?? 0) > 0;
+      const gradient = data.some((t) => typeof t === "object" && t !== null && "fillgradient" in t);
+      const layout = {
+        bargap: styled.bargap,
+        ...(styled.hovermode ? { hovermode: styled.hovermode } : {}),
+        ...(figure.layout ?? {}),
+        template: undefined,
+        height,
+        autosize: true,
+        paper_bgcolor: "rgba(0,0,0,0)",
+        plot_bgcolor: "rgba(0,0,0,0)",
+        font: { family: UI_FONT, size: 12, color: secondary },
+        // Hover cards match the app's raised panes rather than Plotly's coloured boxes.
+        hoverlabel: {
+          bgcolor: cssVar("--raised"),
+          bordercolor: grid,
+          font: { family: UI_FONT, size: 12, color: cssVar("--label") },
+          ...((figure.layout?.hoverlabel as object) ?? {}),
+        },
+        colorway: colors,
+        margin: { l: 48, r: 12, t: figure.layout?.title ? 40 : 16, b: 36, ...((figure.layout?.margin as object) ?? {}) },
+        // automargin grows the margins to fit tick and axis labels, so category names are never clipped.
+        xaxis: { ...layer(styled.xaxis as Record<string, unknown>, figure.layout?.xaxis), automargin: true },
+        yaxis: { ...layer(styled.yaxis as Record<string, unknown>, figure.layout?.yaxis), automargin: true },
+        legend: {
+          orientation: "h",
+          x: 0,
+          y: 1.02,
+          yanchor: "bottom",
+          font: { size: 11, color: secondary },
+          itemsizing: "constant",
+          ...((figure.layout?.legend as object) ?? {}),
+        },
+        title: figure.layout?.title
+          ? { ...(figure.layout.title as object), font: { family: DISPLAY_FONT, size: 14, color: cssVar("--label") }, x: 0, xanchor: "left" }
+          : undefined,
+        transition: animate && drawn && !reduced && !gradient ? { duration: TRANSITION_MS, easing: "cubic-in-out" } : undefined,
+      };
+      return Promise.resolve(
+        plot.react(el, data as PlotlyTypes.Data[], recolor(layout, colors) as Partial<PlotlyTypes.Layout>, {
+          responsive: true,
+          displaylogo: false,
+          displayModeBar: false,
+        }),
+      )
+        .then(() => {
+          const gd = el as GraphDiv;
+          if (typeof gd.on !== "function") return;
+          for (const ev of ["plotly_click", "plotly_selected", "plotly_deselect"]) gd.removeAllListeners?.(ev);
+          gd.on("plotly_click", (e) => {
+            const p = (e as { points?: ChartPoint[] }).points?.[0];
+            if (p) handlers.current.onPointClick?.(p);
+          });
+          gd.on("plotly_selected", (e) => {
+            const x = (e as { range?: { x?: [unknown, unknown] } } | undefined)?.range?.x;
+            if (x) handlers.current.onSelectX?.([String(x[0]), String(x[1])]);
+          });
+          gd.on("plotly_deselect", () => handlers.current.onSelectX?.(null));
+        })
+        .catch((error: unknown) => {
+          console.error("Couldn't draw the chart", error);
+          setFailed(true);
+        });
     };
-    Promise.resolve(
-      plot.react(el, data as PlotlyTypes.Data[], recolor(layout, colors) as Partial<PlotlyTypes.Layout>, {
-        responsive: true,
-        displaylogo: false,
-        displayModeBar: false,
-      }),
-    )
-      .then(() => {
-        const gd = el as GraphDiv;
-        if (typeof gd.on !== "function") return;
-        for (const ev of ["plotly_click", "plotly_selected", "plotly_deselect"]) gd.removeAllListeners?.(ev);
-        gd.on("plotly_click", (e) => {
-          const p = (e as { points?: ChartPoint[] }).points?.[0];
-          if (p) handlers.current.onPointClick?.(p);
-        });
-        gd.on("plotly_selected", (e) => {
-          const x = (e as { range?: { x?: [unknown, unknown] } } | undefined)?.range?.x;
-          if (x) handlers.current.onSelectX?.([String(x[0]), String(x[1])]);
-        });
-        gd.on("plotly_deselect", () => handlers.current.onSelectX?.(null));
-      })
-      .catch((error: unknown) => {
-        console.error("Couldn't draw the chart", error);
-        setFailed(true);
-      });
-  }, [figure, height, ready, failed, theme, animate, reduced]);
+    return queueDraw(draw);
+  }, [figure, height, ready, failed, theme, animate, reduced, visible]);
 
   if (failed) {
     return (
@@ -197,12 +261,14 @@ export function PlotlyChart({
 
   return (
     <>
-      {!ready && <Shimmer className="w-full rounded-none" style={{ height }} />}
+      {/* The shimmer is only for a chart on screen that is waiting for Plotly. Off screen, the empty plot div
+          holds the chart's height instead: a dozen animated shimmers cost frames while scrolling. */}
+      {visible && !ready && <Shimmer className="w-full rounded-none" style={{ height }} />}
       <div
         ref={ref}
         // Clickable charts show a pointer over the plot area instead of Plotly's crosshair.
         className={`w-full ${clickable ? "[&_.nsewdrag]:!cursor-pointer" : ""}`}
-        style={{ minHeight: ready ? height : 0 }}
+        style={{ minHeight: ready || !visible ? height : 0 }}
       />
     </>
   );

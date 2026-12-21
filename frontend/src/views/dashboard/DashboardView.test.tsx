@@ -21,6 +21,10 @@ vi.mock("../../api/client", async () => {
   };
 });
 
+// Every figure handed to a chart, in render order: a chart redraws whenever its figure is a new object.
+const charts = vi.hoisted(() => ({ figures: [] as unknown[] }));
+vi.mock("../../components/chartLibrary", () => ({ loadPlotly: vi.fn(() => Promise.resolve({})) }));
+
 // The chart stub exposes its handlers as buttons, so a test can "click a bar" or "drag across the trend".
 vi.mock("../../components/PlotlyChart", () => ({
   PlotlyChart: ({
@@ -32,6 +36,7 @@ vi.mock("../../components/PlotlyChart", () => ({
     onPointClick?: (p: ChartPoint) => void;
     onSelectX?: (r: [string, string] | null) => void;
   }) => {
+    charts.figures.push(figure);
     const trace = figure.data[0] as { y?: unknown[]; customdata?: unknown[] };
     return (
       <div data-testid="chart">
@@ -54,6 +59,7 @@ vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
 
 import { toast } from "sonner";
 import { api, ApiError } from "../../api/client";
+import { loadPlotly } from "../../components/chartLibrary";
 import DashboardView from "./DashboardView";
 const mocked = vi.mocked(api);
 
@@ -122,7 +128,10 @@ beforeEach(() => {
   mocked.listDatasets.mockResolvedValue({ datasets: [] });
   mocked.dashboard.mockImplementation(async (_wid, q) => dash({ filters: q.filters ?? [], date_from: q.date_from ?? null }));
 });
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  charts.figures.length = 0;
+});
 
 let n = 0;
 function renderView() {
@@ -217,4 +226,25 @@ test("a table that's gone offers the main table", async () => {
   expect(await screen.findByRole("heading", { name: "That view isn't available any more" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show the main table" }));
   expect(await screen.findByRole("heading", { level: 1, name: "orders" })).toBeInTheDocument();
+});
+
+test("Plotly starts loading as soon as there is data, before the dashboard arrives", async () => {
+  mocked.dashboard.mockReturnValue(new Promise(() => {})); // never answers
+  renderView();
+  await waitFor(() => expect(loadPlotly).toHaveBeenCalled());
+  expect(screen.queryByTestId("chart")).toBeNull();
+});
+
+test("a refetch with the same data hands every chart the same figure, so none redraws", async () => {
+  renderView();
+  await screen.findByRole("heading", { level: 1, name: "orders" });
+  await waitFor(() => expect(screen.getAllByTestId("chart")).toHaveLength(5));
+  const before = new Set(charts.figures);
+  charts.figures.length = 0;
+
+  await user.click(screen.getByRole("button", { name: "Reload the data" }));
+  await waitFor(() => expect(mocked.dashboard).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Reload the data" })).toBeEnabled());
+  expect(charts.figures.length).toBeGreaterThan(0); // the board did re-render
+  expect(charts.figures.every((f) => before.has(f))).toBe(true);
 });
