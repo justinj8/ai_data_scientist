@@ -16,7 +16,6 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 from scipy import stats
-from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.oneway import anova_oneway
 
 SHAPIRO_MAX_N = 5000
@@ -60,6 +59,21 @@ class StatTestResult(BaseModel):
     assumptions: list[AssumptionCheck] = []
     warnings: list[str] = []
     interpretation: str = ""
+
+
+def holm_adjust(p_values) -> np.ndarray:
+    """Holm-Bonferroni adjusted p-values, in the input order (the same numbers as statsmodels'
+    ``multipletests(method="holm")``). Computed here because that function forces a full garbage collection on every
+    call, which holds the GIL and stalls the server for every other request while it runs."""
+    p = np.asarray(p_values, dtype=float)
+    m = p.size
+    if m == 0:
+        return p
+    order = np.argsort(p)
+    stepped = np.maximum.accumulate(np.minimum((m - np.arange(m)) * p[order], 1.0))
+    out = np.empty(m)
+    out[order] = stepped
+    return out
 
 
 def _fmt_p(p: float) -> str:
@@ -182,7 +196,7 @@ def compare_groups(df: pd.DataFrame, value: str, group: str, alpha: float = 0.05
         a, b = groups[ka], groups[kb]
         pp = stats.ttest_ind(a, b, equal_var=False).pvalue if normal else stats.mannwhitneyu(a, b).pvalue
         raw.append(float(pp))
-    adjusted = multipletests(raw, method="holm")[1] if raw else []
+    adjusted = holm_adjust(raw)
     posthoc = [
         PairwiseResult(a=ka, b=kb, p_value=pr, p_adjusted=float(pa), mean_diff=float(groups[ka].mean() - groups[kb].mean()))
         for (ka, kb), pr, pa in zip(pairs, raw, adjusted, strict=True)

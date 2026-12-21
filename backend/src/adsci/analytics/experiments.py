@@ -14,10 +14,9 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 from scipy import stats
-from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.proportion import proportion_confint
 
-from adsci.analytics.stats import _fmt_p, _welch_ci
+from adsci.analytics.stats import _fmt_p, _welch_ci, holm_adjust
 
 MIN_VARIANTS, MAX_VARIANTS = 2, 4
 SRM_ALPHA = 0.001
@@ -128,7 +127,7 @@ def ab_test(
         ))
 
     if len(rows) > 1:
-        adj = multipletests(raw_p, method="holm")[1]
+        adj = holm_adjust(raw_p)
         for r, pa in zip(rows, adj, strict=True):
             r.p_adjusted = float(pa)
             r.significant = bool(pa < alpha)

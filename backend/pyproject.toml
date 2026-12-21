@@ -29,6 +29,7 @@ dependencies = [
     "scipy>=1.13",
     "statsmodels>=0.14",
     "scikit-learn>=1.5",
+    "threadpoolctl>=3.1",  # caps native threads for background model fits (already a scikit-learn dependency)
     "plotly>=5.22",
     "anthropic>=0.40",
     "openai>=1.50",

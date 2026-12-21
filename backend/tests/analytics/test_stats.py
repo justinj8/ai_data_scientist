@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from adsci.analytics.stats import association_test, compare_groups
+from adsci.analytics.stats import association_test, compare_groups, holm_adjust
 
 CAUSAL = ("causes", "caused", "drives", "driven by", "leads to", "results in", "because of")
 
@@ -76,3 +76,18 @@ def test_too_many_groups_is_refused_with_guidance():
     df = pd.DataFrame({"g": [f"id{i}" for i in range(400)] * 3, "v": np.arange(1200, dtype=float)})
     with pytest.raises(ValueError, match="too many groups"):
         compare_groups(df, "v", "g")
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_holm_adjust_matches_statsmodels(seed):
+    from statsmodels.stats.multitest import multipletests
+
+    rng = np.random.default_rng(seed)
+    p = rng.uniform(0, 0.2, size=rng.integers(1, 12))
+    if seed % 4 == 0:
+        p[: len(p) // 2] = p[0]  # ties
+    np.testing.assert_allclose(holm_adjust(p), multipletests(p, method="holm")[1], rtol=0, atol=1e-12)
+
+
+def test_holm_adjust_empty():
+    assert holm_adjust([]).size == 0

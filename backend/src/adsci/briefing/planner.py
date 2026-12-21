@@ -31,6 +31,10 @@ log = logging.getLogger(__name__)
 
 GROUP_SAMPLE = 50_000
 DRIVER_SAMPLE = 20_000
+# The briefing runs unasked on every data change, so its driver model gets a lighter evaluation than the train_model
+# tool (5 folds, 10 repeats): enough to rank the models and the features, at about half the cost.
+DRIVER_CV_FOLDS = 3
+DRIVER_PERM_REPEATS = 5
 MAX_GROUP_FINDINGS = 2
 # A grouping that explains this much of the measure's variance is near-definitional (plan sets spend), not news.
 MAX_GROUP_VARIANCE_EXPLAINED = 0.5
@@ -429,7 +433,8 @@ def _drivers(t: TableFrame, df: pd.DataFrame, r: Roles, skip: set[str]) -> list[
     if len(data) > DRIVER_SAMPLE:
         data = data.sample(DRIVER_SAMPLE, random_state=0)
     features = [c for c in data.columns if c != target and c not in r.ids]
-    rep = train_and_evaluate(data, target, features=features)
+    rep = train_and_evaluate(data, target, features=features, cv_folds=DRIVER_CV_FOLDS,
+                             perm_repeats=DRIVER_PERM_REPEATS)
     best = next(m for m in rep.models if m.name == rep.best_model)
     auc, base_auc = float(best.test.get("roc_auc", 0.5)), float(rep.baseline.get("roc_auc", 0.5))
     if auc < base_auc + 0.02:
@@ -468,7 +473,7 @@ def _drivers(t: TableFrame, df: pd.DataFrame, r: Roles, skip: set[str]) -> list[
         title=f"{rate_pct:.1f}% of {_rows_noun(_name(t))} {_target_verb(target)}.", text=text,
         metrics=metrics, evidence={"importances": [i.model_dump() for i in rep.importances]},
         chart=_chart(fig), importance=0.45 + (auc - 0.5) * 0.6,
-        method=f"{rep.best_model} model with permutation importance",
+        method=f"{rep.best_model} model ({DRIVER_CV_FOLDS}-fold CV, held-out test AUC) with permutation importance",
     )]
 
 
