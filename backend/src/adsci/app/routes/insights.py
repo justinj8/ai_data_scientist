@@ -13,7 +13,6 @@ from sqlglot import exp
 from adsci.app.overview import build_overview
 from adsci.app.public import limits
 from adsci.app.public.visitor import owned_workspace
-from adsci.exports.notebook import build_notebook
 from adsci.exports.report import build_report
 from adsci.tools.base import UIBlock
 
@@ -148,6 +147,9 @@ def questions(request: Request, wid: str) -> dict:
 
 @router.get("/workspaces/{wid}/export/notebook", dependencies=[Depends(owned_workspace)])
 def export_notebook(request: Request, wid: str) -> Response:
+    # Imported here: it pulls in jupyter_client and nbformat, which app startup must not wait for.
+    from adsci.exports.notebook import build_notebook
+
     s = _session(request, wid)
     return Response(build_notebook(s), media_type="application/x-ipynb+json",
                     headers={"Content-Disposition": 'attachment; filename="ai-data-scientist-analysis.ipynb"'})

@@ -12,10 +12,9 @@ import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import httpx2
-import openai
 
 from adsci.llm.base import AccessDenied, AuthError, ProviderError, ProviderUnavailable, RateLimitError
 from adsci.llm.types import (
@@ -32,6 +31,12 @@ from adsci.llm.types import (
     TurnEnd,
     Usage,
 )
+
+if TYPE_CHECKING:
+    import openai
+
+# The ``openai`` SDK takes about half a second to import, so it is imported where a client is built or an
+# error is mapped, never at module level: app startup must not pay for it before the first model call.
 
 ProviderName = Literal["openai", "xai"]
 BASE_URLS = {"openai": "https://api.openai.com/v1", "xai": "https://api.x.ai/v1"}
@@ -101,6 +106,8 @@ class OpenAICompatAdapter:
         self.effort = effort
 
     async def _client(self) -> openai.AsyncOpenAI:
+        import openai
+
         return openai.AsyncOpenAI(
             api_key=await self.token_provider(),
             base_url=self.base_url,
@@ -109,6 +116,8 @@ class OpenAICompatAdapter:
         )
 
     def _map_error(self, e: Exception) -> ProviderError:
+        import openai
+
         msg = getattr(e, "message", None) or str(e)
         who = "OpenAI" if self.provider == "openai" else "xAI"
         plan = _PLAN_NAMES.get(self.billed_to)
@@ -142,6 +151,8 @@ class OpenAICompatAdapter:
     async def stream(
         self, *, model: str, system: str, messages: list[Message], tools: list[ToolSpec], max_tokens: int = 32000
     ) -> AsyncIterator[StreamEvent]:
+        import openai
+
         kwargs: dict = {
             "model": model,
             "instructions": system,
@@ -201,6 +212,8 @@ class OpenAICompatAdapter:
 
     async def _plan_models(self) -> list[ModelInfo]:
         """Plan tokens get a different model-list shape: {"models": [{"slug", "display_name", "visibility"}]}."""
+        import openai
+
         http = self.http_client or httpx2.AsyncClient(timeout=30)
         try:
             r = await http.get(f"{self.base_url}/models",
@@ -219,6 +232,8 @@ class OpenAICompatAdapter:
         return out
 
     async def list_models(self) -> list[ModelInfo]:
+        import openai
+
         if self.billed_to == "chatgpt_plan":
             return await self._plan_models()
         try:
@@ -238,6 +253,8 @@ class OpenAICompatAdapter:
         return out
 
     async def complete_json(self, *, model: str, system: str, prompt: str, schema: dict) -> dict:
+        import openai
+
         try:
             client = await self._client()
             r = await client.responses.create(

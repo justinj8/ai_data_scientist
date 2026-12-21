@@ -9,8 +9,11 @@
   color-scheme: light;
   /* The scene: a daylight range under a blue sky, with a pale mist rising from the bottom so text and charts
      low on the page stay readable. */
-  --scenery: url("/art/mountains-day.webp");
-  --scenery-sm: url("/art/mountains-day-sm.webp");
+  --scenery: url("../assets/art/mountains-day.webp");
+  --scenery-sm: url("../assets/art/mountains-day-sm.webp");
+  /* The photograph already blurred and saturated like the glass (blur(24px) saturate(170%) at a 1440px
+     window), at a quarter size: the cards paint it instead of blurring the page live. */
+  --scenery-blur: url("../assets/art/mountains-day-blur.webp");
   --scenery-position: 50% 42%;
   --scenery-fallback: #c9d6e4;
   --veil: linear-gradient(180deg, rgba(226, 236, 247, 0.26) 0%, rgba(232, 239, 247, 0.08) 34%, rgba(236, 241, 247, 0.36) 68%, rgba(240, 244, 249, 0.78) 100%);
@@ -85,8 +88,9 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   /* The scene: the same kind of range under a night sky, dimmed toward the bottom. */
-  --scenery: url("/art/mountains-night.webp");
-  --scenery-sm: url("/art/mountains-night-sm.webp");
+  --scenery: url("../assets/art/mountains-night.webp");
+  --scenery-sm: url("../assets/art/mountains-night-sm.webp");
+  --scenery-blur: url("../assets/art/mountains-night-blur.webp"); /* blur(24px) saturate(150%) */
   --scenery-position: 50% 62%;
   --scenery-fallback: #0b1222;
   --veil: linear-gradient(180deg, rgba(5, 9, 20, 0.5) 0%, rgba(5, 9, 20, 0.34) 42%, rgba(5, 9, 20, 0.42) 72%, rgba(5, 9, 20, 0.7) 100%);
@@ -149,8 +153,9 @@
     --apollo-land: #050a18;
     --apollo-ridge: #c9d8ff;
     --apollo-shade: 1;
-    --scenery: url("/art/mountains-night.webp");
-    --scenery-sm: url("/art/mountains-night-sm.webp");
+    --scenery: url("../assets/art/mountains-night.webp");
+    --scenery-sm: url("../assets/art/mountains-night-sm.webp");
+    --scenery-blur: url("../assets/art/mountains-night-blur.webp");
     --scenery-position: 50% 62%;
     --scenery-fallback: #0b1222;
     --veil: linear-gradient(180deg, rgba(5, 9, 20, 0.5) 0%, rgba(5, 9, 20, 0.34) 42%, rgba(5, 9, 20, 0.42) 72%, rgba(5, 9, 20, 0.7) 100%);
@@ -257,12 +262,26 @@
     backdrop-filter: var(--glass-blur);
     box-shadow: var(--glass-edge);
   }
-  /* The older name for the same pane (finding cards, dashboard cards). */
+  /* The finding and dashboard cards. They sit straight on the scenery, so rather than blur the page behind them
+     live (a backdrop-filter on a dozen cards costs about half the frame rate while scrolling), each paints the
+     frost itself: the glass tint over the veil over a pre-blurred copy of the photograph, all pinned to the
+     window exactly as .scenery is, so it lines up with the landscape around the card. The small-screen photo
+     has the same shape as the large one, so the one blurred copy lines up at every width. */
   .card-surface {
-    background: var(--glass);
-    -webkit-backdrop-filter: var(--glass-blur);
-    backdrop-filter: var(--glass-blur);
+    background: linear-gradient(var(--glass), var(--glass)), var(--veil), var(--scenery-blur) var(--scenery-fallback);
+    background-attachment: fixed;
+    background-size: cover;
+    background-position: var(--scenery-position);
+    background-repeat: no-repeat;
     box-shadow: var(--glass-edge);
+  }
+  /* Touch devices keep the live blur: iOS ignores background-attachment: fixed, so the copy wouldn't line up. */
+  @media (hover: none) {
+    .card-surface {
+      background: var(--glass);
+      -webkit-backdrop-filter: var(--glass-blur);
+      backdrop-filter: var(--glass-blur);
+    }
   }
   .glass-control {
     background: var(--control);

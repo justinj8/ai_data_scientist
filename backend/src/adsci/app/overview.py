@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pandas as pd
-import plotly.express as px
 
 from adsci.analytics.profile import profile_frame
 from adsci.kernel.plotly_json import figure_to_plain
@@ -15,6 +14,8 @@ PREVIEW_ROWS = 200
 
 
 def build_overview(df: pd.DataFrame) -> dict:
+    import plotly.express as px  # here, not at module level: plotly is slow to import and startup must not wait
+
     p = profile_frame(df)
     missing = float(df.isna().mean().mean() * 100) if len(df) else 0.0
     metrics = [

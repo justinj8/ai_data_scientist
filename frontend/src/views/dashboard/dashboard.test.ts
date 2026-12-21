@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
-import type { DashBreakdown, DashTrend } from "../../api/types";
+import type { DashBreakdown, DashScatter, DashTrend } from "../../api/types";
 import { withAlpha } from "../../components/chartTheme";
-import { breakdownFigure, OTHER_KEY, trendFigure } from "./figures";
+import { breakdownFigure, OTHER_KEY, scatterFigure, trendFigure } from "./figures";
 import { formatDelta, formatPeriod, formatValue, measureLabel } from "./format";
 import { clearFilters, EMPTY_STATE, filterCount, forTable, removeFilter, setRange, toggleValue, toQuery } from "./query";
 
@@ -141,4 +141,10 @@ test("theme colors take an alpha", () => {
   expect(withAlpha("#fff", 0.5)).toBe("rgba(255,255,255,0.5)");
   expect(withAlpha("rgba(120, 120, 128, 0.24)", 0.6)).toBe("rgba(120,120,128,0.6)");
   expect(withAlpha("red", 0.3)).toBe("red");
+});
+
+test("the scatter draws in SVG, not a WebGL canvas inside the glass card", () => {
+  const s: DashScatter = { x: "units", y: "revenue", r: 0.8, slope: 1, intercept: 0, color: null, n: 2, points: [[1, 2, null], [2, 4, null]] };
+  const types = scatterFigure(s).data.map((t) => (t as { type: string }).type);
+  expect(types).toEqual(["scatter", "scatter"]); // the points and the trend line
 });

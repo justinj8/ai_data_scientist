@@ -216,3 +216,93 @@ test("clicks and horizontal selections reach the handlers", async () => {
   expect(onSelectX).toHaveBeenLastCalledWith(null);
   react.mockReset();
 });
+
+/** An IntersectionObserver that only fires when the test says so. */
+function stubObserver() {
+  const live: { cb: IntersectionObserverCallback; options?: IntersectionObserverInit; on: boolean }[] = [];
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      rec;
+      constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        this.rec = { cb, options, on: true };
+        live.push(this.rec);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        this.rec.on = false;
+      }
+      takeRecords() {
+        return [];
+      }
+    },
+  );
+  const scrollIn = () =>
+    act(() => {
+      for (const o of live.filter((x) => x.on)) o.cb([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    });
+  return { live, scrollIn };
+}
+
+/** requestAnimationFrame that only advances when the test says so. */
+function stubFrames() {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+  return () => act(() => frames.splice(0).forEach((f) => f(0)));
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 30));
+
+test("an off-screen chart holds its height and draws only once it nears the scroll area", async () => {
+  const { live, scrollIn } = stubObserver();
+  const { PlotlyChart } = await import("./PlotlyChart");
+  const { container } = render(
+    <div style={{ overflowY: "auto" }}>
+      <PlotlyChart figure={figure} height={260} />
+    </div>,
+  );
+  await waitFor(() => expect(spy).toHaveBeenCalled());
+  await tick();
+  expect(react).not.toHaveBeenCalled();
+  // A plain placeholder of the chart's height, not an animated shimmer.
+  expect(container.querySelector("[aria-hidden='true']")).toBeNull();
+  expect(container.querySelector<HTMLElement>(".w-full")!.style.minHeight).toBe("260px");
+  // The look-ahead is measured from the scrolling pane, not the window.
+  expect(live[0].options).toMatchObject({ root: container.firstElementChild, rootMargin: "300px" });
+
+  scrollIn();
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(1));
+  expect(live.every((o) => !o.on)).toBe(true); // watched once, then let go
+});
+
+test("charts draw one at a time, with a frame between draws", async () => {
+  const flush = stubFrames();
+  const { PlotlyChart } = await import("./PlotlyChart");
+  render(
+    <>
+      <PlotlyChart figure={figure} />
+      <PlotlyChart figure={figure} />
+    </>,
+  );
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(1));
+  await tick();
+  expect(react).toHaveBeenCalledTimes(1);
+  flush();
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(2));
+  expect(react.mock.calls[0][0]).not.toBe(react.mock.calls[1][0]);
+});
+
+test("unmounting a chart takes its queued draw back", async () => {
+  const flush = stubFrames();
+  const { PlotlyChart } = await import("./PlotlyChart");
+  render(<PlotlyChart figure={figure} />);
+  const second = render(<PlotlyChart figure={figure} />);
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(1));
+  second.unmount();
+  flush();
+  await tick();
+  flush();
+  await tick();
+  expect(react).toHaveBeenCalledTimes(1);
+});

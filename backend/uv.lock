@@ -50,6 +50,7 @@ dependencies = [
     { name = "sqlglot" },
     { name = "sse-starlette" },
     { name = "statsmodels" },
+    { name = "threadpoolctl" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -95,6 +96,7 @@ requires-dist = [
     { name = "sqlglot", specifier = ">=25" },
     { name = "sse-starlette", specifier = ">=2.1" },
     { name = "statsmodels", specifier = ">=0.14" },
+    { name = "threadpoolctl", specifier = ">=3.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
 

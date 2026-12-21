@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel
@@ -89,10 +90,38 @@ def _add_usage(total: Usage, u: Usage) -> Usage:
 
 
 class Orchestrator:
-    def __init__(self, registry: ToolRegistry, verifier: Verifier, settings: Settings) -> None:
-        self.registry = registry
+    def __init__(
+        self, registry: ToolRegistry | Callable[[], ToolRegistry], verifier: Verifier, settings: Settings
+    ) -> None:
+        """``registry`` is the tool registry, or a function that builds it on first use.
+
+        Building the default registry imports every tool and with them plotly, scikit-learn and statsmodels, so
+        the app passes the factory: startup does not wait for it, and the first question (or the startup
+        warm-up, whichever comes first) builds it once.
+        """
+        if isinstance(registry, ToolRegistry) or not callable(registry):
+            self._registry: ToolRegistry | None = registry
+            self._registry_factory: Callable[[], ToolRegistry] | None = None
+        else:
+            self._registry = None
+            self._registry_factory = registry
+        self._registry_lock = threading.Lock()
         self.verifier = verifier
         self.settings = settings
+
+    @property
+    def registry(self) -> ToolRegistry:
+        """The tool registry, built on first access (blocking: from async code, use ``load_registry``)."""
+        if self._registry is None:
+            with self._registry_lock:
+                if self._registry is None:
+                    assert self._registry_factory is not None
+                    self._registry = self._registry_factory()
+        return self._registry
+
+    async def load_registry(self) -> ToolRegistry:
+        """The tool registry, built off the event loop if this is its first use."""
+        return self._registry if self._registry is not None else await asyncio.to_thread(lambda: self.registry)
 
     async def run(self, session, question: str, adapter: LLMAdapter, model: ModelInfo) -> AsyncIterator:
         qid = secrets.token_hex(6)
@@ -102,7 +131,7 @@ class Orchestrator:
         run = _Run(messages=history + [Message(role="user", parts=[TextPart(text=question)])])
         run.record = QuestionRecord(id=qid, question=question, model_id=model.id)
         ctx = ToolContext(session=session, settings=self.settings)
-        tools = self.registry.specs()
+        tools = (await self.load_registry()).specs()
         system = await asyncio.to_thread(build_system_prompt, session, tools)  # reads schemas: blocking
         try:
             async for event in self._loop(run, ctx, adapter, model, system, tools, self.settings.max_agent_steps):

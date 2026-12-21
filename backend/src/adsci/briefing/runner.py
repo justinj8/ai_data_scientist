@@ -19,9 +19,9 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
+from threadpoolctl import threadpool_limits
 
 from adsci.briefing.models import Briefing, BriefingStatus, TableFrame
-from adsci.briefing.planner import headline_for, plan_findings
 from adsci.briefing.wording import reword
 from adsci.combine.recipe import dataset_slug
 from adsci.combine.source import COMBINED_SOURCE
@@ -40,6 +40,10 @@ MAX_TABLES = 4
 LOAD_ROWS = 200_000
 REWORD_TIMEOUT_S = 60.0  # a slow or hung provider falls back to templates instead of holding "running"
 MAX_ERROR_CHARS = 300
+# Native threads (OpenMP, BLAS) the briefing's models may use. Planning runs in a worker thread next to the server, on
+# a machine whose few (often shared) CPUs it can't own; with one thread per worker it ran about twice as fast as with
+# the libraries' default of one per core, which oversubscribes the CPUs and makes the threads wait on each other.
+BACKGROUND_THREADS = 1
 
 TableKey = tuple[str, str, int | None]  # (source, table, row count)
 
@@ -114,6 +118,27 @@ def pick_tables(tables: list[TableKey],
 def _readable(e: BaseException) -> str:
     first = (str(e).strip().splitlines() or [type(e).__name__])[0]
     return f"The briefing could not be built: {first}"[:MAX_ERROR_CHARS]
+
+
+def plan_findings(frames: list[TableFrame]):
+    """The planner's ``plan_findings``, imported on first use: it pulls in plotly, sklearn and statsmodels, which
+    would otherwise slow down every server start."""
+    from adsci.briefing.planner import plan_findings as plan
+
+    return plan(frames)
+
+
+def headline_for(findings, labels=None) -> tuple[str, str]:
+    from adsci.briefing.planner import headline_for as headline
+
+    return headline(findings, labels)
+
+
+def _plan_in_background(frames: list[TableFrame]):
+    """Plan in this worker thread with native thread pools capped (the OpenMP cap is per thread, so it must be set
+    here, not on the event loop's thread)."""
+    with threadpool_limits(limits=BACKGROUND_THREADS):
+        return plan_findings(frames)
 
 
 class BriefingRunner:
@@ -287,7 +312,7 @@ class BriefingRunner:
         wid = session.id
         try:
             frames = await asyncio.to_thread(self._load, session, tables)
-            findings = await asyncio.to_thread(plan_findings, frames)
+            findings = await asyncio.to_thread(_plan_in_background, frames)
             headline, subtitle = headline_for(findings, {(f.source, f.table): f.label for f in frames if f.label})
             worded_by, model_id = "template", None
             if findings and not self.settings.public and await asyncio.to_thread(self.store.get_pref, PREF_AI_BRIEFING, True):

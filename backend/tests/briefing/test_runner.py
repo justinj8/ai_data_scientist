@@ -147,3 +147,30 @@ def test_combined_frames_carry_the_dataset_name(combined_ws):
     frames = BriefingRunner(None, None, None)._load(s, runner_mod.list_tables(s))
     assert frames[0].label == "orders + targets" and frames[0].table == "orders_targets"
     assert all(f.label is None for f in frames[1:])
+
+
+def test_planning_caps_native_threads_in_its_worker(monkeypatch):
+    """The briefing's models run with one native thread in the planning worker (the OpenMP cap is per thread, so it
+    has to be set inside the worker), and the cap is lifted afterwards."""
+    import threading
+
+    import sklearn.ensemble  # noqa: F401 - loads scikit-learn's OpenMP runtime
+    from threadpoolctl import threadpool_info
+
+    seen = {}
+    monkeypatch.setattr(runner_mod, "plan_findings", lambda frames: seen.setdefault("pools", threadpool_info()))
+    worker = threading.Thread(target=runner_mod._plan_in_background, args=([],))
+    worker.start()
+    worker.join()
+    assert seen["pools"], "no native thread pool was found to cap"
+    assert {p["num_threads"] for p in seen["pools"]} == {runner_mod.BACKGROUND_THREADS}
+
+
+def test_planner_loads_on_first_briefing_not_at_import():
+    import subprocess
+    import sys
+
+    code = ("import sys, adsci.briefing, adsci.briefing.runner; "
+            "print('adsci.briefing.planner' in sys.modules, 'plotly' in sys.modules)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
+    assert out == ["False", "False"]

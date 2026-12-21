@@ -247,8 +247,10 @@ export function scatterFigure(s: DashScatter): PlotlyFigure {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push([x, y]);
   }
+  // SVG, not WebGL: the backend sends at most 1,500 points, which SVG draws quickly, and a WebGL
+  // canvas inside a blurred glass card costs an extra GPU context and compositing on every scroll frame.
   const data: Record<string, unknown>[] = [...groups.entries()].map(([name, pts], i) => ({
-    type: "scattergl",
+    type: "scatter",
     mode: "markers",
     name: s.color ? name : human(s.y),
     x: pts.map((p) => p[0]),

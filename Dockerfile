@@ -21,6 +21,9 @@ COPY backend/ ./backend/
 RUN cd backend && uv sync --frozen
 
 ENV PATH="/app/backend/.venv/bin:$PATH"
+# UV_COMPILE_BYTECODE covers the installed packages but not the app's own (editable) source, which the app user can't
+# write to: without this it would be recompiled in memory on every start of the app and of every analysis kernel.
+RUN python -m compileall -q backend/src
 COPY sample_data/ ./sample_data/
 RUN python sample_data/generate.py
 

@@ -166,6 +166,8 @@ def fit_best(
     seed: int = 0,
     keep_anyway: frozenset[str] = frozenset(),
     refit_all: bool = False,
+    *,
+    cv_folds: int = 5,
 ) -> FittedModel:
     if target not in df.columns:
         raise ValueError(f"Target column '{target}' not found.")
@@ -205,7 +207,7 @@ def fit_best(
             "linear": LogisticRegression(max_iter=2000),
             "gradient_boosting": HistGradientBoostingClassifier(random_state=seed),
         }
-        cv = StratifiedKFold(5, shuffle=True, random_state=seed)
+        cv = StratifiedKFold(cv_folds, shuffle=True, random_state=seed)
         scoring = (
             {"roc_auc": "roc_auc", "f1": "f1", "accuracy": "accuracy"}
             if binary
@@ -224,7 +226,7 @@ def fit_best(
             "linear": Ridge(alpha=1.0),
             "gradient_boosting": HistGradientBoostingRegressor(random_state=seed),
         }
-        cv = KFold(5, shuffle=True, random_state=seed)
+        cv = KFold(cv_folds, shuffle=True, random_state=seed)
         scoring = {"r2": "r2", "rmse": "neg_root_mean_squared_error", "mae": "neg_mean_absolute_error"}
         primary = "r2"
 
@@ -271,8 +273,13 @@ def train_and_evaluate(
     features: list[str] | None = None,
     task: Task | None = None,
     seed: int = 0,
+    *,
+    cv_folds: int = 5,
+    perm_repeats: int = 10,
 ) -> ModelReport:
-    fm = fit_best(df, target, features, task, seed)
+    """Fit and compare the models. ``cv_folds`` and ``perm_repeats`` default to the full treatment the train_model
+    tool promises; the automatic briefing passes lighter values (it only needs the ranking, and runs unasked)."""
+    fm = fit_best(df, target, features, task, seed, cv_folds=cv_folds)
     d = fm.detail
     best, baseline, primary, warns = d["best"], d["baseline"], d["primary"], d["warns"]
     used, X_te, y_te = fm.features, d["X_te"], d["y_te"]
@@ -280,7 +287,7 @@ def train_and_evaluate(
         warns.append("The best model barely beats the baseline; these features carry little predictive signal.")
 
     perm = permutation_importance(
-        d["fitted"][best.name], X_te, y_te, n_repeats=10, random_state=seed, scoring=d["scoring"][primary]
+        d["fitted"][best.name], X_te, y_te, n_repeats=perm_repeats, random_state=seed, scoring=d["scoring"][primary]
     )
     importances = sorted(
         (
