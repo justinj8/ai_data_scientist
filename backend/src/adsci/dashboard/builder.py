@@ -23,7 +23,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from adsci.analytics.measures import is_additive, name_tokens
 from adsci.analytics.profile import semantic_type
-from adsci.briefing.planner import _coerce_dates, _is_id_like
 
 Agg = Literal["sum", "mean", "count"]
 Grain = Literal["day", "week", "month", "quarter", "year"]
@@ -133,6 +132,9 @@ def _labels(s: pd.Series) -> pd.Series:
 
 
 def prepare(df: pd.DataFrame) -> Prepared:
+    # Imported here: the planner pulls in plotly and the model libraries, which app startup must not wait for.
+    from adsci.briefing.planner import _coerce_dates, _is_id_like
+
     df = _coerce_dates(df.reset_index(drop=True))
     df.columns = [str(c) for c in df.columns]
     sem = {c: semantic_type(df[c]) for c in df.columns}

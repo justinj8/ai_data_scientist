@@ -15,7 +15,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy import stats
 
 REGIONS = ["North", "South", "East", "West"]
 CATEGORIES = ["Electronics", "Home", "Apparel", "Beauty", "Sports"]
@@ -148,6 +147,8 @@ def _experiment(rng: np.random.Generator) -> pd.DataFrame:
 
 
 def _ground_truth(orders: pd.DataFrame, customers: pd.DataFrame) -> dict:
+    from scipy import stats  # here, not at module level: the app imports this module at startup
+
     o = orders.assign(order_date=pd.to_datetime(orders["order_date"]))
     year = o["order_date"].dt.year
     rev_by_year = o.groupby(year)["revenue"].sum()

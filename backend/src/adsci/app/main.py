@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib
 import logging
 import mimetypes
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
@@ -47,7 +49,50 @@ from adsci.tools.base import default_registry
 
 REAP_INTERVAL_S = 300
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+# Modules that startup leaves out and the first briefing, question or export needs: plotly, scikit-learn,
+# statsmodels and the provider SDKs, about three seconds of imports on a shared CPU.
+WARM_MODULES = (
+    "adsci.briefing.planner",
+    "adsci.analytics.modeling",
+    "adsci.analytics.stats",
+    "adsci.analytics.experiments",
+    "adsci.analytics.forecasting",
+    "adsci.analytics.anomalies",
+    "adsci.analytics.segmentation",
+    "anthropic",
+    "openai",
+    "adsci.exports.notebook",
+)
+WARM_DELAY_S = 0.2  # let the server bind and answer the request that woke it first
 log = logging.getLogger(__name__)
+
+
+def warm_imports(orchestrator: Orchestrator) -> None:
+    """Import the slow modules and build the tool registry, so the first real request rarely pays for them.
+
+    Runs in a worker thread after startup. A request that needs a module still being imported here waits on
+    Python's per-module import lock rather than importing it a second time. Failures are logged, never raised:
+    the request that needs the module will import it (and report the error) itself.
+    """
+    t0 = time.monotonic()
+    for name in WARM_MODULES:
+        try:
+            importlib.import_module(name)
+        except Exception:  # noqa: BLE001 - warm-up is best-effort
+            log.warning("warm-up: importing %s failed", name, exc_info=True)
+    try:
+        orchestrator.registry  # noqa: B018 - builds the registry, importing every tool
+    except Exception:  # noqa: BLE001
+        log.warning("warm-up: building the tool registry failed", exc_info=True)
+    log.info("warm-up: imports done in %.1fs", time.monotonic() - t0)
+
+
+async def _warm_up(orchestrator: Orchestrator) -> None:
+    await asyncio.sleep(WARM_DELAY_S)
+    try:
+        await asyncio.to_thread(warm_imports, orchestrator)
+    except Exception:  # noqa: BLE001 - never let the warm-up take the app down
+        log.warning("warm-up failed", exc_info=True)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -88,11 +133,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tasks = [asyncio.create_task(reaper())]
         if settings.public:
             tasks.append(asyncio.create_task(sweeper()))
+        if settings.warm_imports:
+            # Cancelling it on shutdown stops the wait, not an import already running in its thread; that one
+            # finishes on its own (the interpreter joins the worker at exit).
+            tasks.append(asyncio.create_task(_warm_up(app.state.orchestrator)))
         try:
             yield
         finally:
             for t in tasks:
                 t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             await app.state.briefings.shutdown()
             await asyncio.to_thread(sessions.close_all)
 
@@ -130,7 +180,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.adapters = AdapterFactory(store)
     app.state.models = ModelRegistry(store, lambda provider: app.state.adapters(provider))
     app.state.briefings = BriefingRunner(settings, app.state.models, workspace_store)
-    app.state.orchestrator = Orchestrator(default_registry(), Verifier(settings), settings)
+    # The factory, not the registry: building it imports every tool, which startup must not wait for.
+    app.state.orchestrator = Orchestrator(default_registry, Verifier(settings), settings)
     app.state.chatgpt = ChatGPTAuth(store, settings)
     app.state.grok = GrokAuth(store, client_id=settings.xai_oauth_client_id)
     app.state.adapters.token_providers["chatgpt_plan"] = lambda cred: app.state.chatgpt.token

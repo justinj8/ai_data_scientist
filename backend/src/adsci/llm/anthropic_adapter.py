@@ -13,8 +13,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from datetime import datetime
-
-import anthropic
+from typing import TYPE_CHECKING
 
 from adsci.llm.base import AccessDenied, AuthError, ProviderError, ProviderUnavailable, RateLimitError
 from adsci.llm.types import (
@@ -30,6 +29,12 @@ from adsci.llm.types import (
     TurnEnd,
     Usage,
 )
+
+if TYPE_CHECKING:
+    import anthropic
+
+# The ``anthropic`` SDK takes about half a second to import, so it is imported where a client is built or an
+# error is mapped, never at module level: app startup must not pay for it before the first model call.
 
 PROVIDER = "anthropic"
 # USD per million tokens (input, output).
@@ -83,6 +88,8 @@ def _cost(model: str, usage) -> float | None:
 
 
 def _map_error(e: Exception) -> ProviderError:
+    import anthropic
+
     msg = getattr(e, "message", None) or str(e)
     if isinstance(e, anthropic.AuthenticationError):
         return AuthError(f"Anthropic rejected the API key: {msg}", PROVIDER)
@@ -109,6 +116,8 @@ class AnthropicAdapter:
         effort: str = "high",
         base_url: str = DEFAULT_BASE_URL,
     ) -> None:
+        import anthropic
+
         # base_url is explicit so an ambient ANTHROPIC_BASE_URL (e.g. a developer proxy) is never used silently.
         self.client = client or anthropic.AsyncAnthropic(api_key=api_key, base_url=base_url, max_retries=2)
         self.effort = effort
@@ -116,6 +125,8 @@ class AnthropicAdapter:
     async def stream(
         self, *, model: str, system: str, messages: list[Message], tools: list[ToolSpec], max_tokens: int = 32000
     ) -> AsyncIterator[StreamEvent]:
+        import anthropic
+
         kwargs: dict = {
             "model": model,
             "max_tokens": max_tokens,
@@ -164,6 +175,8 @@ class AnthropicAdapter:
         )
 
     async def list_models(self) -> list[ModelInfo]:
+        import anthropic
+
         try:
             page = await self.client.models.list(limit=100)
             models = [m async for m in page]
@@ -181,6 +194,8 @@ class AnthropicAdapter:
         ]
 
     async def complete_json(self, *, model: str, system: str, prompt: str, schema: dict) -> dict:
+        import anthropic
+
         try:
             msg = await self.client.messages.create(
                 model=model,
