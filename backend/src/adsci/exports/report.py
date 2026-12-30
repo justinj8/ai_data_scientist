@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 from datetime import UTC, datetime
 
 
@@ -87,7 +88,27 @@ def _md_html(text: str) -> str:
     except ImportError:
         return "\n".join(f"<p>{html.escape(p).replace(chr(10), '<br>')}</p>"
                          for p in text.replace("\r\n", "\n").split("\n\n") if p.strip())
-    return markdown.markdown(html.escape(text), extensions=["tables", "fenced_code"])
+    return _safe_urls(markdown.markdown(html.escape(text), extensions=["tables", "fenced_code"]))
+
+
+_URL_ATTR = re.compile(r'\b(href|src)\s*=\s*"([^"]*)"', re.IGNORECASE)
+_SAFE_SCHEMES = ("http:", "https:", "mailto:")
+
+
+def _safe_urls(fragment: str) -> str:
+    """Neutralize link and image URLs that could run code (``javascript:``, ``data:``, ``vbscript:``...).
+
+    Escaping the text first stops raw HTML, but Markdown still turns ``[x](javascript:...)`` into a live link,
+    and answer text can carry values copied from the analysed data. Only web and mail links, and links without
+    a scheme (relative paths, ``#anchors``), are kept.
+    """
+    def fix(m: re.Match) -> str:
+        url = "".join(ch for ch in html.unescape(m.group(2)) if ch.isprintable() and not ch.isspace()).lower()
+        scheme = url.split("/", 1)[0]
+        ok = ":" not in scheme or url.startswith(_SAFE_SCHEMES)
+        return m.group(0) if ok else f'{m.group(1)}="#"'
+
+    return _URL_ATTR.sub(fix, fragment)
 
 
 def _table_html(columns: list, rows: list, total: int, limit: int = 20) -> str:

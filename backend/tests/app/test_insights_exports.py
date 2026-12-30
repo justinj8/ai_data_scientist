@@ -159,3 +159,13 @@ def test_report_table_cells_cannot_break_the_table():
 
     md = _table_md(["a|b", "c"], [["x|y", "line1\nline2"]], 1)
     assert md.splitlines()[2] == r"| x\|y | line1<br>line2 |"
+
+
+def test_html_report_neutralizes_script_links():
+    from adsci.exports.report import _safe_urls
+
+    out = _safe_urls('<a href="javascript:alert(1)">x</a><a href="JaVa&#x09;script:alert(1)">y</a>'
+                     '<img src="data:text/html;base64,AAAA"><a href="https://ok.example/a:b">ok</a>'
+                     '<a href="#top">t</a><a href="mailto:a@b.c">m</a>')
+    assert 'javascript' not in out.lower() and "data:" not in out
+    assert 'href="https://ok.example/a:b"' in out and 'href="#top"' in out and 'href="mailto:a@b.c"' in out
