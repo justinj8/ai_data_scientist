@@ -202,24 +202,29 @@ def test_integral_float_keys_match_integer_text_when_normalized(svc, tmp_path, s
 def test_col_types_come_from_one_catalog(svc, monkeypatch):  # carry (d)
     mgr = svc.snapshots
     seen: list[tuple[str, dict | None]] = []
-    real_ensure, real_refresh = mgr.ensure, mgr.refresh
+    real_ensure, real_refresh, real_pull = mgr.ensure, mgr.refresh, mgr.pull
 
     def ensure(source_name, src, inp, *, preview, col_types=None):
         seen.append(("ensure", col_types))
         return real_ensure(source_name, src, inp, preview=preview, col_types=col_types)
 
-    def refresh(key, src, inp, *, col_types=None):
+    def refresh(key, src, inp, *, col_types=None, pulled=None):
         seen.append(("refresh", col_types))
-        return real_refresh(key, src, inp, col_types=col_types)
+        return real_refresh(key, src, inp, col_types=col_types, pulled=pulled)
+
+    def pull(src, inp, col_types=None):
+        seen.append(("pull", col_types))
+        return real_pull(src, inp, col_types)
 
     monkeypatch.setattr(mgr, "ensure", ensure)
     monkeypatch.setattr(mgr, "refresh", refresh)
+    monkeypatch.setattr(mgr, "pull", pull)
     d = svc.create(R(RECIPE_STACK_2025_SHEET_AND_2024_DB))
     svc.refresh(d.id)
     expected = svc.catalog().columns(R(RECIPE_STACK_2025_SHEET_AND_2024_DB).inputs[1].ref)
     assert expected["order_date"] == "date"  # SQLite declares TEXT; the catalog reads the ISO values as dates
     assert seen and all(types == expected for _, types in seen)
-    assert {kind for kind, _ in seen} == {"ensure", "refresh"}
+    assert {kind for kind, _ in seen} == {"ensure", "pull", "refresh"}
 
 
 def test_snapshot_manager_lives_with_the_files_source(svc, session):  # carry (e)
@@ -611,3 +616,36 @@ def test_a_slow_database_pull_does_not_hold_up_the_workspace(svc, monkeypatch):
     assert out["slow"].row_count > 0
     svc.create(R(RECIPE_ORDERS_JOIN_CUSTOMERS))
     assert db.calls == calls  # the save promoted the preview's copies
+
+
+def test_refresh_pulls_outside_the_workspace_lock(svc, monkeypatch):
+    """A refresh pulls before it takes the workspace lock: previews and the list carry on meanwhile, the locked
+    part pulls nothing again, and the dataset still gets the new rows."""
+    db = svc.session.sources[DB]
+    d = svc.create(R(RECIPE_ORDERS_JOIN_CUSTOMERS))
+    entered, gate = threading.Event(), threading.Event()
+    real = type(db).query
+
+    def gated(self, sql, limit=None):
+        if "customers" in sql:
+            entered.set()
+            assert gate.wait(10)
+        return real(self, sql, limit)
+
+    monkeypatch.setattr(type(db), "query", gated)
+    calls = db.calls
+    out: dict = {}
+    slow = threading.Thread(target=lambda: out.update(refreshed=svc.refresh(d.id)))
+    slow.start()
+    try:
+        assert entered.wait(10)
+        quick = threading.Thread(target=lambda: out.update(
+            files=svc.preview(R(RECIPE_STACK_2025_SHEET_AND_2024_DB)), listed=svc.list()))
+        quick.start()
+        quick.join(10)
+        assert not quick.is_alive(), "a preview or the list waited for a refresh's pull"
+    finally:
+        gate.set()
+        slow.join(20)
+    assert [x.name for x in out["refreshed"]] == [d.name] and out["refreshed"][0].status == "ok"
+    assert db.calls - calls == 3  # orders + customers for the refresh (once each), orders 2024 for the preview

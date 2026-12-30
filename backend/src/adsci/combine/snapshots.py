@@ -295,9 +295,20 @@ class SnapshotManager:
                 self._persist(info, inp)
             return info
 
-    def refresh(self, key: str, src: DataSource, inp: Input, *, col_types: dict[str, str] | None = None) -> SnapshotInfo:
+    def pull(self, src: DataSource, inp: Input, col_types: dict[str, str] | None = None,
+             ) -> tuple[pd.DataFrame, bool]:
+        """Pull ``inp``'s rows without storing them: (rows, truncated). For ``refresh(pulled=...)``, so a slow pull
+        can happen before the caller takes its locks. Raises SnapshotError, scrubbed."""
+        try:
+            return self._pull(src, inp, col_types)
+        except Exception as e:  # noqa: BLE001 - every driver raises its own types
+            raise SnapshotError(describe_error(src, e)) from None
+
+    def refresh(self, key: str, src: DataSource, inp: Input, *, col_types: dict[str, str] | None = None,
+                pulled: tuple[pd.DataFrame, bool] | SnapshotError | None = None) -> SnapshotInfo:
         """Pull ``key`` again and replace its rows; views that read it see the new rows. On failure the old rows
-        stay and the old info comes back with a scrubbed ``error``."""
+        stay and the old info comes back with a scrubbed ``error``. ``pulled`` is the result of an earlier
+        ``pull`` of the same input (rows, or the error it raised), used instead of pulling here."""
         with self._key_lock(key):
             saved = self._saved(key)
             with self._state:
@@ -307,12 +318,13 @@ class SnapshotManager:
             if snapshot_key(source, inp) != key:
                 raise ValueError("This snapshot was taken from a different input.")
             try:
-                df, truncated = self._pull(src, inp, col_types)
-            except Exception as e:  # noqa: BLE001 - every driver raises its own types
-                message = describe_error(src, e)
+                if isinstance(pulled, SnapshotError):
+                    raise pulled
+                df, truncated = pulled if pulled is not None else self.pull(src, inp, col_types)
+            except SnapshotError as e:
                 if old is None:
-                    raise SnapshotError(message) from None
-                return old.model_copy(update={"error": message})
+                    raise SnapshotError(str(e)) from None
+                return old.model_copy(update={"error": str(e)})
             info = self._info(key, source, inp, df, truncated)
             preview_only = saved is None and cached is not None
             self._write(key, df, temp=preview_only)
