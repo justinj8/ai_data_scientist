@@ -120,3 +120,53 @@ def test_mysql_ssl_verifies_certificate_and_hostname(settings):
     args = _connect_args(ConnectionConfig(engine="mysql", host="h", database="d", username="u", password="p", ssl=True),
                          settings)
     assert args["ssl"]["ca"] and args["ssl_verify_cert"] is True and args["ssl_verify_identity"] is True
+
+
+def test_schema_reflects_views_and_counts_rows(tmp_path, settings):
+    import sqlite3
+
+    p = tmp_path / "v.db"
+    with sqlite3.connect(p) as c:
+        c.executescript("create table a(x int, y text); insert into a values (1,'p'),(2,'q');"
+                        "create view v as select x from a;")
+    src = SQLAlchemyDataSource("s", ConnectionConfig(engine="sqlite", database=str(p)), settings)
+    tables = {t.name: t for t in src.schema()}
+    assert [c.name for c in tables["a"].columns] == ["x", "y"] and tables["a"].row_count == 2
+    assert [c.name for c in tables["v"].columns] == ["x"] and tables["v"].row_count == 2
+
+
+def test_schema_falls_back_to_per_table_columns(retail_sqlite, settings, monkeypatch):
+    import sqlalchemy as sa
+
+    def unsupported(self, *a, **k):
+        raise NotImplementedError
+
+    monkeypatch.setattr(sa.engine.reflection.Inspector, "get_multi_columns", unsupported)
+    src = SQLAlchemyDataSource("shop", ConnectionConfig(engine="sqlite", database=str(retail_sqlite)), settings)
+    assert "revenue" in [c.name for c in {t.name: t for t in src.schema()}["orders"].columns]
+
+
+def test_sqlite_statement_deadline(retail_sqlite, settings):
+    settings.sql_timeout_s = 1
+    src = SQLAlchemyDataSource("shop", ConnectionConfig(engine="sqlite", database=str(retail_sqlite)), settings)
+    slow = "with recursive n(i) as (select 1 union all select i + 1 from n where i < 1000000000) select count(*) from n"
+    with pytest.raises(TimeoutError, match="timed out"):
+        src.query(slow)
+    assert len(src.query("select * from orders", limit=5)) == 5  # the same pooled connection works afterwards
+
+
+def test_bigquery_engine_has_a_job_timeout(settings):
+    import json
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from adsci.data.databases import build_engine
+
+    pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+    key = {"type": "service_account", "project_id": "p", "private_key_id": "k", "private_key": pem,
+           "client_email": "x@p.iam.gserviceaccount.com", "client_id": "1", "token_uri": "https://oauth2.example/token"}
+    cfg = ConnectionConfig(engine="bigquery", project="p", dataset="d", credentials_json=json.dumps(key))
+    engine = build_engine(cfg, settings)  # lazy: no network
+    assert int(engine.get_execution_options()["job_config"].job_timeout_ms) == settings.sql_timeout_s * 1000

@@ -18,10 +18,11 @@ from adsci.app.sessions import FILES_SOURCE, Session
 from adsci.combine.source import COMBINED_SOURCE
 from adsci.data.base import LoadReport, TableInfo
 from adsci.data.databases import ConnectionConfig, ConnectionFailed, SQLAlchemyDataSource
+from adsci.data.files import SUPPORTED_SUFFIXES
 from adsci.samples import ensure_samples
 
 router = APIRouter(prefix="/api")
-ALLOWED_SUFFIXES = {".csv", ".xlsx"}
+ALLOWED_SUFFIXES = set(SUPPORTED_SUFFIXES)
 SAMPLE_SQLITE = "retail_sqlite"
 RESERVED_NAMES = {FILES_SOURCE, COMBINED_SOURCE}  # the uploads and the combined datasets
 
@@ -80,7 +81,7 @@ def upload_file(request: Request, wid: str, file: UploadFile = File(...)) -> dic
     name = re.sub(r"[^\w.\- ]", "_", file.filename or "upload")
     suffix = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if suffix not in ALLOWED_SUFFIXES:
-        raise HTTPException(status_code=415, detail="Only .csv and .xlsx files are supported.")
+        raise HTTPException(status_code=415, detail="Only .csv, .tsv, .txt, .xlsx and .xlsm files are supported.")
     dest = s.dir / "uploads" / name
     dest.parent.mkdir(parents=True, exist_ok=True)
     settings = request.app.state.settings

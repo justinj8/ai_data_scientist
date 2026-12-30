@@ -59,3 +59,25 @@ def test_upload_invalidates_the_cached_table(client):
     client.post(f"/api/workspaces/{wid}/files", files={"file": ("orders.csv", "\n".join(lines).encode(), "text/csv")})
     second = client.post(url, json={"source": "files", "table": "orders"}).json()
     assert first["rows"] == 71_630 and second["rows"] == 100
+
+
+def test_same_row_count_reupload_invalidates_the_cached_table(client):
+    wid = _workspace(client)
+    url = f"/api/workspaces/{wid}/dashboard"
+    client.post(f"/api/workspaces/{wid}/files", files={"file": ("t.csv", b"region,amount\nA,1\nB,2\n", "text/csv")})
+    first = client.post(url, json={"source": "files", "table": "t"}).json()
+    client.post(f"/api/workspaces/{wid}/files", files={"file": ("t.csv", b"region,amount\nC,1\nD,2\n", "text/csv")})
+    second = client.post(url, json={"source": "files", "table": "t"}).json()
+    labels = lambda out: json.dumps(out["breakdowns"])  # noqa: E731
+    assert first["rows"] == second["rows"] == 2
+    assert '"A"' in labels(first) and '"C"' in labels(second) and '"A"' not in labels(second)
+
+
+def test_a_table_larger_than_the_load_is_sampled_at_random(client, monkeypatch):
+    import adsci.app.routes.dashboard as dash
+
+    monkeypatch.setattr(dash, "LOAD_ROWS", 5_000)
+    wid = _workspace(client, "orders.csv")
+    out = client.post(f"/api/workspaces/{wid}/dashboard", json={"source": "files", "table": "orders"}).json()
+    assert out["rows"] == 5_000 and out["sampled"] and out["table_rows"] == 71_630
+    assert out["trend"]["max"] > "2025-01-01"  # the sample spans the dates, not only the first rows

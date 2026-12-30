@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from adsci.config import Settings
 from adsci.data.base import DataRef
-from adsci.data.sql_guard import UnsafeSQLError
+from adsci.data.sql_guard import UnsafeSQLError, random_sample_sql
 from adsci.kernel.pool import PoolExhausted
 from adsci.llm.types import INVALID_ARGS_KEY, ToolSpec
 
@@ -161,13 +161,23 @@ class ToolContext:
         return await asyncio.to_thread(src.query, sql, limit)
 
     async def load(self, data: DataRef) -> tuple[pd.DataFrame, list[str]]:
-        """Load data for analysis (up to ``analysis_row_limit`` rows); returns the frame and warnings."""
+        """Load data for analysis (up to ``analysis_row_limit`` rows); returns the frame and warnings.
+
+        A result larger than the limit is read again as a random sample of ``limit`` rows, so an analysis sees
+        the whole result's spread rather than its first rows (often one date range or one category)."""
         limit = self.settings.analysis_row_limit
-        df = await self.query(data.source, data.sql, limit)
-        warns = []
-        if len(df) >= limit:
-            warns.append(f"Data was truncated at {limit:,} rows; aggregate or filter in SQL for complete results.")
-        return df, warns
+        # One row over the limit tells "more rows" from "exactly limit rows" (a source that caps the request at
+        # the limit itself returns limit rows: that is read as more, as before).
+        df = await self.query(data.source, data.sql, limit + 1)
+        if len(df) < limit:
+            return df, []
+        dialect = self.session.get_source(data.source).dialect
+        try:
+            sample = await self.query(data.source, random_sample_sql(data.sql, dialect, limit), limit)
+        except Exception:  # noqa: BLE001 - an engine without a usable random function: keep the first rows
+            return df.head(limit), [
+                f"Data was truncated at {limit:,} rows; aggregate or filter in SQL for complete results."]
+        return sample, [f"Analysed a random sample of {limit:,} rows (the query returned more than {limit:,})."]
 
 
 class Tool(ABC):
