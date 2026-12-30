@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 
+import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from pydantic import BaseModel, Field
 
-from adsci.analytics.anomalies import detect_anomalies
+from adsci.analytics.anomalies import detect_anomalies, prepare_series
 from adsci.analytics.forecasting import forecast_series
 from adsci.analytics.segmentation import segment
 from adsci.data.base import DataRef
@@ -113,7 +114,8 @@ class AnomalyTool(Tool):
             Metric(label="Anomalies", value=str(len(r.anomalies))),
         ])]
         if r.method == "robust_zscore":
-            s = df[[args.date_col, args.value_col]].groupby(args.date_col, as_index=False).sum().sort_values(args.date_col)
+            series, _, _ = await asyncio.to_thread(prepare_series, df, args.date_col, args.value_col)
+            s = pd.DataFrame({args.date_col: series.index, args.value_col: series.to_numpy()})
             fig = px.line(s, x=args.date_col, y=args.value_col, title=f"{args.value_col} with anomalies")
             fig.add_scatter(x=[a.index_or_date for a in r.anomalies], y=[a.value for a in r.anomalies],
                             mode="markers", marker={"size": 10, "color": "#e4572e"}, name="anomaly")

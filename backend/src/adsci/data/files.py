@@ -19,6 +19,9 @@ from adsci.data.sql_guard import guard_sql
 
 _NUMBER = re.compile(r"^[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$")
 _HAS_DIGIT = re.compile(r"\d")
+# "02134", "000123": zip codes, SKUs and account numbers. Converting them to numbers drops the zeros and breaks
+# joins against the same codes elsewhere, so a column with any such value stays text. ("0.5" is still a number.)
+_LEADING_ZERO = re.compile(r"^[-+]?0\d")
 _META_COLUMNS = "_adsci_columns"
 _META_TABLES = "_adsci_tables"
 FRAME = "_adsci_frame"  # the name a DataFrame passed to FileDataSource.execute is registered under
@@ -66,7 +69,7 @@ def _coerce_types(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
         values = values[values != ""]
         if values.empty:
             continue
-        if values.str.match(_NUMBER).all():
+        if values.str.match(_NUMBER).all() and not values.str.match(_LEADING_ZERO).any():
             df[col] = pd.to_numeric(s.astype(str).str.strip().str.replace(",", "", regex=False), errors="coerce")
             continue
         if values.str.match(_DATEISH).mean() < 0.9:
@@ -84,6 +87,33 @@ def _coerce_types(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
                          f"{'were' if plural else 'was'} left empty.")
         warns += [f"Column {col}: {n}." for n in notes]
     return df, warns
+
+
+def coerce_date_columns(df: pd.DataFrame, sample: int = 500) -> pd.DataFrame:
+    """Turn text columns that hold dates into datetimes, in place; returns ``df``.
+
+    Uploaded files get this at load time. Database tables often store dates as text (SQLite has no date type,
+    and many schemas use VARCHAR), and without it the briefing and dashboard find no date to trend over. A
+    column is only parsed in full when a sample looks like dates, so wide text tables stay cheap.
+    """
+    for col in df.columns:
+        s = df[col]
+        if not (s.dtype == object or pd.api.types.is_string_dtype(s)):
+            continue
+        values = s.dropna()
+        if values.empty:
+            continue
+        probe = values.sample(min(sample, len(values)), random_state=0).astype(str).str.strip()
+        if probe.str.match(_DATEISH).mean() < 0.9:
+            continue
+        values = values.astype(str).str.strip()
+        fmt, parsed, _ = _parse_dates(values)
+        if parsed is None or parsed.notna().mean() < 0.9:
+            continue
+        with _warnings.catch_warnings():
+            _warnings.simplefilter("ignore")
+            df[col] = pd.to_datetime(s.astype("string").str.strip(), format=fmt, errors="coerce")
+    return df
 
 
 def _detect_encoding(path: Path) -> str:

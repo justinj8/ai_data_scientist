@@ -10,6 +10,9 @@ from pydantic import BaseModel
 from sklearn.ensemble import IsolationForest
 from statsmodels.tsa.seasonal import STL
 
+from adsci.analytics.forecasting import _prepare
+from adsci.analytics.measures import is_additive
+
 Z_THRESHOLD = 3.5
 PERIODS = {"D": 7, "B": 5, "W": 52, "MS": 12, "M": 12, "h": 24, "H": 24}
 
@@ -37,6 +40,18 @@ def _robust_z(x: np.ndarray) -> np.ndarray:
     return (x - med) / mad if mad > 0 else np.zeros_like(x)
 
 
+def prepare_series(df: pd.DataFrame, date_col: str, value_col: str) -> tuple[pd.Series, str, str]:
+    """The regular series that anomalies are scored on: (series, frequency, aggregation).
+
+    Raw rows are bucketed into a regular frequency first (events at arbitrary times become daily totals, say),
+    the same way forecasting does. Additive measures (revenue, counts) are summed per period and an empty period
+    is a real zero; rates and averages are averaged, and a gap is interpolated rather than read as zero.
+    """
+    agg = "sum" if is_additive(value_col) else "mean"
+    series, freq = _prepare(df, date_col, value_col, None, agg)
+    return series, freq, agg
+
+
 def detect_anomalies(
     df: pd.DataFrame,
     columns: list[str] | None = None,
@@ -46,13 +61,13 @@ def detect_anomalies(
     seed: int = 0,
 ) -> AnomalyReport:
     if date_col and value_col:
-        s = df[[date_col, value_col]].dropna()
-        series = pd.Series(s[value_col].astype(float).to_numpy(), index=pd.to_datetime(s[date_col])).sort_index()
-        freq = pd.infer_freq(series.index[:200]) or "D"
-        series = series.groupby(level=0).sum()
-        series = series.asfreq(freq, fill_value=0.0)  # a missing period means nothing was recorded
+        series, freq, agg = prepare_series(df, date_col, value_col)
         period = PERIODS.get(freq.split("-")[0], 7)
         warns = []
+        if series.attrs.get("dropped_partial"):
+            warns.append(f"The last period ({series.attrs['dropped_partial']}) looks incomplete and was left out.")
+        if agg == "mean":
+            warns.append(f"{value_col} is not additive, so each period uses its mean rather than its sum.")
         if len(series) < 2 * period + 1:
             raise ValueError(f"Need at least {2 * period + 1} points to detect anomalies in a series.")
         # Non-robust STL: the robust variant hugs the data so tightly that residual spread is understated

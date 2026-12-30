@@ -128,3 +128,9 @@ def test_sql_statements_hidden_in_string_arguments_rejected(q):
 ])
 def test_ordinary_text_and_info_functions_still_allowed(q):
     guard_sql(q, "postgres", 10)
+
+
+@pytest.mark.parametrize("fn", ["pg_sleep(5)", "pg_sleep_for('5 minutes')", "pg_sleep_until(now() + interval '1 hour')"])
+def test_every_pg_sleep_variant_is_blocked(fn):
+    with pytest.raises(UnsafeSQLError):
+        guard_sql(f"select {fn}", "postgres", 100)

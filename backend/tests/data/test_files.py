@@ -1,3 +1,5 @@
+import pandas as pd
+
 from adsci.data.files import FileDataSource, load_csv, load_xlsx
 
 from .conftest import SAMPLE
@@ -179,3 +181,20 @@ def test_snap_combined_and_temp_objects_stay_out_of_the_files_listing(tmp_path):
     reopened = FileDataSource("files", tmp_path / "s.duckdb")  # ensure_schemas is idempotent
     assert [t.name for t in reopened.schema()] == ["customers"]
     reopened.close()
+
+
+def test_leading_zero_codes_stay_text(tmp_path):
+    from adsci.data.files import _coerce_types
+
+    df = pd.DataFrame({"zip": ["02134", "10001", "00501"], "amount": ["1,200", "0.5", "30"]})
+    out, _ = _coerce_types(df)
+    assert out["zip"].tolist() == ["02134", "10001", "00501"]
+    assert out["amount"].tolist() == [1200.0, 0.5, 30.0]
+
+
+def test_coerce_date_columns_parses_text_dates():
+    from adsci.data.files import coerce_date_columns
+
+    df = pd.DataFrame({"d": [f"2024-01-0{i}" for i in range(1, 10)], "name": list("abcdefghi")})
+    coerce_date_columns(df)
+    assert pd.api.types.is_datetime64_any_dtype(df["d"]) and not pd.api.types.is_datetime64_any_dtype(df["name"])

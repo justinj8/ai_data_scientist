@@ -25,6 +25,7 @@ from adsci.briefing.models import Briefing, BriefingStatus, TableFrame
 from adsci.briefing.wording import reword
 from adsci.combine.recipe import dataset_slug
 from adsci.combine.source import COMBINED_SOURCE
+from adsci.data.files import coerce_date_columns
 from adsci.data.identifiers import select_all_sql
 
 if TYPE_CHECKING:
@@ -272,6 +273,8 @@ class BriefingRunner:
             sql = select_all_sql(table, src.dialect, LOAD_ROWS, quote_all=src.kind in ("file", "combined"))
             try:
                 df = src.query(sql, limit=LOAD_ROWS)
+                if src.kind != "file":  # uploaded files already have typed dates
+                    coerce_date_columns(df)
             except Exception as e:  # noqa: BLE001 - one unreadable table must not sink the briefing
                 log.info("briefing: table %s.%s skipped: %s", source, table, e)
                 continue

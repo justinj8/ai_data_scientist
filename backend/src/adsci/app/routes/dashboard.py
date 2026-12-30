@@ -15,6 +15,7 @@ from adsci.app.public.visitor import owned_workspace
 from adsci.briefing.runner import LOAD_ROWS, dataset_inputs, dataset_state, list_tables, pick_tables
 from adsci.combine.source import COMBINED_SOURCE
 from adsci.dashboard.builder import DashboardError, DashboardQuery, Prepared, build, prepare
+from adsci.data.files import coerce_date_columns
 from adsci.data.identifiers import select_all_sql
 
 log = logging.getLogger(__name__)
@@ -89,6 +90,8 @@ def _load(request: Request, wid: str, q: DashboardQuery) -> dict:
         except Exception as e:  # noqa: BLE001 - the source's own error, shown as a reason
             log.info("dashboard: %s.%s unreadable: %s", source, table, e)
             raise HTTPException(status_code=409, detail=f"Couldn't read {table}: {_readable(e)}") from None
+        if src.kind != "file":  # uploaded files already have typed dates
+            coerce_date_columns(df)
         prepared = prepare(df)
         cache.put(key, prepared)
     try:

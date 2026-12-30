@@ -5,10 +5,17 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 
+def _cell(v) -> str:
+    """A value that can't break the table: a ``|`` would start a new column and a newline a new row."""
+    if v is None:
+        return ""
+    return str(v).replace("\\", "\\\\").replace("|", "\\|").replace("\r\n", "\n").replace("\n", "<br>")
+
+
 def _table_md(columns: list, rows: list, total: int, limit: int = 20) -> str:
-    head = "| " + " | ".join(str(c) for c in columns) + " |"
+    head = "| " + " | ".join(_cell(c) for c in columns) + " |"
     sep = "| " + " | ".join("---" for _ in columns) + " |"
-    body = ["| " + " | ".join("" if v is None else str(v) for v in r) + " |" for r in rows[:limit]]
+    body = ["| " + " | ".join(_cell(v) for v in r) + " |" for r in rows[:limit]]
     more = [f"\n_{total - limit} more rows not shown._"] if total > limit else []
     return "\n".join([head, sep, *body, *more])
 

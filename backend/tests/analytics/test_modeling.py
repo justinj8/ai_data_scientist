@@ -1,3 +1,5 @@
+import numpy as np
+import pandas as pd
 import pytest
 
 from adsci.analytics.modeling import train_and_evaluate
@@ -67,3 +69,11 @@ def test_refit_all_does_not_mutate_report_pipelines(customers):
     fm = fit_best(customers, "churned", refit_all=True)
     assert fm.pipeline is not fm.detail["fitted"][fm.model_name]
     assert fm.pipeline.named_steps["model"] is not fm.detail["fitted"][fm.model_name].named_steps["model"]
+
+
+def test_float_zero_one_target_is_classification():
+    from adsci.analytics.modeling import _infer_task
+
+    assert _infer_task(pd.Series([0.0, 1.0, 1.0, 0.0, None])) == "classification"
+    assert _infer_task(pd.Series([0.5, 1.25, 3.0, 2.0])) == "regression"
+    assert _infer_task(pd.Series(np.arange(100, dtype=float))) == "regression"

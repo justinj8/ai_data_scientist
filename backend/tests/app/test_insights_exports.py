@@ -100,3 +100,10 @@ def test_exports_after_a_question(client):
         "type": "table", "columns": ["a"], "rows": [[1]], "total_rows": 1}})
     assert "Pinned table" in client.get(f"/api/workspaces/{sid}/export/report").text
     assert json.loads(client.get(f"/api/workspaces/{sid}/questions").text)["questions"][0]["answer"].startswith("Orders")
+
+
+def test_report_table_cells_cannot_break_the_table():
+    from adsci.exports.report import _table_md
+
+    md = _table_md(["a|b", "c"], [["x|y", "line1\nline2"]], 1)
+    assert md.splitlines()[2] == r"| x\|y | line1<br>line2 |"

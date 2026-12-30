@@ -22,7 +22,7 @@ _FORBIDDEN_NODES = tuple(t for n in _FORBIDDEN_NODE_NAMES if (t := getattr(exp, 
 # Functions that read files, run SQL on other servers (whose SQL hides in a string), or have side effects
 # (killing sessions, changing settings, locks, notifications). Matched case-insensitively.
 _FORBIDDEN_FUNC_EXACT = {
-    "glob", "load_file", "pg_sleep", "sleep", "benchmark", "query_table", "query",
+    "glob", "load_file", "sleep", "benchmark", "query_table", "query",
     # federated / nested-SQL carriers
     "openquery", "openrowset", "opendatasource", "external_query", "query_to_xml", "query_to_xmlschema",
     "query_to_xml_and_xmlschema", "cursor_to_xml", "cursor_to_xmlschema",
@@ -34,6 +34,7 @@ _FORBIDDEN_FUNC_EXACT = {
 }
 _FORBIDDEN_FUNC_PREFIX = (
     "read_", "pg_read", "pg_ls", "pg_stat_file", "pg_file", "lo_", "dblink", "xp_", "sp_",
+    "pg_sleep",  # pg_sleep, pg_sleep_for, pg_sleep_until
     "pg_terminate", "pg_cancel", "pg_advisory", "pg_try_advisory", "pg_create_", "pg_drop_", "pg_replication",
     "pg_logical", "pg_backup", "pg_start_backup", "pg_stop_backup", "pg_import_",
     "system$",  # Snowflake system functions (abort sessions, cancel queries, ...)

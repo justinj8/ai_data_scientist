@@ -237,8 +237,18 @@ def association_test(df: pd.DataFrame, x: str, y: str, alpha: float = 0.05) -> S
     data = df[[x, y]].dropna()
     cx, cy = _is_categorical(data[x]), _is_categorical(data[y])
     if cx and cy:
+        for col in (x, y):
+            levels = data[col].nunique()
+            if levels > MAX_GROUPS:
+                raise ValueError(
+                    f"'{col}' has too many categories ({levels}; the limit is {MAX_GROUPS}). It may be an identifier. "
+                    "Group rare levels into 'Other' in SQL, or pick a coarser column."
+                )
         table = pd.crosstab(data[x], data[y])
         chi2, p, dof, expected = stats.chi2_contingency(table)
+        # Cramér's V is defined on the uncorrected statistic: Yates' continuity correction (applied to 2x2
+        # tables for the p-value) would understate it, so a perfect 2x2 association would not reach 1.
+        chi2_v = float(stats.chi2_contingency(table, correction=False)[0])
         warns = []
         if table.shape == (2, 2) and (expected < 5).any():
             name = "Fisher's exact test"
@@ -250,7 +260,7 @@ def association_test(df: pd.DataFrame, x: str, y: str, alpha: float = 0.05) -> S
                 warns.append("More than 20% of expected cell counts are below 5; the chi-square approximation may be poor.")
         n = int(table.to_numpy().sum())
         k = min(table.shape) - 1
-        v = float(np.sqrt(chi2 / (n * k))) if n and k else 0.0
+        v = float(np.sqrt(chi2_v / (n * k))) if n and k else 0.0
         sig = p < alpha
         r = StatTestResult(
             test=name, statistic=stat, p_value=float(p), effect_size=v, effect_size_name="Cramér's V",
