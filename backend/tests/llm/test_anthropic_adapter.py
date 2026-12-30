@@ -5,7 +5,7 @@ import httpx2
 import pytest
 
 from adsci.llm.anthropic_adapter import AnthropicAdapter, to_anthropic_messages
-from adsci.llm.base import AuthError, RateLimitError
+from adsci.llm.base import AuthError, ProviderUnavailable, RateLimitError
 from adsci.llm.types import (
     Message,
     TextDelta,
@@ -17,7 +17,7 @@ from adsci.llm.types import (
     TurnEnd,
 )
 
-from .sse import anthropic_refusal_turn, anthropic_tool_turn
+from .sse import anthropic_refusal_turn, anthropic_tool_turn, sse
 
 
 class Recorder:
@@ -149,3 +149,19 @@ def test_cache_breakpoints_do_not_mutate_replayed_state():
                                           provider_state={"provider": "anthropic", "content": raw})])
     with_cache_breakpoints("s", [], msgs)
     assert raw == [{"type": "text", "text": "Plan"}]
+
+
+@pytest.mark.parametrize("status", [500, 503, 529])
+async def test_server_errors_are_transient(status):
+    adapter, _ = adapter_with(httpx2.Response(status, json={"type": "error", "error": {"type": "x", "message": "busy"}}))
+    with pytest.raises(ProviderUnavailable) as e:
+        [e async for e in adapter.stream(model="claude-opus-5-5", system="s", messages=_history(), tools=[])]
+    assert e.value.retryable and e.value.user_action == "retry"
+
+
+async def test_overloaded_error_mid_stream_is_transient():
+    body = sse([("error", {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}})])
+    adapter, _ = adapter_with(sse_response(body))
+    with pytest.raises(ProviderUnavailable) as e:
+        [e async for e in adapter.stream(model="claude-opus-5-5", system="s", messages=_history(), tools=[])]
+    assert "overloaded" in e.value.message and e.value.retryable

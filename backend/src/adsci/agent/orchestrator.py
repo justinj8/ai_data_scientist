@@ -53,6 +53,12 @@ TRUNCATED_NOTE = (
     "Your reply was cut off at the output length limit. Reply again with the complete answer, more concisely: "
     "lead with the result and keep supporting detail short."
 )
+# Waits before re-sending a model turn that failed transiently (overloaded, 5xx, dropped connection) before any
+# of it streamed. One retry per entry; tests set these to zeros.
+RETRY_DELAYS: tuple[float, ...] = (1.0, 4.0)
+# Tools that only read data and share no mutable state, so calls to them in one model turn can run together.
+# Anything that touches the kernel (run_python, charts, models) stays sequential: those calls build on each other.
+PARALLEL_SAFE_TOOLS = frozenset({"run_sql", "profile_dataset"})
 REPEATED_ERROR_NOTE = (
     "The {tool} call failed with the same error as before: {error}. Do not retry the same call. Change approach: "
     "check the table and column names in the schema, simplify the query or code, or use a different tool."
@@ -91,6 +97,8 @@ class _Run:
     plan_seen: bool = False
     # How often each (tool, first line of error) has come back in this run.
     error_counts: dict[tuple[str, str], int] = field(default_factory=dict)
+    # Tool results and answers from earlier questions: numbers a follow-up may reuse.
+    prior_evidence: list[str] = field(default_factory=list)
 
 
 def _add_usage(total: Usage, u: Usage) -> Usage:
@@ -142,6 +150,7 @@ class Orchestrator:
         history = compact_history(session.history, self.settings.history_char_budget)
         run = _Run(messages=history + [Message(role="user", parts=[TextPart(text=question)])])
         run.record = QuestionRecord(id=qid, question=question, model_id=model.id)
+        run.prior_evidence = self._prior_evidence(session.history)
         ctx = ToolContext(session=session, settings=self.settings)
         tools = (await self.load_registry()).specs()
         system = await asyncio.to_thread(build_system_prompt, session, tools)  # reads schemas: blocking
@@ -151,7 +160,8 @@ class Orchestrator:
             if run.answer is None:
                 return
             yield AnswerEvent(text=run.answer)
-            result = await self.verifier.verify(question, run.answer, run.outputs, adapter, model)
+            result = await self.verifier.verify(question, run.answer, run.outputs, adapter, model,
+                                                prior_evidence=run.prior_evidence)
             if result.status == "warnings":
                 async for event in self._revise(run, result, question, ctx, adapter, model, system, tools):
                     if isinstance(event, VerificationResult):
@@ -197,7 +207,8 @@ class Orchestrator:
                 yield event
             if failure is None and run.answer is not None:
                 yield AnswerEvent(text=run.answer, revised=True)
-                yield await self.verifier.verify(question, run.answer, run.outputs, adapter, model)
+                yield await self.verifier.verify(question, run.answer, run.outputs, adapter, model,
+                                                 prior_evidence=run.prior_evidence)
                 return
             failure = failure or "no revised answer was returned"
         except ProviderError as e:
@@ -207,6 +218,17 @@ class Orchestrator:
         run.messages, run.answer = snapshot, first_answer
         first.notes.append(f"The automatic revision could not run ({failure}); this is the first answer, unrevised.")
         yield first
+
+    @staticmethod
+    def _prior_evidence(history: list[Message]) -> list[str]:
+        """Earlier tool results and final answers, which ground the numbers a follow-up reuses."""
+        out: list[str] = []
+        for m in history:
+            if m.role == "user":
+                out += [p.content for p in m.parts if isinstance(p, ToolResultPart) and not p.is_error]
+            elif not any(isinstance(p, ToolCallPart) for p in m.parts):  # an answer, not a step's preamble
+                out += [p.text for p in m.parts if isinstance(p, TextPart)]
+        return out
 
     @staticmethod
     def _revision_request(result: VerificationResult) -> str:
@@ -234,23 +256,64 @@ class Orchestrator:
                 nudge = REPEATED_ERROR_NOTE.format(tool=key[0], error=first_line)
         return nudge
 
+    @staticmethod
+    def _start_step(run: _Run, c: ToolCallPart) -> StepStartEvent:
+        run.steps += 1
+        args = c.arguments
+        pre_code, lang = ((args.get("query"), "sql") if c.name == "run_sql"
+                          else (args.get("code"), "python") if c.name == "run_python" else (None, None))
+        return StepStartEvent(step_id=f"{run.record.id}-{run.steps}", tool=c.name, purpose=args.get("purpose"),
+                              code=pre_code, language=lang, args=args)
+
+    async def _timed_execute(self, c: ToolCallPart, ctx: ToolContext) -> tuple[ToolOutput, float]:
+        t0 = time.monotonic()
+        out = await self.registry.execute(c.name, c.arguments, ctx)
+        return out, round(time.monotonic() - t0, 3)
+
+    @staticmethod
+    def _finish_step(run: _Run, c: ToolCallPart, step_id: str, out: ToolOutput,
+                     duration: float) -> tuple[StepOutputEvent, ToolResultPart]:
+        """Record a finished step on the run; returns its stream event and the result for the model."""
+        args = c.arguments
+        run.outputs.append(out)
+        run.record.steps.append(StepRecord(step_id=step_id, tool=c.name, purpose=args.get("purpose"),
+                                           code=out.code, language=out.language,
+                                           source=args.get("source") if c.name == "run_sql" else None,
+                                           blocks=[b.model_dump() for b in out.ui], is_error=out.is_error))
+        event = StepOutputEvent(step_id=step_id, blocks=out.ui, is_error=out.is_error, duration_s=duration,
+                                code=out.code, language=out.language)
+        return event, ToolResultPart(tool_call_id=c.id, content=out.summary, is_error=out.is_error)
+
     async def _loop(self, run: _Run, ctx: ToolContext, adapter: LLMAdapter, model: ModelInfo, system: str,
                     tools, max_steps: int) -> AsyncIterator:
         """Run model turns until the model answers. Sets run.answer (None after a reported error)."""
         limit_noted = False
         truncation_retried = False
         while True:
-            text_parts: list[str] = []
-            calls: list[ToolCallPart] = []
-            end: TurnEnd | None = None
-            async for ev in adapter.stream(model=model.id, system=system, messages=run.messages, tools=tools):
-                if isinstance(ev, TextDelta):
-                    text_parts.append(ev.text)
-                    yield TextDeltaEvent(text=ev.text)
-                elif isinstance(ev, ToolCallEvent):
-                    calls.append(ev.call)
-                elif isinstance(ev, TurnEnd):
-                    end = ev
+            attempt = 0
+            while True:
+                text_parts: list[str] = []
+                calls: list[ToolCallPart] = []
+                end: TurnEnd | None = None
+                try:
+                    async for ev in adapter.stream(model=model.id, system=system, messages=run.messages,
+                                                   tools=tools):
+                        if isinstance(ev, TextDelta):
+                            text_parts.append(ev.text)
+                            yield TextDeltaEvent(text=ev.text)
+                        elif isinstance(ev, ToolCallEvent):
+                            calls.append(ev.call)
+                        elif isinstance(ev, TurnEnd):
+                            end = ev
+                except ProviderError as e:
+                    # Text the user has already seen can't be retracted, so only a turn that failed before
+                    # streaming anything is sent again.
+                    if not e.retryable or text_parts or calls or attempt >= len(RETRY_DELAYS):
+                        raise
+                    await asyncio.sleep(RETRY_DELAYS[attempt])
+                    attempt += 1
+                    continue
+                break
             text = "".join(text_parts).strip()
             if end is not None:
                 run.usage = _add_usage(run.usage, end.usage)
@@ -303,28 +366,30 @@ class Orchestrator:
                 else:
                     yield NoteEvent(text=text)
             results: list[ToolResultPart] = []
-            for c in calls:
-                if run.steps >= max_steps:
-                    results.append(ToolResultPart(tool_call_id=c.id, content="Not run: step limit reached.",
-                                                  is_error=True))
-                    continue
-                run.steps += 1
-                step_id = f"{run.record.id}-{run.steps}"
-                args = c.arguments
-                pre_code, lang = ((args.get("query"), "sql") if c.name == "run_sql"
-                                  else (args.get("code"), "python") if c.name == "run_python" else (None, None))
-                yield StepStartEvent(step_id=step_id, tool=c.name, purpose=args.get("purpose"), code=pre_code,
-                                     language=lang, args=args)
-                t0 = time.monotonic()
-                out = await self.registry.execute(c.name, args, ctx)
-                run.outputs.append(out)
-                yield StepOutputEvent(step_id=step_id, blocks=out.ui, is_error=out.is_error,
-                                      duration_s=round(time.monotonic() - t0, 3), code=out.code, language=out.language)
-                run.record.steps.append(StepRecord(step_id=step_id, tool=c.name, purpose=args.get("purpose"),
-                                                   code=out.code, language=out.language,
-                                                   source=args.get("source") if c.name == "run_sql" else None,
-                                                   blocks=[b.model_dump() for b in out.ui], is_error=out.is_error))
-                results.append(ToolResultPart(tool_call_id=c.id, content=out.summary, is_error=out.is_error))
+            runnable = calls[:max(0, max_steps - run.steps)]
+            if len(runnable) > 1 and all(c.name in PARALLEL_SAFE_TOOLS for c in runnable):
+                # Independent reads: start them together, then report in call order so step ids and history
+                # are the same as a sequential run.
+                started = []
+                for c in runnable:
+                    start = self._start_step(run, c)
+                    started.append((c, start))
+                    yield start
+                done = await asyncio.gather(*(self._timed_execute(c, ctx) for c in runnable))
+                for (c, start), (out, duration) in zip(started, done, strict=True):
+                    event, result = self._finish_step(run, c, start.step_id, out, duration)
+                    results.append(result)
+                    yield event
+            else:
+                for c in runnable:
+                    start = self._start_step(run, c)
+                    yield start
+                    out, duration = await self._timed_execute(c, ctx)
+                    event, result = self._finish_step(run, c, start.step_id, out, duration)
+                    results.append(result)
+                    yield event
+            results += [ToolResultPart(tool_call_id=c.id, content="Not run: step limit reached.", is_error=True)
+                        for c in calls[len(runnable):]]
             parts: list = list(results)
             if (nudge := self._repeat_error_nudge(run, calls, results)) is not None:
                 parts.append(TextPart(text=nudge))
