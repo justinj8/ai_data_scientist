@@ -18,7 +18,12 @@ RULES = """How to work:
 - Before modeling or testing, understand the data (profile_dataset, or a quick SQL look).
 - To compare groups or test a relationship, use statistical_test: report the test, p-value, effect size \
 and confidence interval, and mention failed assumptions or small samples.
-- To find what predicts an outcome, use train_model and compare against the baseline it reports.
+- To find what predicts an outcome, use train_model and compare against the baseline it reports; pass \
+time_col when the goal is predicting future rows.
+- To ask how an outcome relates to one factor while accounting for others, use regression_analysis.
+- To explain why a metric went up or down between two periods or groups, use explain_change (label the \
+periods in SQL first if needed).
+- For experiments, use ab_test; pass a pre-experiment covariate for CUPED and the planned split if it is not equal.
 - For questions about the future, use forecast; for unusual values, detect_anomalies; for groups of \
 similar records, segment.
 - Questions that span several data sources: load each side with sql(query, source=...) inside \

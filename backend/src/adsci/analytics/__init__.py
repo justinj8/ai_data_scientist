@@ -18,6 +18,8 @@ _EXPORTS: dict[str, str] = {
     "VariantResult": "experiments",
     "WhatIfResult": "scenarios",
     "ab_test": "experiments",
+    "explain_change": "drivers",
+    "regression_analysis": "regression",
     "association_test": "stats",
     "cohort_retention": "cohorts",
     "compare_groups": "stats",
@@ -36,6 +38,8 @@ __all__ = [
     "WhatIfResult",
     "ab_test",
     "association_test",
+    "explain_change",
+    "regression_analysis",
     "cohort_retention",
     "compare_groups",
     "detect_anomalies",
@@ -50,10 +54,12 @@ assert sorted(__all__) == sorted(_EXPORTS)
 if TYPE_CHECKING:
     from adsci.analytics.anomalies import detect_anomalies
     from adsci.analytics.cohorts import CohortResult, cohort_retention
+    from adsci.analytics.drivers import explain_change
     from adsci.analytics.experiments import ABTestResult, VariantResult, ab_test
     from adsci.analytics.forecasting import forecast_series
     from adsci.analytics.modeling import train_and_evaluate
     from adsci.analytics.profile import profile_frame
+    from adsci.analytics.regression import regression_analysis
     from adsci.analytics.scenarios import WhatIfResult, what_if
     from adsci.analytics.segmentation import segment
     from adsci.analytics.stats import association_test, compare_groups

@@ -4,6 +4,7 @@
 def registry_tools() -> list:
     from adsci.tools.chart_tool import CreateChartTool
     from adsci.tools.experiment_tools import ABTestTool, CohortTool, WhatIfTool
+    from adsci.tools.insight_tools import ExplainChangeTool, RegressionTool
     from adsci.tools.model_tool import TrainModelTool
     from adsci.tools.profile_tool import ProfileTool
     from adsci.tools.python_tool import RunPythonTool
@@ -12,4 +13,4 @@ def registry_tools() -> list:
     from adsci.tools.timeseries_tools import AnomalyTool, ForecastTool, SegmentTool
 
     return [ProfileTool(), RunSQLTool(), RunPythonTool(), CreateChartTool(), StatsTestTool(), TrainModelTool(), ForecastTool(), AnomalyTool(), SegmentTool(),
-            ABTestTool(), CohortTool(), WhatIfTool()]
+            ABTestTool(), CohortTool(), WhatIfTool(), ExplainChangeTool(), RegressionTool()]

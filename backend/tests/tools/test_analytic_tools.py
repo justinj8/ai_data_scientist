@@ -1,3 +1,5 @@
+import pytest
+
 from adsci.tools.base import default_registry
 
 CUSTOMERS = {"source": "files", "sql": "select * from customers"}
@@ -126,3 +128,38 @@ async def test_what_if_tool_bad_change_is_error(ctx):
     out = await default_registry().execute("what_if", {
         "data": CUSTOMERS, "target": "churned", "changes": {"nope": {"set": 1}}}, ctx)
     assert out.is_error and "Unknown feature" in out.summary
+
+
+ORDERS_BY_YEAR = {
+    "source": "files",
+    "sql": "select strftime(order_date, '%Y') as yr, region, channel, category, revenue from orders",
+}
+
+
+async def test_explain_change_tool(ctx):
+    out = await _run(ctx, "explain_change", {
+        "data": ORDERS_BY_YEAR, "metric": "revenue", "period_col": "yr", "baseline": "2023", "comparison": "2024",
+        "dimensions": ["region", "channel"],
+    })
+    d = out.data
+    for dim in d["dimensions"]:
+        assert dim["other_segments"] == 0
+        assert sum(s["contribution"] for s in dim["segments"]) == pytest.approx(d["change"])
+    assert any(b.type == "chart" for b in out.ui) and "explain_change(" in out.code
+    assert "not what caused it" in out.summary
+
+
+async def test_regression_tool(ctx):
+    out = await _run(ctx, "regression_analysis", {
+        "data": CUSTOMERS, "target": "churned", "predictors": ["tenure_months", "plan", "last_login_days"],
+    })
+    assert out.data["kind"] == "logit" and out.data["references"] == {"plan": "basic"}
+    assert "OR=" in out.summary and "regression_analysis(" in out.code
+
+
+async def test_train_model_tool_time_split_and_effects(ctx):
+    out = await _run(ctx, "train_model", {
+        "data": {"source": "files", "sql": "select * from customers"}, "target": "churned", "time_col": "signup_date",
+    })
+    assert out.data["split"] == "time" and out.data["effects"] and out.data["confusion"]
+    assert "time_col='signup_date'" in out.code

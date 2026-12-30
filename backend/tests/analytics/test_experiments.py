@@ -47,3 +47,47 @@ def test_default_control_is_most_frequent_and_explicit_control():
     assert ab_test(df, "v", "m", control="y").control == "y"
     with pytest.raises(ValueError):
         ab_test(df, "v", "m", control="nope")
+
+
+def test_planned_uneven_split_is_not_an_srm():
+    df = pd.DataFrame({"v": ["A"] * 9000 + ["B"] * 1000, "y": [0, 1] * 5000})
+    assert ab_test(df, "v", "y").srm_detected  # against an equal split it is
+    r = ab_test(df, "v", "y", expected_split={"A": 90, "B": 10})
+    assert not r.srm_detected and r.expected_split == {"A": 0.9, "B": 0.1}
+    with pytest.raises(ValueError, match="every variant"):
+        ab_test(df, "v", "y", expected_split={"A": 0.9})
+
+
+def test_relative_lift_ci_is_wider_than_scaling_the_absolute_ci():
+    rng = np.random.default_rng(8)
+    df = pd.DataFrame({"v": np.repeat(["control", "t"], 2000),
+                       "y": np.r_[rng.normal(10, 3, 2000), rng.normal(10.5, 3, 2000)]})
+    r = ab_test(df, "v", "y")
+    [t] = r.variants
+    lo, hi = t.rel_lift_ci
+    assert lo < t.rel_lift < hi
+    naive = (t.abs_lift_ci[1] - t.abs_lift_ci[0]) / r.control_mean
+    assert hi - lo >= naive * 0.99  # the control's own noise widens the ratio's interval
+    assert r.control_ci[0] < r.control_mean < r.control_ci[1]
+
+
+def test_cuped_shrinks_variance_and_keeps_the_lift():
+    rng = np.random.default_rng(9)
+    n = 4000
+    pre = rng.normal(100, 20, 2 * n)
+    arm = np.repeat(["control", "t"], n)
+    post = pre * 0.9 + rng.normal(0, 8, 2 * n) + np.where(arm == "t", 2.0, 0.0)
+    df = pd.DataFrame({"v": arm, "y": post, "pre": pre})
+    plain, cuped = ab_test(df, "v", "y"), ab_test(df, "v", "y", covariate_col="pre")
+    [p], [c] = plain.variants, cuped.variants
+    assert cuped.cuped and cuped.variance_reduction > 0.7
+    assert c.abs_lift_ci[0] < 2.0 < c.abs_lift_ci[1]
+    assert (c.abs_lift_ci[1] - c.abs_lift_ci[0]) < 0.6 * (p.abs_lift_ci[1] - p.abs_lift_ci[0])
+    assert cuped.mde_abs < plain.mde_abs
+
+
+def test_no_observed_power_in_the_readout():
+    df = pd.DataFrame({"v": ["A"] * 500 + ["B"] * 500, "y": [0, 1] * 500})
+    r = ab_test(df, "v", "y")
+    assert not hasattr(r, "power") and r.mde_rel is not None
+    assert any("not evidence of no effect" in n for n in r.notes)

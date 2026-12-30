@@ -17,12 +17,14 @@ code so you can verify it.
   | Tool | What it does | Built-in rigor |
   |---|---|---|
   | `profile_dataset` | Types, missing values, distributions, correlations | Flags ID columns, skew, outliers, duplicates, target leakage |
-  | `statistical_test` | Group comparisons and associations | Picks t / Welch / Mann-Whitney / ANOVA / Kruskal / chi-square / Fisher / Pearson / Spearman from assumption checks; reports effect size, CI, Holm-corrected post-hoc tests |
-  | `train_model` | Classification or regression | Baseline vs linear vs gradient boosting, 5-fold CV plus held-out test, leakage checks, permutation importance |
+  | `statistical_test` | Group comparisons and associations | Picks t / Welch / Mann-Whitney / ANOVA / Kruskal / chi-square / Fisher / Pearson / Spearman from assumption checks (tests of means whenever the sample is large enough by Cochran's rule); reports effect size and a CI that matches the test (Hodges-Lehmann for Mann-Whitney), with Holm-corrected Welch or Dunn post-hoc tests |
+  | `train_model` | Classification or regression | Baseline vs linear vs gradient boosting, 5-fold CV plus held-out test (or a time-based split), date columns turned into features, leakage checks, permutation importance with the direction of each top feature, confusion matrix, precision, recall and Brier score |
+  | `regression_analysis` | "How does Y relate to X, holding Z fixed?" | OLS or logistic regression with robust (HC3) errors, CIs, odds ratios, named reference levels, multicollinearity (VIF) and thin-data checks |
+  | `explain_change` | Why a metric went up or down | Splits the change across segments so contributions add up exactly, ranks dimensions by how unevenly the change falls, separates mix from rate (averages) or volume from value per row (totals) |
   | `forecast` | Time-series forecasting | Seasonality detection, ETS vs SARIMA chosen by rolling-origin backtest against a seasonal-naive baseline, 95% intervals |
   | `detect_anomalies` | Unusual days or rows | STL residual robust z-scores, or Isolation Forest with contributing features |
-  | `segment` | Customer/record segments | k-means with k chosen by silhouette, profiles of what distinguishes each segment |
-  | `ab_test` | Experiment readout | Sample ratio mismatch check, power and minimum detectable effect, lift with a confidence interval |
+  | `segment` | Customer/record segments | k-means with k chosen by silhouette (on a sample for big tables), unusable columns skipped with a note, profiles of what distinguishes each segment |
+  | `ab_test` | Experiment readout | Sample ratio mismatch check against the planned split, minimum detectable effect, absolute and relative lift with CIs, optional CUPED variance reduction |
   | `cohort_retention` | Retention by signup cohort | Cohort matrix and retention curves |
   | `what_if` | Scenario on a fitted model | Reports a model prediction, not a causal estimate |
   | `run_sql`, `run_python`, `create_chart` | Anything else | Read-only SQL guard; a stateful Jupyter kernel |
@@ -41,7 +43,7 @@ code so you can verify it.
   board as a notebook or a Markdown report.
 - **Saved workspaces:** each workspace keeps its data sources, briefing, chat history and board in a local SQLite
   store, so they come back after a restart. Database passwords are stored encrypted.
-- **More analyses:** an A/B test readout (sample ratio mismatch check, power, minimum detectable effect),
+- **More analyses:** an A/B test readout (sample ratio mismatch check, minimum detectable effect, CUPED),
   cohort retention, and what-if scenarios. A what-if result is a model prediction, not a causal estimate.
 - **Glass over mountains:** every view sits on a mountain photograph (a daytime range in light mode, a night sky
   in dark mode) with the interface on frosted-glass panes. Light and dark follow your system or a choice in

@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import stats
 
 from adsci.analytics.stats import association_test, compare_groups, holm_adjust
 
@@ -103,3 +104,55 @@ def test_high_cardinality_association_is_refused():
     df = pd.DataFrame({"a": rng.integers(0, 3000, 3000).astype(str), "b": rng.integers(0, 3000, 3000).astype(str)})
     with pytest.raises(ValueError, match="too many categories"):
         association_test(df, "a", "b")
+
+
+def test_large_skewed_samples_use_a_test_of_means_when_cochran_allows():
+    # Mildly skewed (gamma, skew ~0.6) with n = 400 per group: the CLT applies, so the means are compared and the
+    # reported CI is the CI of the mean difference the test is about.
+    rng = np.random.default_rng(4)
+    df = pd.DataFrame({"g": ["a"] * 400 + ["b"] * 400, "v": np.r_[rng.gamma(10, 1, 400), rng.gamma(10, 1.1, 400)]})
+    r = compare_groups(df, "v", "g")
+    assert r.test in {"Student t-test", "Welch t-test"}
+    assert "mean difference" in r.ci_label
+
+
+def test_mann_whitney_reports_a_matching_hodges_lehmann_ci():
+    rng = np.random.default_rng(5)
+    a, b = rng.lognormal(0, 1.5, 25) + 3, rng.lognormal(0, 1.5, 25)
+    r = compare_groups(pd.DataFrame({"g": ["a"] * 25 + ["b"] * 25, "v": np.r_[a, b]}), "v", "g")
+    assert r.test == "Mann-Whitney U" and "Hodges-Lehmann" in r.ci_label
+    lo, hi = r.ci
+    assert lo < hi and (lo > 0) == (r.p_value < 0.05)  # the CI excludes 0 exactly when the test is significant
+    assert "median" in r.interpretation
+
+
+def test_hodges_lehmann_recovers_a_pure_shift():
+    from adsci.analytics.stats import hodges_lehmann
+
+    rng = np.random.default_rng(6)
+    base = rng.exponential(1, 4000)
+    est, lo, hi = hodges_lehmann(base[:2000] + 2.0, base[2000:])
+    assert lo < 2.0 < hi and est == pytest.approx(2.0, abs=0.1)
+
+
+def test_kruskal_uses_dunn_posthoc():
+    rng = np.random.default_rng(7)
+    df = pd.DataFrame({"g": np.repeat(["a", "b", "c"], 20),
+                       "v": np.r_[rng.lognormal(0, 1.5, 20), rng.lognormal(0, 1.5, 20), rng.lognormal(2.5, 1.5, 20)]})
+    r = compare_groups(df, "v", "g")
+    assert r.test == "Kruskal-Wallis H"
+    assert {p.method for p in r.posthoc} == {"Dunn's test"}
+    sig = {(p.a, p.b) for p in r.posthoc if p.p_adjusted < 0.05}
+    assert ("a", "c") in sig and ("b", "c") in sig and ("a", "b") not in sig
+
+
+def test_dunn_matches_reference_values():
+    # Dunn (1964) z for two groups with no ties equals the mean-rank difference over its standard error.
+    from adsci.analytics.stats import dunn_test
+
+    groups = {"x": np.array([1.0, 2, 3, 4]), "y": np.array([5.0, 6, 7, 8]), "z": np.array([9.0, 10, 11, 12])}
+    p = {(a, b): pp for a, b, pp in dunn_test(groups)}
+    n = 12
+    se = np.sqrt(n * (n + 1) / 12 * (1 / 4 + 1 / 4))
+    assert p[("x", "y")] == pytest.approx(2 * stats.norm.sf(4 / se))
+    assert p[("x", "z")] == pytest.approx(2 * stats.norm.sf(8 / se))
