@@ -277,6 +277,9 @@ class FileDataSource:
         # registered frames, which belong to ``_con``.
         self._readers = self._con.cursor()
         self._readers_lock = threading.Lock()  # cursor() is not safe to call from two threads at once
+        # Reads still running: ``close`` waits for them, since DuckDB refuses to close a connection whose cursor is busy.
+        self._active_reads = 0
+        self._reads_done = threading.Condition(self._readers_lock)
         self._con.execute(
             f"CREATE TABLE IF NOT EXISTS {_META_COLUMNS} (table_name TEXT, column_name TEXT, original_name TEXT)"
         )
@@ -324,7 +327,9 @@ class FileDataSource:
     def reader(self, search_path: str | None = None) -> Iterator[duckdb.DuckDBPyConnection]:
         """A fresh cursor for one read, closed afterwards. It does not take ``lock``: reads run in parallel with
         each other and with writers, and see the last committed state. Making one costs microseconds."""
-        cur = self.cursor()
+        with self._readers_lock:
+            cur = self._readers.cursor()
+            self._active_reads += 1
         try:
             if search_path is not None:
                 cur.execute(f"SET search_path = '{search_path}'")
@@ -334,6 +339,9 @@ class FileDataSource:
                 cur.close()
             except duckdb.Error:  # the database was closed meanwhile
                 pass
+            with self._readers_lock:
+                self._active_reads -= 1
+                self._reads_done.notify_all()
 
     def checkpoint(self) -> None:
         """Flush the write-ahead log into the database file so it can be copied safely."""
@@ -449,4 +457,9 @@ class FileDataSource:
 
     def close(self) -> None:
         with self._lock:
-            self._con.close()  # closes ``_readers`` and every cursor made from it
+            with self._readers_lock:
+                # Let reads in flight finish (they are capped at ``timeout_s``); after that, stop any still running.
+                if not self._reads_done.wait_for(lambda: self._active_reads == 0, timeout=self.timeout_s):
+                    self._con.interrupt()
+                    self._reads_done.wait_for(lambda: self._active_reads == 0, timeout=5)
+                self._con.close()  # closes ``_readers`` and every cursor made from it

@@ -1,4 +1,6 @@
 import codecs
+import threading
+import time
 
 import openpyxl
 import pandas as pd
@@ -363,3 +365,21 @@ def test_a_meta_table_without_stamps_gets_the_column(tmp_path):
     (tmp_path / "u.csv").write_text("b\n2\n")
     src.add_file(tmp_path / "u.csv")
     assert {x.name: x.loaded_at is not None for x in src.schema()} == {"t": False, "u": True}
+
+
+def test_close_waits_for_a_read_in_flight(tmp_path):
+    src = FileDataSource("files", tmp_path / "f.duckdb")
+    started, out = threading.Event(), {}
+
+    def slow_read():
+        with src.reader() as cur:
+            started.set()
+            time.sleep(0.3)
+            out["n"] = cur.execute("SELECT 42").fetchall()[0][0]
+
+    t = threading.Thread(target=slow_read)
+    t.start()
+    started.wait()
+    src.close()  # used to fail: DuckDB refuses to close a connection whose cursor is busy
+    t.join()
+    assert out["n"] == 42
