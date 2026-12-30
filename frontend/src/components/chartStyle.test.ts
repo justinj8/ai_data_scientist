@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { hasLegend, humanize, styleLayout, styleTraces, tidyHover, tidyLayout } from "./chartStyle";
+import { donutTotal, hasLegend, humanize, styleLayout, styleTraces, themeColorAxis, tidyHover, tidyLayout, valueFormat } from "./chartStyle";
 
 const SURFACE = "#1c1c1e";
 const COLORS = ["#0a84ff"];
@@ -116,4 +116,41 @@ test("axis titles read as words, a date axis drops its title, and a legend named
   expect(hasLegend(data, {})).toBe(true);
   expect(hasLegend([data[0]], {})).toBe(false);
   expect(hasLegend(data, { showlegend: false })).toBe(false);
+});
+
+test("a few lone bars carry their values; a crowded or labelled row doesn't", () => {
+  const [few] = styleTraces([{ type: "bar", x: ["a", "b", "c"], y: [2_100_000, 787_000, 5_050_000] }], SURFACE, COLORS) as { texttemplate?: string; textposition?: string }[];
+  expect(few.texttemplate).toBe("%{y:.3~s}");
+  expect(few.textposition).toBe("outside");
+  const many = Array.from({ length: 12 }, (_, i) => i);
+  const [crowded] = styleTraces([{ type: "bar", x: many, y: many }], SURFACE, COLORS) as { texttemplate?: string }[];
+  expect(crowded.texttemplate).toBeUndefined();
+  const [own] = styleTraces([{ type: "bar", x: ["a", "b", "c"], y: [1, 2, 3], text: ["x", "y", "z"] }], SURFACE, COLORS) as { texttemplate?: string }[];
+  expect(own.texttemplate).toBeUndefined();
+  expect([valueFormat([193.2]), valueFormat([0.12]), valueFormat([25_000])]).toEqual([",.1~f", ".3~g", ".3~s"]);
+});
+
+test("histograms close their gaps, and big WebGL scatters get small faint points", () => {
+  const colors = { grid: "#333", muted: "#777" };
+  expect((styleLayout([{ type: "histogram" }], colors) as { bargap: number }).bargap).toBe(0.04);
+  const xs = Array.from({ length: 1500 }, (_, i) => i);
+  const [dense] = styleTraces([{ type: "scattergl", mode: "markers", x: xs, y: xs }], SURFACE, COLORS) as { marker: { size: number; opacity: number } }[];
+  expect(dense.marker).toMatchObject({ size: 4, opacity: 0.45 });
+});
+
+test("Plotly's red-blue correlation scale takes the app's colors and a slim bar", () => {
+  const theme = { positive: "#0a84ff", negative: "#ffad33", middle: "#eee", muted: "#777" };
+  const rdbuR = [[0, "rgb(5,48,97)"], [0.5, "rgb(247,247,247)"], [1, "rgb(103,0,31)"]];
+  const out = themeColorAxis({ coloraxis: { colorscale: rdbuR, cmin: -1, cmax: 1 } }, theme) as { coloraxis: { colorscale: unknown[]; colorbar: { thickness: number } } };
+  expect(out.coloraxis.colorscale).toEqual([[0, "#ffad33"], [0.5, "#eee"], [1, "#0a84ff"]]);
+  expect(out.coloraxis.colorbar.thickness).toBe(10);
+  const viridis = [[0, "#440154"], [1, "#fde725"]];
+  expect((themeColorAxis({ coloraxis: { colorscale: viridis } }, theme) as { coloraxis: { colorscale: unknown } }).coloraxis.colorscale).toBe(viridis);
+});
+
+test("a lone donut shows its total, and a pie counts as having a legend", () => {
+  const pie = { type: "pie", labels: ["a", "b"], values: [8_000_000, 4_800_000] };
+  expect(donutTotal([pie], "#000", "#777")?.map((a) => a.text)).toEqual(["12.8M", "Total"]);
+  expect(donutTotal([pie, pie], "#000", "#777")).toBeUndefined();
+  expect(hasLegend([pie], {})).toBe(true);
 });

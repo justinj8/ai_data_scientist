@@ -7,6 +7,8 @@ import { withAlpha } from "./chartTheme";
 
 type Obj = Record<string, unknown>;
 type Trace = Obj & {
+  text?: unknown;
+  texttemplate?: unknown;
   type?: string;
   mode?: string;
   orientation?: string;
@@ -59,8 +61,10 @@ export function tidyHover(t: Trace): string | undefined {
   return lines.join("<br>") + (m?.[2] ?? "<extra></extra>");
 }
 
-const isLine = (t: Trace) => (t.type ?? "scatter") === "scatter" && (t.mode ?? "lines").includes("lines") && !(t.mode ?? "").includes("markers");
-const isPoints = (t: Trace) => (t.type ?? "scatter") === "scatter" && (t.mode ?? "").includes("markers") && !(t.mode ?? "").includes("lines");
+// Plotly Express draws scatters of more than a thousand rows with WebGL ("scattergl"); they style the same.
+const isScatter = (t: Trace) => (t.type ?? "scatter") === "scatter" || t.type === "scattergl";
+const isLine = (t: Trace) => isScatter(t) && (t.mode ?? "lines").includes("lines") && !(t.mode ?? "").includes("markers");
+const isPoints = (t: Trace) => isScatter(t) && (t.mode ?? "").includes("markers") && !(t.mode ?? "").includes("lines");
 
 // "2025", "2025-03", "Q4", "March 2025", "2025-03-01": labels that read as periods rather than groups.
 const PERIOD = /^(\d{4}([-/]\d{1,2}([-/]\d{1,2})?)?|Q[1-4]( \d{4})?|[A-Z][a-z]+ \d{4})$/;
@@ -89,6 +93,33 @@ function lead(t: Trace, colors: string[]): Trace {
   return { ...t, marker: { ...t.marker, color: values.map((_, i) => (i === at ? base : withAlpha(base, 0.5))) } };
 }
 
+/** A d3 number format that reads well for values of this size: 12.8M and 250k for big numbers, 193.2 for
+ *  everyday ones, three significant figures for small ones. */
+export function valueFormat(values: number[]): string {
+  const hi = Math.max(0, ...values.map(Math.abs));
+  if (hi >= 10_000) return ".3~s";
+  if (hi >= 1) return ",.1~f";
+  return ".3~g";
+}
+
+/** A few bars carry their values at their tips, so the exact figure reads without hovering. A crowded
+ *  row, a stacked or grouped chart, or bars that already label themselves are left alone. */
+function labelBars(t: Trace): Trace {
+  if (t.text !== undefined || t.texttemplate !== undefined) return t;
+  const horizontal = t.orientation === "h";
+  const values = numbers(horizontal ? t.x : t.y);
+  const count = ((horizontal ? t.x : t.y) ?? []).length;
+  if (count === 0 || count > 8 || values.length !== count) return t;
+  const axis = horizontal ? "x" : "y";
+  return {
+    ...t,
+    texttemplate: `%{${axis}:${valueFormat(values)}}`,
+    textposition: "outside",
+    cliponaxis: false,
+    textfont: { size: 11 },
+  };
+}
+
 /** Trace defaults, for traces whose theme colors are already resolved. `surface` is the color behind the
  *  chart (marker outlines blend into it); `colors` is the colorway, for a line that names no color. */
 export function styleTraces(data: unknown[], surface: string, colors: string[]): unknown[] {
@@ -102,8 +133,11 @@ export function styleTraces(data: unknown[], surface: string, colors: string[]):
     switch (t.type ?? "scatter") {
       case "bar": {
         const styled = under({ marker: { cornerradius: 6, line: { width: 0 } } }, t);
-        return bars.length === 1 ? lead(styled as Trace, colors) : styled;
+        return bars.length === 1 ? labelBars(lead(styled as Trace, colors)) : styled;
       }
+      case "histogram":
+        // Bins sit almost edge to edge, so the shape of the distribution reads as one silhouette.
+        return under({ marker: { cornerradius: 2, line: { width: 0 } } }, t);
       case "heatmap":
         return under({ xgap: 2, ygap: 2 }, t);
       case "box": {
@@ -114,8 +148,13 @@ export function styleTraces(data: unknown[], surface: string, colors: string[]):
       }
       case "pie":
         return under({ hole: 0.62, sort: false, marker: { line: { color: surface, width: 2 } } }, t);
-      case "scatter": {
-        if (isPoints(t)) return under({ marker: { size: 8, opacity: 0.8, line: { color: surface, width: 1 } } }, t);
+      case "scatter":
+      case "scattergl": {
+        if (isPoints(t)) {
+          // Past a thousand points, big outlined dots pile into a blot; small faint ones show where they gather.
+          const dense = ((t.x ?? t.y ?? []) as unknown[]).length > 1000;
+          return under({ marker: dense ? { size: 4, opacity: 0.45, line: { width: 0 } } : { size: 8, opacity: 0.8, line: { color: surface, width: 1 } } }, t);
+        }
         if (!isLine(t)) return t;
         const base: Obj = { line: { width: 2.4 } };
         // A lone line over non-negative values gets a fade beneath it, as the trends do.
@@ -171,7 +210,8 @@ export function styleLayout(data: unknown[], colors: { grid: string; muted: stri
   return {
     xaxis: axis(horizontal),
     yaxis: axis(!horizontal),
-    bargap: 0.32,
+    // Histogram bins nearly touch; category bars keep room between them.
+    bargap: traces.some((t) => t.type === "histogram") ? 0.04 : 0.32,
     ...(lineChart ? { hovermode: "x unified" } : {}),
   };
 }
@@ -215,6 +255,43 @@ export function tidyLayout(layout: Obj, data: unknown[]): Obj {
 /** Whether the chart will draw a legend: more than one trace that shows in it. */
 export function hasLegend(data: unknown[], layout: Obj | undefined): boolean {
   if (layout?.showlegend === false) return false;
-  const shown = (data.filter(isObj) as Trace[]).filter((t) => t.showlegend !== false && t.type !== "pie" && t.type !== "heatmap");
+  const traces = data.filter(isObj) as Trace[];
+  // A pie lists its slices in the legend.
+  if (traces.some((t) => t.type === "pie" && t.showlegend !== false && ((t.labels as unknown[] | undefined)?.length ?? 0) > 1)) return true;
+  const shown = traces.filter((t) => t.showlegend !== false && t.type !== "pie" && t.type !== "heatmap");
   return shown.length > 1;
+}
+
+// Plotly's RdBu diverging scale (correlations ask for it), in either direction: its end colors.
+const RDBU_BLUE = "rgb(5,48,97)";
+const RDBU_RED = "rgb(103,0,31)";
+
+/** Color scales and color bars in the app's palette. A Plotly red-blue diverging scale becomes one that runs
+ *  from `negative` through a near-clear middle to `positive`, the accent, so a correlation of 0.9 reads in the
+ *  same blue as everything else that matters. Every color bar gets slim and loses its outline. */
+export function themeColorAxis(layout: Obj, theme: { positive: string; negative: string; middle: string; muted: string }): Obj {
+  const axis = layout.coloraxis;
+  if (!isObj(axis)) return layout;
+  const scale = Array.isArray(axis.colorscale) ? (axis.colorscale as [number, string][]) : null;
+  const first = scale?.[0]?.[1]?.replace(/\s/g, "");
+  const last = scale?.[scale.length - 1]?.[1]?.replace(/\s/g, "");
+  const ours = (low: string, high: string) => [[0, low], [0.5, theme.middle], [1, high]];
+  const colorscale =
+    first === RDBU_BLUE && last === RDBU_RED ? ours(theme.negative, theme.positive) : first === RDBU_RED && last === RDBU_BLUE ? ours(theme.positive, theme.negative) : axis.colorscale;
+  const colorbar = { thickness: 10, outlinewidth: 0, len: 0.85, tickfont: { size: 10, color: theme.muted }, ...(isObj(axis.colorbar) ? axis.colorbar : {}) };
+  return { ...layout, coloraxis: { ...axis, colorscale, colorbar } };
+}
+
+/** A lone donut shows its total in the hole. */
+export function donutTotal(data: unknown[], label: string, muted: string): Obj[] | undefined {
+  const pies = (data.filter(isObj) as Trace[]).filter((t) => t.type === "pie");
+  if (pies.length !== 1 || (data as unknown[]).length !== 1) return undefined;
+  const values = numbers(pies[0].values);
+  if (values.length === 0 || values.some((v) => v < 0)) return undefined;
+  const total = values.reduce((a, b) => a + b, 0);
+  const fmt = total >= 10_000 ? `${+(total / (total >= 1e9 ? 1e9 : total >= 1e6 ? 1e6 : 1e3)).toPrecision(3)}${total >= 1e9 ? "B" : total >= 1e6 ? "M" : "k"}` : (+total.toPrecision(4)).toLocaleString();
+  return [
+    { text: fmt, showarrow: false, x: 0.5, y: 0.53, xref: "paper", yref: "paper", font: { size: 22, color: label } },
+    { text: "Total", showarrow: false, x: 0.5, y: 0.42, xref: "paper", yref: "paper", font: { size: 11, color: muted } },
+  ];
 }

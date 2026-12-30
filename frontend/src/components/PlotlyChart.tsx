@@ -4,7 +4,7 @@ import type { PlotlyFigure } from "../api/types";
 import { Button } from "../ui/Button";
 import { useReducedMotionSafe } from "../ui/motion";
 import { Shimmer } from "../ui/Shimmer";
-import { hasLegend, layer, styleLayout, styleTraces, tidyLayout } from "./chartStyle";
+import { donutTotal, hasLegend, layer, styleLayout, styleTraces, themeColorAxis, tidyLayout } from "./chartStyle";
 import { colorway, cssVar, recolor } from "./chartTheme";
 import { loadPlotly, type PlotlyApi } from "./chartLibrary";
 
@@ -176,7 +176,14 @@ export function PlotlyChart({
       // a gradient fill (it throws mid-draw and the chart is lost), so charts with one update in place instead.
       const drawn = ((el as GraphDiv & { data?: unknown[] }).data?.length ?? 0) > 0;
       const gradient = data.some((t) => typeof t === "object" && t !== null && "fillgradient" in t);
-      const own = tidyLayout(figure.layout ?? {}, data);
+      const own = themeColorAxis(tidyLayout(figure.layout ?? {}, data), {
+        positive: colors[0],
+        negative: cssVar("--chart-4") || "#e98400",
+        // Opaque, so Plotly picks readable text for the cells near zero in both themes.
+        middle: cssVar("--glass-solid") || "#f3f6fa",
+        muted,
+      });
+      const total = own.annotations === undefined ? donutTotal(data, cssVar("--label"), muted) : undefined;
       const titled = Boolean(own.title);
       // A title and a legend share the top: the title sits at the top edge and the legend in a row beneath
       // it, instead of both drawing on the same line.
@@ -186,6 +193,7 @@ export function PlotlyChart({
         bargap: styled.bargap,
         ...(styled.hovermode ? { hovermode: styled.hovermode } : {}),
         ...own,
+        ...(total ? { annotations: total.map((a) => ({ ...a, font: { family: DISPLAY_FONT, ...(a.font as object) } })) } : {}),
         template: undefined,
         height,
         autosize: true,
@@ -291,9 +299,31 @@ export function PlotlyChart({
   );
 }
 
+/** Saves a drawn chart as a PNG. On screen a chart is see-through over the glass; the file gets the pane's
+ *  solid color behind it instead, so light text in dark mode doesn't vanish on a white page. */
 export async function downloadChartPng(el: HTMLElement, name: string) {
-  const plot = el.querySelector(".js-plotly-plot") as HTMLElement | null;
-  if (plot) await (await loadPlotly()).downloadImage(plot, { format: "png", filename: name, width: 1200, height: 700 });
+  const plot = el.querySelector(".js-plotly-plot") as (HTMLElement & { data?: unknown[]; layout?: Record<string, unknown> }) | null;
+  if (!plot) return;
+  const api = await loadPlotly();
+  const options = { format: "png" as const, filename: name, width: 1200, height: 700 };
+  const solid = cssVar("--glass-solid") || "#ffffff";
+  if (plot.data && plot.layout) {
+    // A file needs a border the pane gave it on screen: room around the plot and the title off the edge.
+    const margin = { ...((plot.layout.margin as object) ?? {}) } as Record<string, number>;
+    const title = plot.layout.title as Record<string, unknown> | undefined;
+    const layout = {
+      ...plot.layout,
+      paper_bgcolor: solid,
+      plot_bgcolor: solid,
+      width: undefined,
+      height: undefined,
+      margin: { ...margin, l: (margin.l ?? 48) + 24, r: (margin.r ?? 12) + 24, t: (margin.t ?? 16) + 20, b: (margin.b ?? 36) + 16 },
+      ...(title ? { title: { ...title, pad: { t: 20, l: 24 } } } : {}),
+    };
+    await api.downloadImage({ data: plot.data, layout } as unknown as HTMLElement, options);
+  } else {
+    await api.downloadImage(plot, options);
+  }
 }
 
 export default PlotlyChart;
