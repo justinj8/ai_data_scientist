@@ -82,3 +82,24 @@ async def test_orchestrator_revises_ungrounded_answer(settings, session):
     assert "99,999" in revision_prompt
     v = next(e for e in events if e.type == "verification")
     assert v.status == "verified" and session.questions[-1].verification.status == "verified"
+
+
+async def test_failed_revision_keeps_the_first_answer(settings, session):
+    """A provider error during revision must not discard the answer the user already saw."""
+    from adsci.llm.base import ProviderUnavailable
+
+    orch = Orchestrator(default_registry(), Verifier(settings), settings)
+    q = {"source": "files", "query": "select count(*) as n from orders", "purpose": "count"}
+    fake = FakeAdapter([
+        [text("Plan: count"), call("c1", "run_sql", q), end("tool_use")],
+        [text("There are 99,999 orders."), end()],
+        ProviderUnavailable("Anthropic is overloaded right now", provider="anthropic"),
+    ], json_responses=[{"issues": []}])
+    events = [e async for e in orch.run(session, "How many orders?", fake, MODEL)]
+    assert "error" not in [e.type for e in events]
+    assert events[-1].type == "done" and events[-1].answer == "There are 99,999 orders."
+    v = next(e for e in events if e.type == "verification")
+    assert v.status == "warnings" and any("revision could not run" in n for n in v.notes)
+    # History is rolled back to before the revision request, so it stays valid for the next question.
+    assert session.history[-1].role == "assistant" and session.history[-1].text == "There are 99,999 orders."
+    assert session.questions[-1].answer == "There are 99,999 orders."

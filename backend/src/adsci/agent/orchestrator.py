@@ -49,6 +49,14 @@ STEP_LIMIT_NOTE = (
     "Answer now with what you have found, and say what remains uncertain."
 )
 REVISION_STEPS = 3
+TRUNCATED_NOTE = (
+    "Your reply was cut off at the output length limit. Reply again with the complete answer, more concisely: "
+    "lead with the result and keep supporting detail short."
+)
+REPEATED_ERROR_NOTE = (
+    "The {tool} call failed with the same error as before: {error}. Do not retry the same call. Change approach: "
+    "check the table and column names in the schema, simplify the query or code, or use a different tool."
+)
 
 
 class StepRecord(BaseModel):
@@ -81,11 +89,15 @@ class _Run:
     answer: str = ""
     record: QuestionRecord | None = None
     plan_seen: bool = False
+    # How often each (tool, first line of error) has come back in this run.
+    error_counts: dict[tuple[str, str], int] = field(default_factory=dict)
 
 
 def _add_usage(total: Usage, u: Usage) -> Usage:
     cost = None if total.cost_usd is None and u.cost_usd is None else (total.cost_usd or 0) + (u.cost_usd or 0)
     return Usage(input_tokens=total.input_tokens + u.input_tokens, output_tokens=total.output_tokens + u.output_tokens,
+                 cache_read_tokens=total.cache_read_tokens + u.cache_read_tokens,
+                 cache_write_tokens=total.cache_write_tokens + u.cache_write_tokens,
                  cost_usd=cost, billed_to=u.billed_to)
 
 
@@ -141,15 +153,11 @@ class Orchestrator:
             yield AnswerEvent(text=run.answer)
             result = await self.verifier.verify(question, run.answer, run.outputs, adapter, model)
             if result.status == "warnings":
-                feedback = self._revision_request(result)
-                run.messages.append(Message(role="user", parts=[TextPart(text=feedback)]))
-                async for event in self._loop(run, ctx, adapter, model, system, tools,
-                                              run.steps + REVISION_STEPS):
-                    yield event
-                if run.answer is None:
-                    return
-                yield AnswerEvent(text=run.answer, revised=True)
-                result = await self.verifier.verify(question, run.answer, run.outputs, adapter, model)
+                async for event in self._revise(run, result, question, ctx, adapter, model, system, tools):
+                    if isinstance(event, VerificationResult):
+                        result = event
+                    else:
+                        yield event
         except ProviderError as e:
             yield ErrorEvent(message=e.message, user_action=e.user_action)
             return
@@ -170,6 +178,36 @@ class Orchestrator:
         session.model_id = model.id
         yield DoneEvent(question_id=qid, answer=run.answer, steps=run.steps)
 
+    async def _revise(self, run: _Run, first: VerificationResult, question: str, ctx: ToolContext,
+                      adapter: LLMAdapter, model: ModelInfo, system: str, tools) -> AsyncIterator:
+        """One revision pass. Yields stream events, then the final ``VerificationResult``.
+
+        The user has already seen the first answer, so a revision that fails (provider error, busy kernels, an
+        empty or refused reply) must not throw it away: the first answer is kept, stamped as needing review, and
+        the history is restored to before the revision so it stays valid for the next question.
+        """
+        first_answer, snapshot = run.answer, list(run.messages)
+        failure: str | None = None
+        try:
+            run.messages.append(Message(role="user", parts=[TextPart(text=self._revision_request(first))]))
+            async for event in self._loop(run, ctx, adapter, model, system, tools, run.steps + REVISION_STEPS):
+                if isinstance(event, ErrorEvent):
+                    failure = event.message
+                    continue
+                yield event
+            if failure is None and run.answer is not None:
+                yield AnswerEvent(text=run.answer, revised=True)
+                yield await self.verifier.verify(question, run.answer, run.outputs, adapter, model)
+                return
+            failure = failure or "no revised answer was returned"
+        except ProviderError as e:
+            failure = e.message
+        except PoolExhausted:
+            failure = BUSY_MESSAGE
+        run.messages, run.answer = snapshot, first_answer
+        first.notes.append(f"The automatic revision could not run ({failure}); this is the first answer, unrevised.")
+        yield first
+
     @staticmethod
     def _revision_request(result: VerificationResult) -> str:
         lines = ["A reviewer checked your answer against the tool results and found problems:"]
@@ -181,10 +219,26 @@ class Orchestrator:
         )
         return "\n".join(lines)
 
+    @staticmethod
+    def _repeat_error_nudge(run: _Run, calls: list[ToolCallPart], results: list[ToolResultPart]) -> str | None:
+        """A note for the model when a tool error repeats, so it changes approach instead of spending steps."""
+        names = {c.id: c.name for c in calls}
+        nudge = None
+        for r in results:
+            if not r.is_error or r.content.startswith("Not run:"):
+                continue
+            first_line = next((ln.strip() for ln in r.content.splitlines() if ln.strip()), "")[:200]
+            key = (names.get(r.tool_call_id, "tool"), first_line)
+            run.error_counts[key] = run.error_counts.get(key, 0) + 1
+            if run.error_counts[key] >= 2:
+                nudge = REPEATED_ERROR_NOTE.format(tool=key[0], error=first_line)
+        return nudge
+
     async def _loop(self, run: _Run, ctx: ToolContext, adapter: LLMAdapter, model: ModelInfo, system: str,
                     tools, max_steps: int) -> AsyncIterator:
         """Run model turns until the model answers. Sets run.answer (None after a reported error)."""
         limit_noted = False
+        truncation_retried = False
         while True:
             text_parts: list[str] = []
             calls: list[ToolCallPart] = []
@@ -211,12 +265,21 @@ class Orchestrator:
                 yield ErrorEvent(message="The model declined to answer this request. Try rephrasing it or "
                                          "switching to another model.", user_action="switch_model")
                 return
+            truncated = end is not None and end.stop_reason == "max_tokens"
             if not calls:
+                if truncated and not truncation_retried:
+                    # The reply hit the output limit mid-answer: ask once for a complete, shorter one rather
+                    # than presenting (and verifying) a cut-off answer.
+                    truncation_retried = True
+                    run.messages.append(Message(role="user", parts=[TextPart(text=TRUNCATED_NOTE)]))
+                    continue
                 if not text:
                     run.answer = None
                     yield ErrorEvent(message="The model returned an empty response. Please try again.",
                                      user_action="retry")
                     return
+                if truncated:
+                    text += "\n\n_This answer was cut off at the model's output limit._"
                 run.answer = text
                 yield AnswerStartEvent()
                 return
@@ -263,6 +326,8 @@ class Orchestrator:
                                                    blocks=[b.model_dump() for b in out.ui], is_error=out.is_error))
                 results.append(ToolResultPart(tool_call_id=c.id, content=out.summary, is_error=out.is_error))
             parts: list = list(results)
+            if (nudge := self._repeat_error_nudge(run, calls, results)) is not None:
+                parts.append(TextPart(text=nudge))
             if run.steps >= max_steps and not limit_noted:
                 parts.append(TextPart(text=STEP_LIMIT_NOTE))
                 limit_noted = True

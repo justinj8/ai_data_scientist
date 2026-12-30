@@ -60,3 +60,13 @@ def test_summarize_huge_frame_stays_small():
 def test_summarize_small_frame_lists_rows():
     text = summarize_frame(pd.DataFrame({"region": ["West", "East"], "aov": [80.5, 70.25]}))
     assert "West" in text and "80.5" in text
+
+
+async def test_invalid_json_arguments_become_a_correctable_error(settings):
+    from adsci.llm.openai_adapter import _parse_arguments
+    from adsci.tools.base import ToolContext, default_registry
+
+    args = _parse_arguments('{"source": "files", "query": "select')
+    out = await default_registry().execute("run_sql", args, ToolContext(session=None, settings=settings))
+    assert out.is_error and "not valid JSON" in out.summary
+    assert _parse_arguments('{"a": 1}') == {"a": 1} and _parse_arguments(None) == {}

@@ -139,3 +139,35 @@ async def test_no_answer_start_on_refusal_or_empty(orch, session):
     for stop, parts in (("refusal", [text("no")]), ("end_turn", [])):
         events = await collect(orch, session, "q", FakeAdapter([[*parts, end(stop)]]))
         assert "answer_start" not in types(events)
+
+
+async def test_truncated_answer_is_retried_once(orch, session):
+    fake = FakeAdapter([
+        [text("West has the most orders because"), end("max_tokens")],
+        [text("West has the most orders."), end()],
+    ])
+    events = await collect(orch, session, "q", fake)
+    assert events[-1].type == "done" and events[-1].answer == "West has the most orders."
+    assert "cut off" in fake.calls[1]["messages"][-1].text
+
+
+async def test_truncated_twice_is_flagged_not_hidden(orch, session):
+    fake = FakeAdapter([[text("Part one"), end("max_tokens")], [text("Part two"), end("max_tokens")]])
+    events = await collect(orch, session, "q", fake)
+    assert events[-1].type == "done" and "cut off at the model's output limit" in events[-1].answer
+
+
+async def test_repeated_tool_error_nudges_a_change_of_approach(orch, session):
+    bad = {**Q_SQL, "query": "select nope from orders"}
+
+    def script(messages):
+        n = sum(1 for m in messages for p in m.parts if isinstance(p, ToolResultPart))
+        if n < 2:
+            return [call(f"c{n}", "run_sql", bad), end("tool_use")]
+        return [text("Gave up."), end()]
+
+    fake = FakeAdapter(script)
+    await collect(orch, session, "q", fake)
+    first_retry, second_retry = fake.calls[1]["messages"][-1], fake.calls[2]["messages"][-1]
+    assert not any(isinstance(p, TextPart) and "same error" in p.text for p in first_retry.parts)
+    assert any(isinstance(p, TextPart) and "same error" in p.text for p in second_retry.parts)

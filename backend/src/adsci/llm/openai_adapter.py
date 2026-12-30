@@ -18,6 +18,7 @@ import httpx2
 
 from adsci.llm.base import AccessDenied, AuthError, ProviderError, ProviderUnavailable, RateLimitError
 from adsci.llm.types import (
+    INVALID_ARGS_KEY,
     BilledTo,
     Message,
     ModelInfo,
@@ -84,6 +85,15 @@ def to_responses_input(messages: list[Message], provider: str) -> list[dict]:
                 items.append({"type": "function_call", "call_id": p.id, "name": p.name,
                               "arguments": json.dumps(p.arguments)})
     return items
+
+
+def _parse_arguments(raw: str | None) -> dict:
+    """Tool-call arguments as a dict; malformed JSON is passed on for the tool registry to report to the model."""
+    try:
+        args = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return {INVALID_ARGS_KEY: raw}
+    return args if isinstance(args, dict) else {INVALID_ARGS_KEY: raw}
 
 
 class OpenAICompatAdapter:
@@ -191,7 +201,7 @@ class OpenAICompatAdapter:
         calls = [o for o in output if o.get("type") == "function_call"]
         for c in calls:
             yield ToolCallEvent(call=ToolCallPart(id=c["call_id"], name=c["name"],
-                                                  arguments=json.loads(c.get("arguments") or "{}")))
+                                                  arguments=_parse_arguments(c.get("arguments"))))
         reason = getattr(getattr(final, "incomplete_details", None), "reason", None)
         if calls:
             stop = "tool_use"

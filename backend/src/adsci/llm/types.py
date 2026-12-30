@@ -13,6 +13,11 @@ class TextPart(BaseModel):
     text: str
 
 
+# Set as the only argument when a provider returned tool arguments that are not valid JSON (usually because the
+# reply was cut off). The tool registry turns it into an error the model can correct.
+INVALID_ARGS_KEY = "__invalid_json__"
+
+
 class ToolCallPart(BaseModel):
     type: Literal["tool_call"] = "tool_call"
     id: str
@@ -60,6 +65,9 @@ BilledTo = Literal["api_key", "chatgpt_plan", "supergrok_plan"]
 class Usage(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
+    # Prompt-cache traffic (Anthropic), not included in ``input_tokens``.
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
     cost_usd: float | None = None
     billed_to: BilledTo = "api_key"
 

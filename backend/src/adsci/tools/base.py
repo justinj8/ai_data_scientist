@@ -15,7 +15,7 @@ from adsci.config import Settings
 from adsci.data.base import DataRef
 from adsci.data.sql_guard import UnsafeSQLError
 from adsci.kernel.pool import PoolExhausted
-from adsci.llm.types import ToolSpec
+from adsci.llm.types import INVALID_ARGS_KEY, ToolSpec
 
 # ---------------------------------------------------------------- UI blocks
 
@@ -202,6 +202,9 @@ class ToolRegistry:
         tool = self._tools.get(name)
         if tool is None:
             return _error(f"Unknown tool '{name}'. Available tools: {', '.join(self._tools)}.")
+        if INVALID_ARGS_KEY in raw_args:
+            return _error(f"The arguments for {name} were not valid JSON (the reply may have been cut off). "
+                          "Call the tool again with complete, shorter arguments.")
         try:
             args = tool.Input.model_validate(raw_args)
         except ValidationError as e:

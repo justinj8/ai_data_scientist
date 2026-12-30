@@ -26,3 +26,17 @@ def test_over_budget_clips_old_results_and_strips_their_provider_state():
     results = [p.content for m in out for p in m.parts if isinstance(p, ToolResultPart)]
     assert len(results[0]) <= 600 and len(results[1]) <= 600 and len(results[2]) == 50_000
     assert out[1].provider_state is None and out[9].provider_state is not None
+
+
+def test_agent_notes_are_not_question_starts():
+    from adsci.agent.history import _question_starts
+    from adsci.agent.orchestrator import TRUNCATED_NOTE, Orchestrator
+    from adsci.agent.verifier import VerificationResult
+
+    revision = Orchestrator._revision_request(VerificationResult(status="warnings", issues=["x"]))
+    msgs = [Message(role="user", parts=[TextPart(text="Q1")]),
+            Message(role="assistant", parts=[TextPart(text="A")]),
+            Message(role="user", parts=[TextPart(text=revision)]),
+            Message(role="assistant", parts=[TextPart(text="A2")]),
+            Message(role="user", parts=[TextPart(text=TRUNCATED_NOTE)])]
+    assert _question_starts(msgs) == [0]
