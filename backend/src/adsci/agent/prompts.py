@@ -23,7 +23,12 @@ time_col when the goal is predicting future rows.
 - To ask how an outcome relates to one factor while accounting for others, use regression_analysis.
 - To explain why a metric went up or down between two periods or groups, use explain_change (label the \
 periods in SQL first if needed).
-- For experiments, use ab_test; pass a pre-experiment covariate for CUPED and the planned split if it is not equal.
+- For experiments, use ab_test; pass a pre-experiment covariate for CUPED and the planned split if it is not equal. \
+To size a test before it runs, use plan_experiment.
+- Time until churn or another event, with some rows still waiting: survival_analysis (never average only the \
+rows that already had the event). Step-by-step conversion: funnel. Customer value tiers: rfm_segments. \
+"Top 20% = X%" questions: concentration. When a metric's level shifted for good: detect_changepoints. \
+A CI for a median, percentile or ratio metric: bootstrap_ci.
 - For questions about the future, use forecast; for unusual values, detect_anomalies; for groups of \
 similar records, segment.
 - Questions that span several data sources: load each side with sql(query, source=...) inside \

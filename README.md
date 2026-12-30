@@ -25,6 +25,13 @@ code so you can verify it.
   | `detect_anomalies` | Unusual days or rows | STL residual robust z-scores, or Isolation Forest with contributing features |
   | `segment` | Customer/record segments | k-means with k chosen by silhouette (on a sample for big tables), unusable columns skipped with a note, profiles of what distinguishes each segment |
   | `ab_test` | Experiment readout | Sample ratio mismatch check against the planned split, minimum detectable effect, absolute and relative lift with CIs, optional CUPED variance reduction |
+  | `survival_analysis` | Time to churn or any event | Kaplan-Meier curves with CIs and median time, counting rows still waiting as censored; log-rank test; Cox hazard ratios with a proportional-hazards check |
+  | `funnel` | Step-by-step conversion | Ordered steps from an event log or step columns, conversion with CIs, the weakest step, segment gaps chi-square tested and Holm-adjusted |
+  | `rfm_segments` | Customer value | Recency / frequency / monetary scores and named segments (Champions, At risk...) with their share of revenue |
+  | `concentration` | "Top 20% = X%" | Top 1/10/20/50% shares, entities for 50% and 80%, Gini, HHI, Lorenz curve |
+  | `detect_changepoints` | When a level shifted for good | Penalized binary segmentation on a regular series, before/after means with Welch tests, seasonality warning |
+  | `bootstrap_ci` | CIs without a formula | BCa bootstrap for medians, percentiles, trimmed means, ratio metrics, one group or a difference |
+  | `plan_experiment` | Sizing a test before it runs | Sample size per variant and run time for a target lift, power and alpha, Bonferroni for several arms |
   | `cohort_retention` | Retention by signup cohort | Cohort matrix and retention curves |
   | `what_if` | Scenario on a fitted model | Reports a model prediction, not a causal estimate |
   | `run_sql`, `run_python`, `create_chart` | Anything else | Read-only SQL guard; a stateful Jupyter kernel |
