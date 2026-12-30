@@ -54,3 +54,15 @@ describe("streamAsk key headers", () => {
     expect(h).not.toHaveProperty("X-Model-Provider");
   });
 });
+
+describe("SSEParser resilience", () => {
+  it("skips a malformed frame and keeps reading", () => {
+    const seen: unknown[] = [];
+    const p = new SSEParser((e) => seen.push(e));
+    p.push('data: {"type":"text_delta","text":"a"}\n\ndata: {not json\n\ndata: {"type":"text_delta","text":"b"}\n\n');
+    expect(seen).toEqual([
+      { type: "text_delta", text: "a" },
+      { type: "text_delta", text: "b" },
+    ]);
+  });
+});

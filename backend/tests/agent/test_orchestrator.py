@@ -1,11 +1,15 @@
-import pytest
+import asyncio
 
+import pytest
+from pydantic import BaseModel
+
+from adsci.agent import orchestrator
 from adsci.agent.orchestrator import Orchestrator
 from adsci.agent.verifier import Verifier
-from adsci.llm.base import RateLimitError
+from adsci.llm.base import ProviderUnavailable, RateLimitError
 from adsci.llm.fake import FakeAdapter
 from adsci.llm.types import ModelInfo, TextPart, ToolResultPart
-from adsci.tools.base import default_registry
+from adsci.tools.base import Tool, ToolOutput, ToolRegistry, default_registry
 
 from .conftest import call, end, text
 
@@ -139,3 +143,160 @@ async def test_no_answer_start_on_refusal_or_empty(orch, session):
     for stop, parts in (("refusal", [text("no")]), ("end_turn", [])):
         events = await collect(orch, session, "q", FakeAdapter([[*parts, end(stop)]]))
         assert "answer_start" not in types(events)
+
+
+async def test_truncated_answer_is_retried_once(orch, session):
+    fake = FakeAdapter([
+        [text("West has the most orders because"), end("max_tokens")],
+        [text("West has the most orders."), end()],
+    ])
+    events = await collect(orch, session, "q", fake)
+    assert events[-1].type == "done" and events[-1].answer == "West has the most orders."
+    assert "cut off" in fake.calls[1]["messages"][-1].text
+
+
+async def test_truncated_twice_is_flagged_not_hidden(orch, session):
+    fake = FakeAdapter([[text("Part one"), end("max_tokens")], [text("Part two"), end("max_tokens")]])
+    events = await collect(orch, session, "q", fake)
+    assert events[-1].type == "done" and "cut off at the model's output limit" in events[-1].answer
+
+
+async def test_repeated_tool_error_nudges_a_change_of_approach(orch, session):
+    bad = {**Q_SQL, "query": "select nope from orders"}
+
+    def script(messages):
+        n = sum(1 for m in messages for p in m.parts if isinstance(p, ToolResultPart))
+        if n < 2:
+            return [call(f"c{n}", "run_sql", bad), end("tool_use")]
+        return [text("Gave up."), end()]
+
+    fake = FakeAdapter(script)
+    await collect(orch, session, "q", fake)
+    first_retry, second_retry = fake.calls[1]["messages"][-1], fake.calls[2]["messages"][-1]
+    assert not any(isinstance(p, TextPart) and "same error" in p.text for p in first_retry.parts)
+    assert any(isinstance(p, TextPart) and "same error" in p.text for p in second_retry.parts)
+
+
+# --- Transient provider failures are retried, but only before anything has streamed ---
+
+
+@pytest.fixture
+def no_retry_wait(monkeypatch):
+    monkeypatch.setattr(orchestrator, "RETRY_DELAYS", (0.0, 0.0))
+
+
+async def test_transient_failure_before_output_is_retried(orch, session, no_retry_wait):
+    fake = FakeAdapter([ProviderUnavailable("overloaded", provider="fake"), [text("All good."), end()]])
+    events = await collect(orch, session, "q", fake)
+    assert events[-1].type == "done" and events[-1].answer == "All good."
+    assert "error" not in types(events) and len(fake.calls) == 2
+
+
+async def test_transient_failure_gives_up_after_the_retries(orch, session, no_retry_wait):
+    fake = FakeAdapter([ProviderUnavailable("overloaded", provider="fake")] * 3)
+    events = await collect(orch, session, "q", fake)
+    assert types(events) == ["model", "error"] and events[-1].user_action == "retry"
+    assert len(fake.calls) == 3 and session.history == []
+
+
+async def test_non_transient_failure_is_not_retried(orch, session, no_retry_wait):
+    fake = FakeAdapter([RateLimitError("limit", provider="fake"), [text("never"), end()]])
+    events = await collect(orch, session, "q", fake)
+    assert types(events) == ["model", "error"] and len(fake.calls) == 1
+
+
+class _FailsMidStream(FakeAdapter):
+    async def stream(self, **kw):
+        self.calls.append(kw)
+        yield text("Partial ")
+        raise ProviderUnavailable("connection dropped", provider="fake")
+
+
+async def test_no_retry_once_text_has_streamed(orch, session, no_retry_wait):
+    fake = _FailsMidStream([])
+    events = await collect(orch, session, "q", fake)
+    assert types(events) == ["model", "text_delta", "error"] and len(fake.calls) == 1
+
+
+# --- Independent read-only calls in one turn run concurrently ---
+
+
+class _ReadTool(Tool):
+    """Stands in for a read-only tool; every call waits at a shared barrier, so a sequential run would hang."""
+
+    description = "test"
+
+    class Input(BaseModel):
+        purpose: str = ""
+        n: int = 0
+
+    def __init__(self, name: str, barrier: asyncio.Barrier | None = None) -> None:
+        self.name, self.barrier, self.log = name, barrier, []
+
+    async def run(self, args, ctx):
+        self.log.append(("start", args.n))
+        if self.barrier is not None:
+            await asyncio.wait_for(self.barrier.wait(), timeout=2)
+        self.log.append(("end", args.n))
+        return ToolOutput(summary=f"result {args.n}")
+
+
+async def test_read_only_calls_in_one_turn_run_together_and_report_in_order(settings, session):
+    sql = _ReadTool("run_sql", asyncio.Barrier(2))
+    profile = _ReadTool("profile_dataset", asyncio.Barrier(1))
+    orch = Orchestrator(ToolRegistry([sql, profile]), Verifier(settings), settings)
+    fake = FakeAdapter([
+        [call("a", "run_sql", {"n": 1}), call("b", "profile_dataset", {"n": 2}), call("c", "run_sql", {"n": 3}),
+         end("tool_use")],
+        [text("Done."), end()],
+    ])
+    events = await collect(orch, session, "q", fake)
+    steps = [(e.type, e.step_id) for e in events if e.type in ("step_start", "step_output")]
+    qid = events[0].question_id
+    assert steps == [("step_start", f"{qid}-1"), ("step_start", f"{qid}-2"), ("step_start", f"{qid}-3"),
+                     ("step_output", f"{qid}-1"), ("step_output", f"{qid}-2"), ("step_output", f"{qid}-3")]
+    assert sql.log[:2] == [("start", 1), ("start", 3)]  # the second SQL call started before the first finished
+    results = [p for p in fake.calls[1]["messages"][-1].parts if isinstance(p, ToolResultPart)]
+    assert [(r.tool_call_id, r.content) for r in results] == [("a", "result 1"), ("b", "result 2"),
+                                                              ("c", "result 3")]
+    assert [s.tool for s in session.questions[0].steps] == ["run_sql", "profile_dataset", "run_sql"]
+
+
+async def test_parallel_turn_respects_the_step_limit(settings, session):
+    settings.max_agent_steps = 2
+    sql = _ReadTool("run_sql", asyncio.Barrier(2))
+    orch = Orchestrator(ToolRegistry([sql]), Verifier(settings), settings)
+    fake = FakeAdapter([
+        [call("a", "run_sql", {"n": 1}), call("b", "run_sql", {"n": 2}), call("c", "run_sql", {"n": 3}),
+         end("tool_use")],
+        [text("Done."), end()],
+    ])
+    events = await collect(orch, session, "q", fake)
+    assert types(events).count("step_start") == 2
+    results = [p for p in fake.calls[1]["messages"][-1].parts if isinstance(p, ToolResultPart)]
+    assert [r.content for r in results] == ["result 1", "result 2", "Not run: step limit reached."]
+
+
+async def test_a_turn_with_any_other_tool_stays_sequential(settings, session):
+    sql, py = _ReadTool("run_sql"), _ReadTool("run_python")
+    orch = Orchestrator(ToolRegistry([sql, py]), Verifier(settings), settings)
+    fake = FakeAdapter([
+        [call("a", "run_sql", {"n": 1}), call("b", "run_python", {"n": 2}), end("tool_use")],
+        [text("Done."), end()],
+    ])
+    events = await collect(orch, session, "q", fake)
+    assert [e.type for e in events if e.type.startswith("step_")] == [
+        "step_start", "step_output", "step_start", "step_output"]
+
+
+# --- Follow-ups may reuse numbers established earlier in the conversation ---
+
+
+async def test_follow_up_reusing_earlier_numbers_is_grounded(orch, session):
+    q = {**Q_SQL, "query": "select 4242 as n from orders limit 1"}
+    first = FakeAdapter([[call("c1", "run_sql", q), end("tool_use")], [text("There are 4,242 orders."), end()]])
+    events = await collect(orch, session, "How many?", first)
+    assert next(e for e in events if e.type == "verification").status == "verified"
+    second = FakeAdapter([[text("As found earlier, 4,242 orders; 4,242 was the total."), end()]])
+    events = await collect(orch, session, "Remind me?", second)
+    assert next(e for e in events if e.type == "verification").status == "verified"

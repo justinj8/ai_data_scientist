@@ -22,7 +22,7 @@ _FORBIDDEN_NODES = tuple(t for n in _FORBIDDEN_NODE_NAMES if (t := getattr(exp, 
 # Functions that read files, run SQL on other servers (whose SQL hides in a string), or have side effects
 # (killing sessions, changing settings, locks, notifications). Matched case-insensitively.
 _FORBIDDEN_FUNC_EXACT = {
-    "glob", "load_file", "pg_sleep", "sleep", "benchmark", "query_table", "query",
+    "glob", "load_file", "sleep", "benchmark", "query_table", "query",
     # federated / nested-SQL carriers
     "openquery", "openrowset", "opendatasource", "external_query", "query_to_xml", "query_to_xmlschema",
     "query_to_xml_and_xmlschema", "cursor_to_xml", "cursor_to_xmlschema",
@@ -34,6 +34,7 @@ _FORBIDDEN_FUNC_EXACT = {
 }
 _FORBIDDEN_FUNC_PREFIX = (
     "read_", "pg_read", "pg_ls", "pg_stat_file", "pg_file", "lo_", "dblink", "xp_", "sp_",
+    "pg_sleep",  # pg_sleep, pg_sleep_for, pg_sleep_until
     "pg_terminate", "pg_cancel", "pg_advisory", "pg_try_advisory", "pg_create_", "pg_drop_", "pg_replication",
     "pg_logical", "pg_backup", "pg_start_backup", "pg_stop_backup", "pg_import_",
     "system$",  # Snowflake system functions (abort sessions, cancel queries, ...)
@@ -112,3 +113,18 @@ def guard_sql(sql: str, dialect: str, limit: int) -> str:
     if current is None or current > limit:
         root = root.limit(limit, copy=False) if hasattr(root, "limit") else root
     return root.sql(dialect=dialect)
+
+
+def random_sample_sql(sql: str, dialect: str, n: int) -> str:
+    """``SELECT * FROM (<sql>) AS t ORDER BY <random> LIMIT n`` in ``dialect``: n rows spread over the whole
+    result instead of its first n. Raises :class:`UnsafeSQLError` when ``sql`` doesn't parse to one statement."""
+    try:
+        statements = [s for s in sqlglot.parse(sql.strip().rstrip(";").strip(), read=dialect) if s is not None]
+    except (ParseError, SqlglotError) as e:
+        raise UnsafeSQLError(f"Could not parse the SQL ({dialect}): {str(e).splitlines()[0]}") from e
+    if len(statements) != 1:
+        raise UnsafeSQLError("Only a single SELECT statement can be sampled.")
+    # SQL Server evaluates RAND() once per query, which would keep table order: NEWID() differs per row.
+    shuffle = exp.Anonymous(this="NEWID") if dialect == "tsql" else exp.Rand()
+    inner = exp.Subquery(this=statements[0], alias=exp.TableAlias(this=exp.to_identifier("t")))
+    return exp.select("*").from_(inner).order_by(shuffle).limit(n).sql(dialect=dialect)

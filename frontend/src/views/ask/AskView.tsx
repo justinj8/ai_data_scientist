@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { useIsPublic, useModelKey } from "../../api/publicMode";
 import type { ViewProps } from "../../shell/views";
@@ -45,9 +45,18 @@ export default function AskView({ wid, openSettings }: ViewProps) {
     };
   }, [store, wid, hydrated, running]);
 
-  const ask = (question: string) => {
-    void runAsk(store, wid, question, model).finally(() => qc.invalidateQueries({ queryKey: ["models"] }));
-  };
+  // Stable callbacks, so finished turns (memoized) don't re-render on every streamed token.
+  const ask = useCallback(
+    (question: string) => {
+      void runAsk(store, wid, question, model).finally(() => qc.invalidateQueries({ queryKey: ["models"] }));
+    },
+    [store, wid, model, qc],
+  );
+  const settingsRef = useRef(openSettings);
+  useEffect(() => {
+    settingsRef.current = openSettings;
+  }, [openSettings]);
+  const openSettingsStable = useCallback(() => settingsRef.current(), []);
 
   // A new question (or the history arriving) scrolls to the end; streaming text is followed only while
   // the reader is already near the bottom.
@@ -67,10 +76,11 @@ export default function AskView({ wid, openSettings }: ViewProps) {
         {turns.length === 0
           ? (hydrated || historyFailed) && <Empty wid={wid} onAsk={ask} />
           : turns.map((t) => (
-              <TurnView key={t.key} wid={wid} turn={t} busy={running} onAsk={ask} openSettings={openSettings} />
+              <TurnView key={t.key} wid={wid} turn={t} busy={running} onAsk={ask} openSettings={openSettingsStable} />
             ))}
       </div>
       <Composer
+        key={wid}
         wid={wid}
         running={running}
         ready={ready}
@@ -81,11 +91,30 @@ export default function AskView({ wid, openSettings }: ViewProps) {
         onAddModel={openSettings}
       />
       <div ref={end} aria-hidden="true" />
+      <AskStatus turn={lastTurn} />
     </div>
   );
 }
 
-function TurnView({
+/** What a screen reader hears as a question runs and ends (errors already announce themselves as alerts). */
+function AskStatus({ turn }: { turn: Turn | undefined }) {
+  const status = turn?.status;
+  // Adjusted during render: only a change of status is announced, so history loading in stays silent.
+  const [seen, setSeen] = useState(status);
+  const [message, setMessage] = useState("");
+  if (status !== seen) {
+    setSeen(status);
+    if (status === "running") setMessage("Working on your question…");
+    else if (seen === "running") setMessage(status === "done" ? "Answer ready." : status === "stopped" ? "Question stopped." : "");
+  }
+  return (
+    <div role="status" aria-live="polite" className="sr-only">
+      {message}
+    </div>
+  );
+}
+
+const TurnView = memo(function TurnView({
   wid,
   turn,
   busy,
@@ -162,7 +191,7 @@ function TurnView({
       </div>
     </section>
   );
-}
+});
 
 function Empty({ wid, onAsk }: { wid: string; onAsk: (question: string) => void }) {
   const schema = useQuery({ queryKey: ["schema", wid], queryFn: () => api.getSchema(wid) });

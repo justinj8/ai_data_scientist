@@ -13,7 +13,7 @@ from sqlglot import exp
 from adsci.app.overview import build_overview
 from adsci.app.public import limits
 from adsci.app.public.visitor import owned_workspace
-from adsci.exports.report import build_report
+from adsci.exports.report import build_html_report, build_report
 from adsci.tools.base import UIBlock
 
 router = APIRouter(prefix="/api")
@@ -146,12 +146,12 @@ def questions(request: Request, wid: str) -> dict:
 
 
 @router.get("/workspaces/{wid}/export/notebook", dependencies=[Depends(owned_workspace)])
-def export_notebook(request: Request, wid: str) -> Response:
+def export_notebook(request: Request, wid: str, portable: bool = False) -> Response:
     # Imported here: it pulls in jupyter_client and nbformat, which app startup must not wait for.
     from adsci.exports.notebook import build_notebook
 
     s = _session(request, wid)
-    return Response(build_notebook(s), media_type="application/x-ipynb+json",
+    return Response(build_notebook(s, portable=portable), media_type="application/x-ipynb+json",
                     headers={"Content-Disposition": 'attachment; filename="ai-data-scientist-analysis.ipynb"'})
 
 
@@ -159,3 +159,9 @@ def export_notebook(request: Request, wid: str) -> Response:
 def export_report(request: Request, wid: str) -> Response:
     return Response(build_report(_session(request, wid)), media_type="text/markdown; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="ai-data-scientist-report.md"'})
+
+
+@router.get("/workspaces/{wid}/export/report.html", dependencies=[Depends(owned_workspace)])
+def export_report_html(request: Request, wid: str) -> Response:
+    return Response(build_html_report(_session(request, wid)), media_type="text/html; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="ai-data-scientist-report.html"'})

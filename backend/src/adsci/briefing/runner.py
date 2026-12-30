@@ -1,6 +1,6 @@
 """Builds each workspace's briefing in the background, once per version of its data.
 
-A briefing is keyed by a fingerprint of the workspace's tables (source, table, row count) and of its combined
+A briefing is keyed by a fingerprint of the workspace's tables (source, table, row count, upload time) and of its combined
 datasets (recipe, snapshot times). ``schedule`` starts at most one asyncio task per workspace, and none when the
 stored briefing already matches the data. The task loads combined datasets first, then the largest tables, in a thread, plans findings in a thread, optionally rewords them with the workspace's model
 (only grounded wording is kept) and stores the result. A failure is recorded as a user-readable error for that
@@ -25,6 +25,7 @@ from adsci.briefing.models import Briefing, BriefingStatus, TableFrame
 from adsci.briefing.wording import reword
 from adsci.combine.recipe import dataset_slug
 from adsci.combine.source import COMBINED_SOURCE
+from adsci.data.files import coerce_date_columns
 from adsci.data.identifiers import select_all_sql
 
 if TYPE_CHECKING:
@@ -48,15 +49,27 @@ BACKGROUND_THREADS = 1
 TableKey = tuple[str, str, int | None]  # (source, table, row count)
 
 
-def list_tables(session: Session) -> list[TableKey]:
-    """Every table of the session's available sources, sorted. A source whose schema cannot be read is skipped."""
+def scan_tables(session: Session) -> tuple[list[TableKey], dict[tuple[str, str], str]]:
+    """Every table of the session's available sources, sorted, and each uploaded table's load stamp
+    ((source, table) -> ISO time). A source whose schema cannot be read is skipped."""
     out: list[TableKey] = []
+    stamps: dict[tuple[str, str], str] = {}
     for name, src in list(session.sources.items()):
         try:
-            out += [(name, t.name, t.row_count) for t in src.schema()]
+            infos = src.schema()
         except Exception as e:  # noqa: BLE001 - one broken source must not hide the others
             log.info("briefing: schema of source %s skipped: %s", name, e)
-    return sorted(out, key=lambda k: (k[0], k[1], -1 if k[2] is None else k[2]))
+            continue
+        for t in infos:
+            out.append((name, t.name, t.row_count))
+            if getattr(t, "loaded_at", None) is not None:
+                stamps[(name, t.name)] = t.loaded_at.isoformat()
+    return sorted(out, key=lambda k: (k[0], k[1], -1 if k[2] is None else k[2])), stamps
+
+
+def list_tables(session: Session) -> list[TableKey]:
+    """Every table of the session's available sources, sorted. A source whose schema cannot be read is skipped."""
+    return scan_tables(session)[0]
 
 
 def dataset_state(session: Session) -> list:
@@ -73,17 +86,23 @@ def dataset_inputs(session: Session) -> dict[tuple[str, str], list[tuple[str, st
     return {(COMBINED_SOURCE, view): refs for view, refs in svc.inputs_by_view().items()}
 
 
-def _fingerprint(tables: list[TableKey], datasets: list | None = None) -> str:
+def _fingerprint(tables: list[TableKey], datasets: list | None = None,
+                 stamps: dict[tuple[str, str], str] | None = None) -> str:
     payload: object = sorted(tables, key=str)
-    if datasets:  # without datasets the fingerprint is what it always was, so no briefing is rebuilt needlessly
-        payload = {"tables": payload, "datasets": datasets}
+    # Without datasets or load stamps the fingerprint is what it always was, so no briefing is rebuilt needlessly.
+    if datasets or stamps:
+        payload = {"tables": payload, "datasets": datasets or []}
+        if stamps:  # a re-upload with the same row count is new data too
+            payload["loaded"] = sorted([s, t, at] for (s, t), at in stamps.items())
     return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
 
 
 def fingerprint(session: Session) -> str:
-    """sha256 of the sorted (source, table, row_count) tuples of every available source, plus each combined
-    dataset's recipe and snapshot times, so an edit or a refresh builds a new briefing."""
-    return _fingerprint(list_tables(session), dataset_state(session))
+    """sha256 of the sorted (source, table, row_count) tuples of every available source, each uploaded table's
+    load time, and each combined dataset's recipe and snapshot times, so a re-upload, an edit or a refresh
+    builds a new briefing."""
+    tables, stamps = scan_tables(session)
+    return _fingerprint(tables, dataset_state(session), stamps)
 
 
 def pick_tables(tables: list[TableKey],
@@ -177,8 +196,8 @@ class BriefingRunner:
             self._pending[wid] = (session, force or (prev is not None and prev[1]))
             return False
         try:
-            tables, datasets, stored = await asyncio.to_thread(
-                lambda: (list_tables(session), dataset_state(session), self.store.briefing(wid)))
+            (tables, stamps), datasets, stored = await asyncio.to_thread(
+                lambda: (scan_tables(session), dataset_state(session), self.store.briefing(wid)))
         except Exception as e:  # noqa: BLE001 - scheduling is best-effort; a later request retries
             log.warning("briefing: could not check workspace %s: %s", wid, e)
             return False
@@ -188,7 +207,7 @@ class BriefingRunner:
             return False
         if not tables or self._closing:
             return False
-        fp = _fingerprint(tables, datasets)
+        fp = _fingerprint(tables, datasets, stamps)
         if stored is not None and self._load_briefing(wid, stored[1]) is None:
             stored = None  # unreadable (another version wrote it): rebuild it as if missing
         if not force and ((stored and stored[0] == fp) or self._errors.get(wid, ("",))[0] == fp):
@@ -272,6 +291,8 @@ class BriefingRunner:
             sql = select_all_sql(table, src.dialect, LOAD_ROWS, quote_all=src.kind in ("file", "combined"))
             try:
                 df = src.query(sql, limit=LOAD_ROWS)
+                if src.kind != "file":  # uploaded files already have typed dates
+                    coerce_date_columns(df)
             except Exception as e:  # noqa: BLE001 - one unreadable table must not sink the briefing
                 log.info("briefing: table %s.%s skipped: %s", source, table, e)
                 continue

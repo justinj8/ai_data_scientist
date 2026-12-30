@@ -128,3 +128,27 @@ def test_sql_statements_hidden_in_string_arguments_rejected(q):
 ])
 def test_ordinary_text_and_info_functions_still_allowed(q):
     guard_sql(q, "postgres", 10)
+
+
+@pytest.mark.parametrize("fn", ["pg_sleep(5)", "pg_sleep_for('5 minutes')", "pg_sleep_until(now() + interval '1 hour')"])
+def test_every_pg_sleep_variant_is_blocked(fn):
+    with pytest.raises(UnsafeSQLError):
+        guard_sql(f"select {fn}", "postgres", 100)
+
+
+@pytest.mark.parametrize("dialect,fn", [("duckdb", "RANDOM()"), ("postgres", "RANDOM()"), ("sqlite", "RANDOM()"),
+                                        ("mysql", "RAND()"), ("bigquery", "RAND()"), ("tsql", "NEWID()"),
+                                        ("snowflake", "RANDOM()")])
+def test_random_sample_sql_wraps_and_passes_the_guard(dialect, fn):
+    from adsci.data.sql_guard import random_sample_sql
+
+    out = random_sample_sql("select a from x where a > 1;", dialect, 50)
+    assert f"ORDER BY {fn}" in out and ";" not in out
+    assert "50" in guard_sql(out, dialect, 50)
+
+
+def test_random_sample_sql_rejects_two_statements():
+    from adsci.data.sql_guard import random_sample_sql
+
+    with pytest.raises(UnsafeSQLError):
+        random_sample_sql("select 1; select 2", "duckdb", 5)

@@ -5,6 +5,7 @@ import { motion } from "motion/react";
 import { lazy, Suspense, useRef, useState, type KeyboardEvent } from "react";
 import { toast } from "sonner";
 import type { Insight, UIBlock } from "../../api/types";
+import { downloadCsv } from "../../components/csv";
 import { DataTable } from "../../components/DataTable";
 import { Markdown } from "../../components/Markdown";
 import { IconButton } from "../../ui/IconButton";
@@ -63,6 +64,16 @@ export function BoardCard({ insight, index, orderKey, flash, onRename, onNote, o
 
   const items: MenuItem[] = [
     ...(isChart ? [{ label: "Download PNG", icon: <Download {...ICON} aria-hidden="true" />, onSelect: () => void download() }] : []),
+    ...(insight.block.type === "table"
+      ? [{
+          label: "Download CSV",
+          icon: <Download {...ICON} aria-hidden="true" />,
+          onSelect: () => {
+            const b = insight.block;
+            if (b.type === "table") downloadCsv(b.columns, b.rows, insight.title);
+          },
+        }]
+      : []),
     { label: "Remove", icon: <Trash2 {...ICON} aria-hidden="true" />, destructive: true, onSelect: onRemove },
   ];
 

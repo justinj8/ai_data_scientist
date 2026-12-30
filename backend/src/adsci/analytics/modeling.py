@@ -64,10 +64,17 @@ class ModelReport(BaseModel):
     warnings: list[str] = []
 
 
+def _whole_numbers(y: pd.Series) -> bool:
+    vals = y.dropna().to_numpy(dtype=float)
+    return bool(len(vals)) and bool(np.all(np.isfinite(vals))) and bool(np.all(vals == np.round(vals)))
+
+
 def _infer_task(y: pd.Series) -> Task:
     if pd.api.types.is_bool_dtype(y) or not pd.api.types.is_numeric_dtype(y):
         return "classification"
-    if pd.api.types.is_integer_dtype(y) and y.nunique() <= 10:
+    # A 0/1 flag often arrives as float (a database driver's NUMERIC, or pandas once the column has a NaN), so
+    # judge by the values, not only the dtype: few distinct whole numbers mean classes, not a quantity.
+    if y.nunique() <= 10 and (pd.api.types.is_integer_dtype(y) or _whole_numbers(y)):
         return "classification"
     return "regression"
 
@@ -186,6 +193,8 @@ def fit_best(
     balance = None
     binary = False
     if task == "classification":
+        if pd.api.types.is_float_dtype(y) and _whole_numbers(y):
+            y = y.astype("int64")  # class labels "0"/"1", not "0.0"/"1.0"
         y = y.astype(str) if not pd.api.types.is_bool_dtype(y) else y
         counts = y.value_counts(normalize=True)
         balance = {str(k): round(float(v), 6) for k, v in counts.items()}

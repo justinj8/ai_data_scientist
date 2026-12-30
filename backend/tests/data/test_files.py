@@ -1,3 +1,9 @@
+import codecs
+
+import openpyxl
+import pandas as pd
+import pytest
+
 from adsci.data.files import FileDataSource, load_csv, load_xlsx
 
 from .conftest import SAMPLE
@@ -179,3 +185,127 @@ def test_snap_combined_and_temp_objects_stay_out_of_the_files_listing(tmp_path):
     reopened = FileDataSource("files", tmp_path / "s.duckdb")  # ensure_schemas is idempotent
     assert [t.name for t in reopened.schema()] == ["customers"]
     reopened.close()
+
+
+def test_leading_zero_codes_stay_text(tmp_path):
+    from adsci.data.files import _coerce_types
+
+    df = pd.DataFrame({"zip": ["02134", "10001", "00501"], "amount": ["1,200", "0.5", "30"]})
+    out, _ = _coerce_types(df)
+    assert out["zip"].tolist() == ["02134", "10001", "00501"]
+    assert out["amount"].tolist() == [1200.0, 0.5, 30.0]
+
+
+def test_coerce_date_columns_parses_text_dates():
+    from adsci.data.files import coerce_date_columns
+
+    df = pd.DataFrame({"d": [f"2024-01-0{i}" for i in range(1, 10)], "name": list("abcdefghi")})
+    coerce_date_columns(df)
+    assert pd.api.types.is_datetime64_any_dtype(df["d"]) and not pd.api.types.is_datetime64_any_dtype(df["name"])
+
+
+# --- encodings and large files -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-be"])
+def test_utf16_csv_with_bom(tmp_path, encoding):
+    p = tmp_path / "unicode.csv"
+    text = "city,amount\nZürich,1\nKöln,2\n"
+    p.write_bytes((codecs.BOM_UTF16_BE + text.encode("utf-16-be")) if encoding == "utf-16-be" else text.encode("utf-16"))
+    df, warns = load_csv(p)
+    assert list(df.columns) == ["city", "amount"]
+    assert df["city"].tolist() == ["Zürich", "Köln"] and df["amount"].tolist() == [1, 2]
+    assert "Read with utf-16 encoding." in warns
+
+
+def test_encoding_is_sniffed_from_the_head_and_falls_back_on_a_late_bad_byte(tmp_path, monkeypatch):
+    import adsci.data.files as files_mod
+
+    monkeypatch.setattr(files_mod, "SNIFF_BYTES", 64)
+    p = tmp_path / "late.csv"
+    p.write_bytes(b"name,n\n" + b"plain,1\n" * 50 + "café,2\n".encode("cp1252"))
+    df, warns = load_csv(p)
+    assert df["name"].iloc[-1] == "café" and "Read with cp1252 encoding." in warns
+
+
+def test_tsv_and_txt_files(tmp_path):
+    src = FileDataSource("files", tmp_path / "s.duckdb")
+    (tmp_path / "a.tsv").write_text("x\ty\n1\ta,b\n2\tc\n")
+    (tmp_path / "b.txt").write_text("p|q\n1|2\n3|4\n")
+    assert [r.table for r in src.add_file(tmp_path / "a.tsv")] == ["a"]
+    assert [r.table for r in src.add_file(tmp_path / "b.txt")] == ["b"]
+    assert src.query("select y from a order by x")["y"].tolist() == ["a,b", "c"]
+    assert src.query("select q from b order by p")["q"].tolist() == [2, 4]
+
+
+# --- workbooks -----------------------------------------------------------------------------------------------
+
+
+def _workbook(path, sheets: dict[str, list[list]]):
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for title, rows in sheets.items():
+        ws = wb.create_sheet(title)
+        for r in rows:
+            ws.append(r)
+    wb.save(path)
+
+
+def test_columns_without_a_header_cell_are_kept(tmp_path):
+    p = tmp_path / "wide.xlsx"
+    _workbook(p, {"S": [["a", "b", "c", None], [1, 2, 3, None, 5], [4, 5, 6]]})
+    df, warns = load_xlsx(p)["S"]
+    assert list(df.columns) == ["a", "b", "c", "column_4", "column_5"]
+    assert df["column_5"].iloc[0] == 5 and pd.isna(df["column_5"].iloc[1])
+    assert any("2 column(s) had data but no header" in w and "column_4, column_5" in w for w in warns)
+
+
+def test_xlsm_is_read_like_xlsx(tmp_path):
+    p = tmp_path / "macro.xlsm"
+    _workbook(p, {"Data": [["a"], [1]]})
+    src = FileDataSource("files", tmp_path / "s.duckdb")
+    assert [r.table for r in src.add_file(p)] == ["macro__data"]
+
+
+def test_reupload_drops_sheets_that_are_gone(tmp_path):
+    src = FileDataSource("files", tmp_path / "s.duckdb")
+    _workbook(tmp_path / "book.xlsx", {"Keep": [["a"], [1]], "Gone": [["b"], [2]]})
+    (tmp_path / "book_x.csv").write_text("z\n1\n")
+    src.add_file(tmp_path / "book.xlsx")
+    src.add_file(tmp_path / "book_x.csv")  # a different upload, not a sheet of the workbook
+    _workbook(tmp_path / "book.xlsx", {"Keep": [["a"], [1]]})
+    reports = src.add_file(tmp_path / "book.xlsx")
+    assert {t.name for t in src.schema()} == {"book__keep", "book_x"}
+    assert any("book__gone" in w for w in reports[0].warnings)
+
+
+# --- load stamps ---------------------------------------------------------------------------------------------
+
+
+def test_each_upload_is_stamped(tmp_path):
+    src = FileDataSource("files", tmp_path / "s.duckdb")
+    (tmp_path / "t.csv").write_text("a\n1\n")
+    src.add_file(tmp_path / "t.csv")
+    [first] = src.schema()
+    src.add_file(tmp_path / "t.csv")  # same rows again
+    [second] = src.schema()
+    assert first.loaded_at is not None and second.loaded_at > first.loaded_at
+    assert first.row_count == second.row_count
+
+
+def test_a_meta_table_without_stamps_gets_the_column(tmp_path):
+    import duckdb
+
+    db = tmp_path / "old.duckdb"
+    con = duckdb.connect(str(db))
+    con.execute("CREATE TABLE _adsci_tables (table_name TEXT, original_name TEXT)")
+    con.execute("CREATE TABLE _adsci_columns (table_name TEXT, column_name TEXT, original_name TEXT)")
+    con.execute("CREATE TABLE t AS SELECT 1 AS a")
+    con.execute("INSERT INTO _adsci_tables VALUES ('t', 't.csv')")
+    con.close()
+    src = FileDataSource("files", db)
+    [t] = src.schema()
+    assert t.original_name == "t.csv" and t.loaded_at is None
+    (tmp_path / "u.csv").write_text("b\n2\n")
+    src.add_file(tmp_path / "u.csv")
+    assert {x.name: x.loaded_at is not None for x in src.schema()} == {"t": False, "u": True}

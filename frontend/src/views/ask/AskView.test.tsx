@@ -218,6 +218,33 @@ test("a follow-up pill asks it, and Pin to Board saves the chart", SLOW, async (
   expect(mocked.streamAsk.mock.calls[1][1]).toBe("Is the gap seasonal?");
 });
 
+test("a settled answer can be copied, asked again, or edited back into the composer", SLOW, async () => {
+  const s = controllableStream();
+  renderView();
+  await waitFor(() => expect(store.getWorkspace(WID).hydrated).toBe(true));
+  await user.type(composer(), "Which region?{Enter}");
+  await waitFor(() => expect(mocked.streamAsk).toHaveBeenCalled());
+  s.emit({ type: "model", question_id: "q1", model, billed_to: "api_key" });
+  s.emit({ type: "answer", text: ANSWER, revised: false });
+  s.emit({ type: "done", question_id: "q1", answer: ANSWER, steps: 0 });
+  s.end();
+
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  await user.click(await screen.findByRole("button", { name: "Copy" }));
+  expect(writeText).toHaveBeenCalledWith(ANSWER);
+  expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+  expect(await screen.findByText("Answer ready.")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Edit question" }));
+  await waitFor(() => expect(composer()).toHaveValue("Which region?"));
+
+  controllableStream();
+  await user.click(screen.getByRole("button", { name: "Ask again" }));
+  await waitFor(() => expect(mocked.streamAsk).toHaveBeenCalledTimes(2));
+  expect(mocked.streamAsk.mock.calls[1][1]).toBe("Which region?");
+});
+
 test("an empty workspace suggests first questions", async () => {
   renderView();
   expect(await screen.findByRole("heading", { name: "Ask a question about your data" })).toBeInTheDocument();
@@ -280,3 +307,4 @@ test("composer is the normal one when public with a key", SLOW, async () => {
     clearModelKey();
   }
 });
+

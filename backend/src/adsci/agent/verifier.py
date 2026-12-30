@@ -2,7 +2,8 @@
 
 1. Numeric grounding (deterministic): each number in the answer must match a number in this question's
    tool outputs at the precision the answer displays (12.4% matches 0.1238, 1.1238 or 12.38; $4.66M matches
-   4,658,795.4). Small integers (<= 10) and numbers from the question are exempt.
+   4,658,795.4). Small integers (<= 10) and numbers from the question are exempt; on a follow-up, numbers from
+   earlier tool results and answers in the conversation count as evidence too.
 2. Critic (LLM): a short review for unsupported claims, causal over-reach, ignored assumption failures and
    small samples.
 """
@@ -27,12 +28,16 @@ _NUMBER = re.compile(
 _SCALES = {"k": 1e3, "K": 1e3, "thousand": 1e3, "M": 1e6, "million": 1e6, "B": 1e9, "bn": 1e9, "billion": 1e9}
 _EVIDENCE_NUMBER = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?")
 EVIDENCE_PROMPT_CHARS = 12_000
+MIN_RESULT_CHARS = 800  # each tool result keeps at least this much of the critic's evidence, head and tail
+CLIP_MARKER = "\n…[clipped]…\n"
 
 CRITIC_SYSTEM = (
     "You review answers written by a data-science assistant. Compare the answer with the tool results it was "
     "based on and flag only material problems: claims the results don't support; causal language (causes, "
     "drives, leads to) drawn from observational data; ignoring failed assumptions or warnings shown in the "
     "results; presenting a non-significant result as a real difference; conclusions from very small samples. "
+    "Long tool results are shown clipped (marked …[clipped]…), so a supporting number may be in the hidden part: "
+    "do not flag a claim as unsupported only because its evidence could be in a clipped result. "
     'Return JSON {"issues": [...]} with at most 5 short, specific items, or an empty list if the answer is sound.'
 )
 CRITIC_SCHEMA = {
@@ -130,12 +135,35 @@ def ground(answer: str, evidence: list, question: str) -> list[NumberMention]:
     return bad
 
 
+def clip(text: str, limit: int) -> str:
+    """``text`` cut to about ``limit`` characters, keeping its head and tail around a clip marker."""
+    if len(text) <= limit:
+        return text
+    keep = max(limit - len(CLIP_MARKER), 2)
+    head = keep * 2 // 3  # the head holds headers and the first rows; the tail, totals and notes
+    return text[:head] + CLIP_MARKER + text[len(text) - (keep - head):]
+
+
+def evidence_prompt(summaries: list[str], budget: int = EVIDENCE_PROMPT_CHARS) -> str:
+    """Tool results for the critic, each clipped to a fair share of ``budget`` so late steps stay visible."""
+    if not summaries:
+        return ""
+    share = max(budget // len(summaries), MIN_RESULT_CHARS)
+    return "\n\n".join(f"[tool result {i + 1}]\n{clip(t, share)}" for i, t in enumerate(summaries))
+
+
 class Verifier:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
-    async def verify(self, question: str, answer: str, outputs: list, adapter, model) -> VerificationResult:
-        evidence: list = []
+    async def verify(self, question: str, answer: str, outputs: list, adapter, model,
+                     prior_evidence: list[str] | None = None) -> VerificationResult:
+        """Check ``answer`` against this run's ``outputs``.
+
+        ``prior_evidence`` (earlier tool results and answers in the conversation) also grounds numbers, so a
+        follow-up may reuse figures already established; the critic still sees only this run's results.
+        """
+        evidence: list = list(prior_evidence or [])
         for o in outputs:
             evidence.append(o.summary)
             if o.data is not None:
@@ -143,9 +171,9 @@ class Verifier:
         ungrounded = ground(answer, evidence, question)
         result = VerificationResult(ungrounded=list(dict.fromkeys(m.raw for m in ungrounded)))
         if self.settings.verifier_critic and outputs:
-            results_text = "\n\n".join(f"[tool result {i + 1}]\n{o.summary}" for i, o in enumerate(outputs))
+            results_text = evidence_prompt([o.summary for o in outputs])
             prompt = (
-                f"Question:\n{question}\n\nTool results:\n{results_text[:EVIDENCE_PROMPT_CHARS]}\n\n"
+                f"Question:\n{question}\n\nTool results:\n{results_text}\n\n"
                 f"Answer to review:\n{answer}"
             )
             try:

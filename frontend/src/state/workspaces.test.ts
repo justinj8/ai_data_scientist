@@ -84,6 +84,17 @@ describe("workspace store", () => {
     expect(s.getWorkspace("A").streaming).toBeNull();
   });
 
+  test("draft keeps each workspace's unsent question", () => {
+    const s = createWorkspaceStore();
+    expect(s.getWorkspace("A").draft).toBe("");
+    s.dispatch("A", { type: "draft", text: "Which region" });
+    expect(s.getWorkspace("A").draft).toBe("Which region");
+    expect(s.getWorkspace("B").draft).toBe("");
+    const before = s.getState();
+    s.dispatch("A", { type: "draft", text: "Which region" });
+    expect(s.getState()).toBe(before);
+  });
+
   test("prefill holds a draft for the Ask composer until cleared", () => {
     const s = createWorkspaceStore();
     expect(s.getWorkspace("A").prefill).toBeNull();
