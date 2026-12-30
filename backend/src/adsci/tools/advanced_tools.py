@@ -85,10 +85,14 @@ class SurvivalTool(Tool):
         for c in r.curves:
             name = c.group if c.group != "all" else "all rows"
             fig.add_trace(go.Scatter(x=c.times, y=c.survival, mode="lines", line_shape="hv", name=name))
+        for c in r.curves:
+            name = c.group if c.group != "all" else "all rows"
             if len(r.curves) <= 4:
-                fig.add_trace(go.Scatter(x=c.times + c.times[::-1], y=c.ci_high + c.ci_low[::-1], fill="toself",
-                                         line_width=0, opacity=0.15, showlegend=False, hoverinfo="skip",
-                                         line_shape="hv", name=f"{name} 95% CI"))
+                fig.add_trace(go.Scatter(x=c.times, y=c.ci_low, mode="lines", line_shape="hv", line_width=0,
+                                         showlegend=False, hoverinfo="skip", name=f"{name} CI low"))
+                fig.add_trace(go.Scatter(x=c.times, y=c.ci_high, mode="lines", line_shape="hv", line_width=0,
+                                         fill="tonexty", opacity=0.15, showlegend=False, hoverinfo="skip",
+                                         name=f"{name} 95% CI"))
         title = f"Share without the event over {r.duration_col}"
         fig.update_layout(title=title, xaxis_title=r.duration_col, yaxis_title="survival probability",
                           yaxis_range=[0, 1.02])
@@ -103,7 +107,9 @@ class SurvivalTool(Tool):
         if r.cox:
             ui.append(TableBlock(
                 columns=["term", "hazard ratio", "ci_low", "ci_high", "p_value", "PH check p"],
-                rows=[[h.term, round(h.hazard_ratio, 4), round(h.ci_low, 4), round(h.ci_high, 4), round(h.p_value, 6),
+                rows=[[h.term + (" (unstable)" if h.unstable else ""), round(h.hazard_ratio, 4),
+                       None if h.ci_low is None else round(h.ci_low, 4),
+                       None if h.ci_high is None else round(h.ci_high, 4), round(h.p_value, 6),
                        None if h.ph_p_value is None else round(h.ph_p_value, 4)] for h in r.cox],
                 total_rows=len(r.cox),
             ))
@@ -114,7 +120,8 @@ class SurvivalTool(Tool):
             lines.append(f"{c.group}: n={c.n} events={c.events} median={c.median} median_CI={c.median_ci} {at}")
         if r.logrank_p is not None:
             lines.append(f"log-rank chi2={r.logrank_chi2:.4g} p={r.logrank_p:.4g}")
-        lines += [f"Cox {h.term}: HR={h.hazard_ratio:.4g} CI=[{h.ci_low:.4g}, {h.ci_high:.4g}] p={h.p_value:.4g} "
+        lines += [f"Cox {h.term}: UNSTABLE (separation), no valid CI" if h.unstable else
+                  f"Cox {h.term}: HR={h.hazard_ratio:.4g} CI=[{h.ci_low:.4g}, {h.ci_high:.4g}] p={h.p_value:.4g} "
                   f"PH_p={h.ph_p_value}" for h in r.cox]
         lines += [f"WARNING: {w}" for w in r.warnings + warns]
         call = _call("survival_analysis", duration_col=args.duration_col, event_col=args.event_col,
@@ -325,7 +332,7 @@ class ChangePointTool(Tool):
         ui.append(ChartBlock(figure=figure_to_plain(fig), title=title))
         if r.changes:
             ui.append(TableBlock(
-                columns=["from", "before", "after", "change", "% change", "p_value"],
+                columns=["from", "before", "after", "change", "% change", "p (descriptive)"],
                 rows=[[c.date, round(c.before_mean, 4), round(c.after_mean, 4), round(c.change, 4),
                        None if c.rel_change is None else round(c.rel_change, 4), round(c.p_value, 6)] for c in r.changes],
                 total_rows=len(r.changes),
@@ -390,7 +397,7 @@ class PlanInput(BaseModel):
     mde_rel: float | None = Field(None, description="Smallest relative lift worth detecting, e.g. 0.05 for +5%.")
     mde_abs: float | None = Field(None, description="Or the smallest absolute lift.")
     metric_kind: Literal["binary", "continuous"] | None = None
-    alpha: float = 0.05
+    alpha: float = Field(0.05, gt=0, lt=0.5)
     power: float = Field(0.8, gt=0.5, lt=1)
     variants: int = Field(2, ge=2, le=10, description="Number of arms including the control.")
     daily_traffic: float | None = Field(None, gt=0, description="Eligible users per day, for the run time.")

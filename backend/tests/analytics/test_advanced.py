@@ -121,3 +121,74 @@ def test_plan_experiment_matches_statsmodels():
     assert c.n_per_variant == pytest.approx(2 * (1.959964 + 0.841621) ** 2 * 100, rel=0.01)
     three = plan_experiment(baseline=0.1, mde_rel=0.1, variants=3)
     assert three.n_per_variant > r.n_per_variant
+
+
+def test_changepoints_do_not_invent_shifts_in_autocorrelated_noise_and_flag_trends():
+    rng = np.random.default_rng(3)
+    d = pd.date_range("2024-01-01", periods=365, freq="D")
+    e = np.zeros(365)
+    for i in range(1, 365):
+        e[i] = 0.8 * e[i - 1] + rng.normal(0, 3)
+    ar = detect_changepoints(pd.DataFrame({"d": d, "conversion_rate": 100 + e}), "d", "conversion_rate")
+    assert ar.changes == []
+    trend = detect_changepoints(pd.DataFrame({"d": d, "conversion_rate": 100 + 0.2 * np.arange(365)
+                                              + rng.normal(0, 5, 365)}), "d", "conversion_rate")
+    assert any("steady trend" in w for w in trend.warnings)
+
+
+def test_rfm_ties_get_equal_scores_and_tz_dates_work():
+    df = pd.DataFrame({"c": range(100), "d": pd.Timestamp("2025-01-01", tz="Europe/London"), "v": 10.0})
+    r = rfm_analysis(df, "c", "d", "v")
+    assert len(r.segments) == 1
+    mixed = pd.DataFrame({"c": [1, 2] * 10, "d": ["2025-01-01T00:00:00+01:00", "2025-01-02T00:00:00-05:00"] * 10,
+                          "v": 1.0})
+    rfm_analysis(mixed.assign(c=range(20)), "c", "d", "v")
+
+
+def test_cox_handles_collinear_and_separated_covariates():
+    df = _exp_survival()
+    df["g2"] = df["g"].map({"fast": "x", "slow": "y"})  # duplicates g
+    r = survival_analysis(df, "t", "e", covariates=["g", "g2"])
+    assert len(r.cox) == 1 and any("duplicate" in w for w in r.warnings)
+    df["never"] = np.where(df["e"] == 1, "a", "b")  # separates events completely
+    r = survival_analysis(df, "t", "e", covariates=["never"])
+    assert r.cox[0].unstable and r.cox[0].ci_low is None
+    import json
+
+    json.dumps(r.model_dump(), allow_nan=False)
+
+
+def test_survival_curves_ignore_covariate_missingness():
+    df = _exp_survival()
+    df["x"] = np.where(np.arange(len(df)) % 3 == 0, np.nan, 1.0) * np.random.default_rng(0).normal(size=len(df))
+    a = survival_analysis(df, "t", "e", "g")
+    b = survival_analysis(df, "t", "e", "g", covariates=["x"])
+    assert [c.n for c in a.curves] == [c.n for c in b.curves]
+
+
+def test_wide_funnel_merges_entity_rows():
+    df = pd.DataFrame({"u": [1, 1, 2], "a": [1, 1, 1], "b": [0, 1, 0]})
+    assert [s.entities for s in funnel(df, ["a", "b"], entity_col="u").steps] == [2, 1]
+
+
+def test_bootstrap_needs_explicit_groups_when_more_than_two_and_ratio_memory_is_bounded():
+    df = pd.DataFrame({"g": list("abc") * 50, "x": np.arange(150.0), "d": 1.0})
+    with pytest.raises(ValueError, match="pass groups"):
+        bootstrap_ci(df, "x", "median", group_col="g")
+    big = pd.DataFrame({"x": np.random.default_rng(4).exponential(1, 200_000), "d": 1.0})
+    import tracemalloc
+
+    tracemalloc.start()
+    bootstrap_ci(big, "x", "ratio", denominator="d", n_resamples=500)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 300e6
+    with pytest.raises(ValueError, match="is 0"):
+        bootstrap_ci(big.assign(d=0.0), "x", "ratio", denominator="d", n_resamples=50)
+
+
+def test_planner_edge_cases():
+    r = plan_experiment(baseline=0.0, std=1.0, mde_abs=0.1, metric_kind="continuous")
+    assert r.sensitivity == [] and r.n_per_variant > 0
+    with pytest.raises(ValueError, match="alpha"):
+        plan_experiment(baseline=0.1, mde_rel=0.1, alpha=0.0)

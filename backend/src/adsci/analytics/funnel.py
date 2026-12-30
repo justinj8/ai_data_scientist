@@ -81,7 +81,7 @@ def _reached_from_log(df: pd.DataFrame, entity_col: str, step_col: str, steps: l
         for s in steps:
             reached[s] = entities.isin(log.loc[log[step_col] == s, entity_col].unique())
         return reached.cumprod(axis=1).astype(bool)
-    log[time_col] = pd.to_datetime(log[time_col], errors="coerce")
+    log[time_col] = pd.to_datetime(log[time_col], errors="coerce", utc=True).dt.tz_convert(None)
     log = log.dropna(subset=[time_col])
     prev_time = None  # entity -> time the previous step was first reached (in order)
     for s in steps:
@@ -126,14 +126,24 @@ def funnel(
         missing = [s for s in steps if s not in df.columns]
         if missing:
             raise ValueError(f"Step column(s) not found: {missing}. For an event log, pass step_col and entity_col.")
-        data = df.drop_duplicates(subset=[entity_col]) if entity_col else df
-        reached = pd.DataFrame({s: _truthy(data[s]).to_numpy() for s in steps}, index=data.index)
+        for c in [entity_col, segment_col]:
+            if c and c not in df.columns:
+                raise ValueError(f"Column '{c}' not found.")
+        flags = pd.DataFrame({s: _truthy(df[s]).to_numpy() for s in steps}, index=df.index)
+        if entity_col:
+            # An entity with several rows reached a step if any of its rows did.
+            reached = flags.groupby(df[entity_col]).any()
+            seg_src = df.dropna(subset=[segment_col]).groupby(entity_col)[segment_col].first() if segment_col else None
+        else:
+            reached = flags
+            seg_src = df[segment_col] if segment_col else None
         jumps = int((reached.astype(int).diff(axis=1).fillna(0) > 0).any(axis=1).sum())
         if jumps:
             warns.append(f"{jumps:,} rows reach a later step without an earlier one; they count only up to the first "
                          "step they missed.")
         reached = reached.cumprod(axis=1).astype(bool)
-        seg = data[segment_col].astype("string").fillna("(missing)") if segment_col else None
+        seg = (seg_src.reindex(reached.index).astype("string").fillna("(missing)") if seg_src is not None
+               else None)
 
     counts = reached.sum().astype(int)
     start = int(counts.iloc[0])
@@ -151,7 +161,8 @@ def funnel(
             step=s, entities=n, conversion_from_previous=None if prev is None else (n / prev if prev else 0.0),
             conversion_from_start=n / start, ci_from_previous=ci, drop_off=0 if prev is None else prev - n,
         ))
-    rates = [(st.step, st.conversion_from_previous) for st in out_steps[1:] if st.conversion_from_previous is not None]
+    rates = [(st.step, st.conversion_from_previous) for i, st in enumerate(out_steps[1:], 1)
+             if st.conversion_from_previous is not None and out_steps[i - 1].entities > 0]
     biggest = min(rates, key=lambda x: x[1])[0] if rates else None
 
     seg_out: list[SegmentFunnel] = []

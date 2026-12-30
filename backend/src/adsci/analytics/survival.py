@@ -40,10 +40,11 @@ class SurvivalCurve(BaseModel):
 
 class HazardRatio(BaseModel):
     term: str
-    hazard_ratio: float
-    ci_low: float
-    ci_high: float
+    hazard_ratio: float | None
+    ci_low: float | None
+    ci_high: float | None
     p_value: float
+    unstable: bool = False  # separation: the estimate runs off to infinity
     ph_p_value: float | None = None  # proportional-hazards check; small means the ratio changes over time
 
 
@@ -162,13 +163,23 @@ def survival_analysis(
     missing = [c for c in cols if c not in df.columns]
     if missing:
         raise ValueError(f"Column(s) not found: {', '.join(missing)}.")
-    data = df[list(dict.fromkeys(cols))].dropna().copy()
+    base_cols = [duration_col, event_col] + ([group_col] if group_col else [])
+    raw = df[list(dict.fromkeys(cols))]
+    dur = raw[duration_col]
+    if pd.api.types.is_datetime64_any_dtype(dur):
+        raise ValueError(f"'{duration_col}' is a date. Give a duration instead, e.g. days between start and end "
+                         "(or until today for rows still waiting), computed in SQL.")
+    if pd.api.types.is_timedelta64_dtype(dur):
+        raw = raw.assign(**{duration_col: dur.dt.total_seconds() / 86400})
+    # Curves and the log-rank test use every row complete in duration, event and group; only the Cox model
+    # also needs the covariates, so a covariate's missing values don't change the curves.
+    data = raw.dropna(subset=base_cols).copy()
     warns: list[str] = []
     if len(data) < len(df):
-        warns.append(f"{len(df) - len(data):,} rows with missing values were left out.")
+        warns.append(f"{len(df) - len(data):,} rows missing the duration, event or group were left out.")
     t = pd.to_numeric(data[duration_col], errors="coerce")
-    if t.isna().any():
-        raise ValueError(f"'{duration_col}' must be numeric (a duration such as days or months).")
+    if t.isna().any() or not np.isfinite(t).all():
+        raise ValueError(f"'{duration_col}' must be a finite number (a duration such as days or months).")
     if (t < 0).any():
         raise ValueError(f"'{duration_col}' has negative durations; check how it was computed.")
     data[duration_col] = t.astype(float)
@@ -208,27 +219,47 @@ def survival_analysis(
     if covariates:
         from statsmodels.duration.hazard_regression import PHReg
 
-        X, refs, notes = _design(data, covariates)
+        cdata = data.dropna(subset=covariates)
+        if len(cdata) < len(data):
+            warns.append(f"The Cox model uses the {len(cdata):,} rows with every covariate present.")
+        X, refs, notes = _design(cdata, covariates)
         warns += notes
+        X, collinear = _drop_collinear(X)
+        if collinear:
+            warns.append(f"Left out of the Cox model because they duplicate other terms: {', '.join(collinear)}.")
         if X.shape[1] > MAX_COX_TERMS:
             raise ValueError(f"Too many Cox model terms ({X.shape[1]}; limit {MAX_COX_TERMS}).")
         if X.shape[1]:
-            if n_events < 10 * X.shape[1]:
-                warns.append(f"Only {n_events / X.shape[1]:.0f} events per Cox term (10+ is a common minimum); "
+            ce = int(cdata[event_col].sum())
+            if ce < 10 * X.shape[1]:
+                warns.append(f"Only {ce / X.shape[1]:.0f} events per Cox term (10+ is a common minimum); "
                              "hazard ratios are unstable.")
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                fit = PHReg(data[duration_col].to_numpy(), X.to_numpy(), status=data[event_col].to_numpy(),
-                            ties="efron").fit()
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    fit = PHReg(cdata[duration_col].to_numpy(), X.to_numpy(), status=cdata[event_col].to_numpy(),
+                                ties="efron").fit()
+            except np.linalg.LinAlgError as e:
+                raise ValueError("The Cox model could not be fit: some covariates are redundant or one level has no "
+                                 "variation in events. Drop or pool them.") from e
             params, bse, pvals = np.asarray(fit.params), np.asarray(fit.bse), np.asarray(fit.pvalues)
-            ph = _ph_check(fit, data[duration_col].to_numpy(), data[event_col].to_numpy())
+            ph = _ph_check(fit, cdata[duration_col].to_numpy(), cdata[event_col].to_numpy())
             z = stats.norm.ppf(0.975)
+            unstable = []
             for j, term in enumerate(X.columns):
+                b, se = float(params[j]), float(bse[j])
+                bad = not (np.isfinite(b) and np.isfinite(se)) or abs(b) > 10
+                if bad:
+                    unstable.append(term)
+                ph_p = None if ph is None or not np.isfinite(ph[j]) else ph[j]
                 cox.append(HazardRatio(
-                    term=term, hazard_ratio=float(np.exp(params[j])), ci_low=float(np.exp(params[j] - z * bse[j])),
-                    ci_high=float(np.exp(params[j] + z * bse[j])), p_value=float(pvals[j]),
-                    ph_p_value=None if ph is None else ph[j],
+                    term=term, hazard_ratio=None if bad else float(np.exp(b)),
+                    ci_low=None if bad else float(np.exp(b - z * se)), ci_high=None if bad else float(np.exp(b + z * se)),
+                    p_value=1.0 if bad or not np.isfinite(pvals[j]) else float(pvals[j]), unstable=bad, ph_p_value=ph_p,
                 ))
+            if unstable:
+                warns.append(f"No usable hazard ratio for {', '.join(unstable)}: one level has (almost) no events or "
+                             "all of them, so the estimate runs off to infinity. Pool or drop it.")
             cox.sort(key=lambda h: h.p_value)
             viol = [h.term for h in cox if h.ph_p_value is not None and h.ph_p_value < 0.01]
             if viol:
@@ -244,7 +275,7 @@ def survival_analysis(
     if lr_p is not None:
         parts.append(f"The curves {'differ' if lr_p < 0.05 else 'do not differ'} significantly "
                      f"(log-rank p = {lr_p:.3g}).")
-    sig = [h for h in cox if h.p_value < 0.05]
+    sig = [h for h in cox if h.p_value < 0.05 and not h.unstable]
     if sig:
         parts.append("Cox model, holding the other covariates fixed: " + "; ".join(
             f"{h.term} hazard ratio {h.hazard_ratio:.3g} (95% CI {h.ci_low:.3g} to {h.ci_high:.3g})" for h in sig[:5])
@@ -257,6 +288,21 @@ def survival_analysis(
         curves=curves, logrank_p=lr_p, logrank_chi2=lr_chi2, cox=cox, cox_references=refs, warnings=warns,
         interpretation=" ".join(parts),
     )
+
+
+def _drop_collinear(X: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+    """Drop columns that are linear combinations of earlier ones (QR with a rank tolerance)."""
+    if X.shape[1] < 2:
+        return X, []
+    A = X.to_numpy(float)
+    A = (A - A.mean(0)) / np.where(A.std(0) > 0, A.std(0), 1)
+    keep: list[int] = []
+    for j in range(A.shape[1]):
+        cols = keep + [j]
+        if np.linalg.matrix_rank(A[:, cols], tol=1e-8 * np.sqrt(len(A))) == len(cols):
+            keep.append(j)
+    dropped = [c for i, c in enumerate(X.columns) if i not in keep]
+    return X.iloc[:, keep], dropped
 
 
 def _ph_check(fit, t: np.ndarray, e: np.ndarray) -> list[float] | None:

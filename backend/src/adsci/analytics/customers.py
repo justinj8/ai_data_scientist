@@ -50,8 +50,14 @@ class RFMResult(BaseModel):
     interpretation: str = ""
 
 
+def _naive_dates(s: pd.Series) -> pd.Series:
+    """Parse dates (mixed offsets allowed) to naive UTC timestamps."""
+    return pd.to_datetime(s, errors="coerce", utc=True).dt.tz_convert(None)
+
+
 def _score(x: pd.Series, higher_is_better: bool = True) -> pd.Series:
-    r = x.rank(method="first", ascending=higher_is_better, pct=True)
+    # Tied values share an average rank, so identical customers always get the same score (bins may be uneven).
+    r = x.rank(method="average", ascending=higher_is_better, pct=True)
     return np.ceil(r * 5).clip(1, 5).astype(int)
 
 
@@ -62,14 +68,16 @@ def rfm_analysis(
         if c not in df.columns:
             raise ValueError(f"Column '{c}' not found.")
     data = df[[customer_col, date_col, value_col]].copy()
-    data[date_col] = pd.to_datetime(data[date_col], errors="coerce")
+    data[date_col] = _naive_dates(data[date_col])
     data[value_col] = pd.to_numeric(data[value_col], errors="coerce")
     data = data.dropna()
     if data.empty:
         raise ValueError(f"No rows with a valid date in '{date_col}' and a number in '{value_col}'.")
-    ref = pd.Timestamp(as_of) if as_of else data[date_col].max() + pd.Timedelta(days=1)
-    if getattr(data[date_col].dt, "tz", None) is not None:
-        data[date_col] = data[date_col].dt.tz_convert(None)
+    if as_of:
+        ref = pd.Timestamp(as_of)
+        ref = ref.tz_convert(None) if ref.tzinfo is not None else ref
+    else:
+        ref = data[date_col].max() + pd.Timedelta(days=1)
     data = data[data[date_col] <= ref]
     g = data.groupby(customer_col)
     rfm = pd.DataFrame({
@@ -141,8 +149,11 @@ def concentration(df: pd.DataFrame, value_col: str, entity_col: str | None = Non
     v = pd.to_numeric(df[value_col], errors="coerce")
     if entity_col:
         v = v.groupby(df[entity_col]).sum(min_count=1)
-    v = v.dropna()
     warns: list[str] = []
+    inf = int(np.isinf(v).sum())
+    if inf:
+        warns.append(f"{inf:,} infinite values were left out.")
+    v = v[np.isfinite(v)]
     neg = int((v < 0).sum())
     if neg:
         warns.append(f"{neg:,} negative values (refunds, losses) were left out; concentration needs non-negative values.")

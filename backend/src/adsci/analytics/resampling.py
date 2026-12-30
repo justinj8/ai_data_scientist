@@ -77,38 +77,59 @@ def bootstrap_ci(
     for c in [column] + ([denominator] if statistic == "ratio" else []):
         data[c] = pd.to_numeric(data[c], errors="coerce")
     data = data.dropna()
+    num_cols = [column] + ([denominator] if statistic == "ratio" else [])
+    finite = np.isfinite(data[num_cols].to_numpy(float)).all(axis=1)
     warns: list[str] = []
+    if not finite.all():
+        warns.append(f"{int((~finite).sum()):,} rows with infinite values were left out.")
+        data = data[finite]
     rng = np.random.default_rng(seed)
+    full = data
     if len(data) > MAX_BOOT_ROWS:
         data = data.sample(MAX_BOOT_ROWS, random_state=seed)
-        warns.append(f"Bootstrapped a random sample of {MAX_BOOT_ROWS:,} rows.")
+        warns.append(f"The interval is bootstrapped from a random sample of {MAX_BOOT_ROWS:,} rows; the estimate uses "
+                     f"all {len(full):,}.")
 
     if group_col:
         g = data[group_col].astype(str)
-        levels = groups or g.value_counts().index[:2].tolist()
+        if groups is None and g.nunique() != 2:
+            raise ValueError(f"'{group_col}' has {g.nunique()} levels; pass groups=[baseline, comparison] to choose "
+                             "the two to compare.")
+        levels = groups or sorted(g.unique().tolist())
         if len(levels) != 2:
             raise ValueError(f"Comparing groups needs exactly two levels of '{group_col}'.")
         levels = [str(x) for x in levels]
+        unknown = [lv for lv in levels if lv not in set(g)]
+        if unknown:
+            raise ValueError(f"No rows where {group_col} = {unknown[0]!r}.")
         parts = [data[g == lv] for lv in levels]
+        gf = full[group_col].astype(str)
+        full_parts = [full[gf == lv] for lv in levels]
         if any(len(p) < 5 for p in parts):
             raise ValueError("Each group needs at least 5 rows.")
     else:
-        levels, parts = ["all"], [data]
+        levels, parts, full_parts = ["all"], [data], [full]
         if len(data) < 5:
             raise ValueError("Need at least 5 rows.")
 
     if statistic == "ratio":
         def est(p: pd.DataFrame) -> float:
             d = p[denominator].sum()
-            return float(p[column].sum() / d) if d else float("nan")
+            if d == 0:
+                raise ValueError(f"The total of '{denominator}' is 0, so the ratio is undefined.")
+            return float(p[column].sum() / d)
 
+        values = {lv: est(p) for lv, p in zip(levels, full_parts, strict=True)}
         samples = []
         for p in parts:
             num, den = p[column].to_numpy(float), p[denominator].to_numpy(float)
-            idx = rng.integers(0, len(p), (n_resamples, len(p)))
-            with np.errstate(divide="ignore", invalid="ignore"):
-                samples.append(num[idx].sum(1) / den[idx].sum(1))
-        values = {lv: est(p) for lv, p in zip(levels, parts, strict=True)}
+            out = np.empty(n_resamples)
+            step = max(1, 2_000_000 // len(p))  # keep each batch of indices to ~16 MB
+            for b0 in range(0, n_resamples, step):
+                idx = rng.integers(0, len(p), (min(step, n_resamples - b0), len(p)))
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    out[b0:b0 + len(idx)] = num[idx].sum(1) / den[idx].sum(1)
+            samples.append(out)
         boot = samples[0] if len(parts) == 1 else samples[1] - samples[0]
         point = values[levels[0]] if len(parts) == 1 else values[levels[1]] - values[levels[0]]
         a = (1 - level) / 2
@@ -117,7 +138,7 @@ def bootstrap_ci(
     else:
         fn = _stat_fn(statistic, percentile)
         arrays = [p[column].to_numpy(float) for p in parts]
-        values = {lv: float(fn(x)) for lv, x in zip(levels, arrays, strict=True)}
+        values = {lv: float(fn(p[column].to_numpy(float))) for lv, p in zip(levels, full_parts, strict=True)}
         if len(arrays) == 1:
             def stat(x, axis=-1):
                 return fn(x, axis=axis)
@@ -135,7 +156,7 @@ def bootstrap_ci(
             lo, hi = res.confidence_interval
             if not (np.isfinite(lo) and np.isfinite(hi)):
                 res = stats.bootstrap(tuple(arrays), stat, n_resamples=n_resamples, confidence_level=level,
-                                      method="percentile", random_state=rng, vectorized=True)
+                                      method="percentile", random_state=rng, vectorized=True, batch=200)
                 lo, hi = res.confidence_interval
                 method = "percentile"
         if statistic in ("median", "percentile") and min(len(np.unique(x)) for x in arrays) < 20:
@@ -143,6 +164,8 @@ def bootstrap_ci(
                          "too narrow.")
     name = {"percentile": f"p{percentile:g}", "ratio": f"sum({column}) / sum({denominator})",
             "trimmed_mean": "10% trimmed mean"}.get(statistic, statistic)
+    if not (np.isfinite(point) and np.isfinite(lo) and np.isfinite(hi)):
+        raise ValueError("The statistic is undefined on this data (e.g. a zero denominator in some resamples).")
     if len(levels) == 2:
         excl = not (lo <= 0 <= hi)
         subject = name if statistic == "ratio" else f"{name} of {column}"
@@ -211,6 +234,8 @@ def plan_experiment(
     given, or estimated from ``metric_col`` in ``df`` (historical data)."""
     warns: list[str] = []
     if df is not None and metric_col:
+        if metric_col not in df.columns:
+            raise ValueError(f"Column '{metric_col}' not found.")
         y = pd.to_numeric(df[metric_col], errors="coerce").dropna()
         if y.empty:
             raise ValueError(f"'{metric_col}' has no numeric values.")
@@ -232,16 +257,18 @@ def plan_experiment(
         mde_abs = baseline * mde_rel
     if mde_abs == 0:
         raise ValueError("The lift to detect must be non-zero.")
+    if not 0 < alpha < 0.5 or not 0.5 < power < 1:
+        raise ValueError("alpha must be between 0 and 0.5, and power between 0.5 and 1.")
     if not 2 <= variants <= 10:
         raise ValueError("variants counts the control too: 2 to 10.")
     a_each = alpha / (variants - 1)
     n = _n_needed(metric_kind, baseline, std, mde_abs, a_each, power)
     rel = mde_abs / baseline if baseline else None
     sens = []
-    for r in (0.01, 0.02, 0.05, 0.1, 0.2):
+    for r in ((0.01, 0.02, 0.05, 0.1, 0.2) if baseline else ()):
         try:
             sens.append((r, _n_needed(metric_kind, baseline, std, baseline * r, a_each, power)))
-        except ValueError:
+        except (ValueError, OverflowError):
             continue
     days = n * variants / daily_traffic if daily_traffic else None
     if days is not None and days < 7:

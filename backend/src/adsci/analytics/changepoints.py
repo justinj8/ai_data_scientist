@@ -3,9 +3,11 @@
 The data is first bucketed into a regular series (daily totals, say), as forecasting does. Shifts in the mean
 are found by binary segmentation: split where the drop in squared error is largest, keep the split only if it
 pays for itself under a BIC-style penalty, and repeat on each side. The penalty uses a robust estimate of the
-noise (from the median absolute difference of neighbours), so trends and outliers don't invent change points.
-Each change gets the means before and after, the relative change and a Welch test of the adjacent segments.
-A strong weekly or yearly cycle can show up as change points: say so when the series is seasonal.
+noise around a rolling median, inflated for autocorrelation (the long-run variance), so outliers and slow
+drifts don't invent change points. A steady trend has no single change point; when a straight line explains the
+series well, that is said instead. Each change gets the means before and after and the relative change; its
+Welch p-value is descriptive only, since the split was chosen to maximise the difference. A strong weekly or
+yearly cycle can show up as change points, and a warning says so.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ class ChangePoint(BaseModel):
     after_mean: float
     change: float
     rel_change: float | None
-    p_value: float
+    p_value: float  # descriptive only: the split was chosen to maximise the difference
 
 
 class Segment(BaseModel):
@@ -71,8 +73,21 @@ def detect_changepoints(
     if n < 12:
         raise ValueError(f"Need at least 12 periods to find change points; the series has {n}.")
     min_size = min_segment or max(3, n // 20)
-    sigma = float(np.median(np.abs(np.diff(y))) / (0.6745 * np.sqrt(2))) or float(np.std(y)) or 1.0
-    penalty = 2 * np.log(n) * sigma**2 * 1.5
+    # Noise around the local level (a rolling median keeps genuine level shifts out of it), then the long-run
+    # variance sigma^2 (1 + rho) / (1 - rho), since autocorrelated noise wanders more than independent noise.
+    w = max(3, min_size) | 1
+    local = pd.Series(y).rolling(w, center=True, min_periods=1).median().to_numpy()
+    resid = y - local
+    sigma = float(np.median(np.abs(resid - np.median(resid))) * 1.4826) or float(np.std(y)) or 1.0
+    rho = float(pd.Series(y - pd.Series(y).rolling(max(w, n // 4) | 1, center=True, min_periods=1).mean()
+                          .to_numpy()).autocorr(1) or 0.0)
+    rho = min(max(rho, 0.0), 0.95)
+    lr_var = sigma**2 * (1 + rho) / (1 - rho)
+    penalty = 2 * np.log(n) * lr_var * 1.5
+    tt = np.arange(n)
+    slope, icept = np.polyfit(tt, y, 1)
+    ss = float(((y - y.mean()) ** 2).sum())
+    trend_r2 = 1 - float(((y - (slope * tt + icept)) ** 2).sum()) / ss if ss else 0.0
     cps: list[int] = []
     queue = [(0, n)]
     while queue and len(cps) < max_changes:
@@ -102,17 +117,23 @@ def detect_changepoints(
             p_value=p,
         ))
     warns = []
-    lag = {"D": 7, "B": 5, "W": 52, "MS": 12, "M": 12}.get(freq)
+    lag = {"D": 7, "B": 5, "W": 52, "MS": 12, "M": 12, "ME": 12, "h": 24, "H": 24}.get(freq)
     if lag and n > 2 * lag:
         resid = y - pd.Series(y).rolling(lag, center=True, min_periods=1).mean().to_numpy()
         ac = pd.Series(resid).autocorr(lag)
         if ac is not None and ac > 0.5:
             warns.append(f"The series has a strong cycle every {lag} periods; some change points may be that cycle. "
                          "Aggregate to a coarser period to check.")
-    months = [pd.Timestamp(idx[c]).month for c in cps]
-    if freq in ("D", "B", "W") and len(months) != len(set(months)):
+    years_by_month: dict[int, set[int]] = {}
+    for c in cps:
+        ts = pd.Timestamp(idx[c])
+        years_by_month.setdefault(ts.month, set()).add(ts.year)
+    if freq in ("D", "B", "W") and any(len(ys) >= 2 for ys in years_by_month.values()):
         warns.append("Some shifts recur at the same time of year, which points to seasonality (e.g. a holiday peak) "
                      "rather than a one-off change.")
+    if trend_r2 > 0.6 and len(changes) >= 2:
+        warns.append(f"A steady trend explains {trend_r2:.0%} of the variation ({slope:+.4g} per period). The change "
+                     "points may just be steps along that trend rather than distinct events.")
     if not changes:
         interp = (f"No lasting shift in the level of {value_col} across {n} {freq} periods; "
                   "movements are within normal noise.")
@@ -120,8 +141,9 @@ def detect_changepoints(
         parts = [f"{len(changes)} lasting shift(s) in the level of {value_col} ({agg} per {freq} period):"]
         for ch in changes:
             rel = "" if ch.rel_change is None else f" ({ch.rel_change:+.1%})"
-            parts.append(f"from {ch.date}, {ch.before_mean:.4g} -> {ch.after_mean:.4g}{rel}, p = {ch.p_value:.3g};")
-        parts.append("A change point marks when something changed, not why.")
+            parts.append(f"from {ch.date}, {ch.before_mean:.4g} -> {ch.after_mean:.4g}{rel};")
+        parts.append("A change point marks when something changed, not why. (Its p-value is descriptive: the date "
+                     "was chosen to maximise the difference.)")
         interp = " ".join(parts)
     return ChangePointResult(
         freq=freq, agg=agg, n_periods=n, changes=changes, segments=segs,
