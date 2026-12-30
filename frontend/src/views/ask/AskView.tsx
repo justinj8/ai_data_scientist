@@ -80,6 +80,7 @@ export default function AskView({ wid, openSettings }: ViewProps) {
             ))}
       </div>
       <Composer
+        key={wid}
         wid={wid}
         running={running}
         ready={ready}

@@ -38,6 +38,15 @@ export function shortcutGroups(mac: boolean): ShortcutGroup[] {
       items: VIEW_ORDER.map((v, i) => ({ keys: [mod, String(i + 1)], label: VIEW_LABEL[v] })),
     },
     {
+      title: "Ask",
+      items: [
+        { keys: ["↵"], label: "Send the question" },
+        { keys: ["⇧", "↵"], label: "New line" },
+        { keys: ["↑"], label: "Bring back your last question (in an empty composer)" },
+        { keys: ["Esc"], label: "Stop the running question" },
+      ],
+    },
+    {
       title: "Command palette",
       items: [
         { keys: ["↑", "↓"], label: "Move through the results" },

@@ -242,6 +242,14 @@ test("Export offers the notebook and the report as downloads", SLOW, async () =>
   expect(notebook).toHaveAttribute("href", `/api/workspaces/${WID}/export/notebook`);
   expect(report).toHaveAttribute("href", `/api/workspaces/${WID}/export/report`);
   expect(notebook).toHaveAttribute("download");
+  expect(screen.getByRole("menuitem", { name: "Report with charts (.html)" })).toHaveAttribute(
+    "href",
+    `/api/workspaces/${WID}/export/report-html`,
+  );
+  expect(screen.getByRole("menuitem", { name: "Portable notebook (.ipynb)" })).toHaveAttribute(
+    "href",
+    `/api/workspaces/${WID}/export/notebook-portable`,
+  );
 });
 
 test("a focused insight flashes for a second, then focus clears", async () => {

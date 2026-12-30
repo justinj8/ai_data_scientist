@@ -236,7 +236,7 @@ def test_build_notebook_from_records(client, wid):
     assert body[1].outputs[0]["data"]["text/plain"].startswith("a\n1")
     assert body[2].source == "print('hi')"
     assert [o["output_type"] for o in body[2].outputs] == ["stream", "display_data"]
-    assert s.internal_token in nb.cells[1].source
+    assert s.internal_token not in nb.cells[1].source and 'os.environ["ADSCI_TOKEN"]' in nb.cells[1].source
 
 
 # -- ask lock --------------------------------------------------------------------------------------

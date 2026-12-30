@@ -5,7 +5,7 @@ import { Combine, CornerDownLeft, Cpu, Layers, Search, Sparkles, Table2, Zap, ty
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
-import { api } from "../api/client";
+import { api, type ExportKind } from "../api/client";
 import { useTheme } from "../hooks/useTheme";
 import { useInvalidateCombined } from "../shell/combinedQueries";
 import { openShortcuts } from "../shell/shortcuts";
@@ -81,7 +81,7 @@ export function CommandPalette({
     const tables: InspectTarget[] = (data.schema ?? []).flatMap((s) =>
       s.status === "ok" && s.kind !== "combined" ? s.tables.map((t) => ({ source: s.name, table: t.name })) : [],
     );
-    const exportAs = (kind: "notebook" | "report") => () => {
+    const exportAs = (kind: ExportKind) => () => {
       download(api.exportUrl(wid, kind));
       toast(kind === "notebook" ? "Exporting notebook" : "Exporting report");
     };
@@ -118,6 +118,7 @@ export function CommandPalette({
         },
         exportNotebook: exportAs("notebook"),
         exportReport: exportAs("report"),
+        exportReportHtml: exportAs("report-html"),
         toggleTheme: theme.toggle,
         openSettings: onOpenSettings,
         showShortcuts: openShortcuts,
