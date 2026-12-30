@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { toast } from "sonner";
 import { api, ApiError } from "./client";
+import { StreamIdleError, WorkspaceBusyError } from "./sse";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
@@ -94,11 +95,43 @@ describe("api client", () => {
 
   test("streamAsk posts to the workspace and reports failures as an error event", async () => {
     const events: unknown[] = [];
-    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "busy" }), { status: 409 }));
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "broken" }), { status: 500 }));
     await api.streamAsk("w1", "why?", "opus", new AbortController().signal, (e) => events.push(e));
     expect(lastCall()).toMatchObject({ url: "/api/workspaces/w1/ask", method: "POST" });
     expect(JSON.parse(lastCall().body!)).toEqual({ question: "why?", model: "opus" });
-    expect(events).toEqual([{ type: "error", message: "busy", user_action: "retry" }]);
+    expect(events).toEqual([{ type: "error", message: "broken", user_action: "retry" }]);
+  });
+
+  test("streamAsk throws WorkspaceBusyError on 409, so Ask can wait and retry", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "busy" }), { status: 409 }));
+    await expect(api.streamAsk("w1", "why?", "opus", new AbortController().signal, () => {})).rejects.toBeInstanceOf(
+      WorkspaceBusyError,
+    );
+  });
+
+  test("streamAsk gives up on a stream that goes silent, without it looking like Stop", async () => {
+    const enc = new TextEncoder();
+    let errored = false;
+    fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(enc.encode('data: {"type":"text_delta","text":"hi"}\n\n'));
+          // As a real fetch does: aborting the request errors its body.
+          init.signal?.addEventListener("abort", () => {
+            errored = true;
+            c.error(new DOMException("Aborted", "AbortError"));
+          });
+        },
+      });
+      return Promise.resolve(new Response(body, { status: 200 }));
+    });
+    const user = new AbortController();
+    const events: unknown[] = [];
+    const p = api.streamAsk("w1", "why?", null, user.signal, (e) => events.push(e), 50);
+    await expect(p).rejects.toBeInstanceOf(StreamIdleError);
+    expect(events).toEqual([{ type: "text_delta", text: "hi" }]);
+    expect(user.signal.aborted).toBe(false);
+    expect(errored).toBe(true);
   });
   test("combined dataset routes", async () => {
     const recipe = {

@@ -105,3 +105,18 @@ def test_failed_save_on_done_ends_with_an_error_the_ui_understands(client, caplo
     assert events[-1]["message"].startswith("Your answer is shown but couldn't be saved.")
     assert "disk full" in caplog.text
     assert not mgr.get(sid).lock.locked()
+
+
+def test_questions_say_whether_the_workspace_is_still_answering(client):
+    """After a dropped stream, Ask polls this: busy while the question runs, then the saved answer."""
+    import asyncio
+
+    sid = _session_with_data(client)
+    session = client.app.state.sessions.get(sid)
+    assert client.get(f"/api/workspaces/{sid}/questions").json() == {"questions": [], "busy": False}
+    asyncio.run(session.lock.acquire())  # an asyncio.Lock that is free is taken without waiting on a loop
+    try:
+        assert client.get(f"/api/workspaces/{sid}/questions").json()["busy"] is True
+    finally:
+        session.lock.release()
+    assert client.get(f"/api/workspaces/{sid}/questions").json()["busy"] is False

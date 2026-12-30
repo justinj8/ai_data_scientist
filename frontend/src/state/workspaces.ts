@@ -31,6 +31,8 @@ export type WorkspaceAction =
   | { type: "ask"; question: string; key?: string }
   | { type: "stopped"; turn: string }
   | { type: "hydrate"; questions: QuestionRecord[] }
+  /** Saved answers that replace turns whose stream dropped (see the thread reducer); allowed mid-stream. */
+  | { type: "recover"; questions: QuestionRecord[]; turn?: string }
   | { type: "stream"; controller: AbortController | null }
   | { type: "inspect"; target: InspectTarget | null }
   | { type: "focus"; insightId: string | null }
@@ -58,6 +60,7 @@ function reduce(w: WorkspaceState, a: WorkspaceAction): WorkspaceState {
     case "view":
       return w.view === a.view ? w : { ...w, view: a.view };
     case "event":
+    case "recover":
     case "stopped": {
       const thread = threadReducer(w.thread, a);
       return thread === w.thread ? w : { ...w, thread };

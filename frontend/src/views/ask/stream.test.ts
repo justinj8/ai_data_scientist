@@ -1,7 +1,8 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import type { AgentEvent, QuestionRecord } from "../../api/types";
 import { createWorkspaceStore, type WorkspaceStore } from "../../state/workspaces";
-import { loadHistory, runAsk, stopAsk } from "./stream";
+import { StreamIdleError, WorkspaceBusyError } from "../../api/sse";
+import { BUSY_WAIT_MS, loadHistory, RECOVER_POLL_MS, runAsk, stopAsk } from "./stream";
 
 vi.mock("../../api/client", () => ({
   api: { streamAsk: vi.fn(), getQuestions: vi.fn() },
@@ -124,4 +125,105 @@ test("loadHistory hydrates once and reports failures", async () => {
   expect(store.getWorkspace("A").thread.turns).toHaveLength(1);
   await loadHistory(store, "A");
   expect(mocked.getQuestions).toHaveBeenCalledTimes(2);
+});
+
+
+// --- a dropped stream recovers the saved answer ------------------------------------------------------------
+
+const done = (id: string, question: string, answer: string): QuestionRecord => ({ ...rec(id, question), answer });
+
+test("a stream that drops mid-answer shows the saved answer once the server finishes", async () => {
+  vi.useFakeTimers();
+  try {
+    const s = controllableStream();
+    mocked.getQuestions
+      .mockResolvedValueOnce({ questions: [], busy: true }) // still answering
+      .mockResolvedValueOnce({ questions: [done("q1", "why?", "Because.")], busy: false });
+    const p = runAsk(store, "A", "why?", "opus");
+    s.emit({ type: "model", question_id: "q1", model, billed_to: "api_key" });
+    s.emit({ type: "text_delta", text: "Becau" });
+    s.end(); // the proxy cut the connection; no "done"
+    await vi.advanceTimersByTimeAsync(RECOVER_POLL_MS * 2);
+    await p;
+    const t = store.getWorkspace("A").thread.turns;
+    expect(t).toHaveLength(1);
+    expect(t[0]).toMatchObject({ status: "done", answer: "Because.", error: null, id: "q1" });
+    expect(store.getWorkspace("A").streaming).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a dropped stream whose answer never got saved still says so", async () => {
+  const s = controllableStream();
+  mocked.getQuestions.mockResolvedValue({ questions: [], busy: false });
+  const p = runAsk(store, "A", "why?", "opus");
+  s.emit({ type: "model", question_id: "q1", model, billed_to: "api_key" });
+  s.end();
+  await p;
+  const t = store.getWorkspace("A").thread.turns[0];
+  expect(t.status).toBe("error");
+  expect(t.error?.message).toMatch(/closed before the answer finished/);
+});
+
+test("a silent connection is given up on and the saved answer recovered", async () => {
+  mocked.streamAsk.mockImplementationOnce(async (_w, _q, _m, _signal, onEvent) => {
+    onEvent({ type: "model", question_id: "q1", model, billed_to: "api_key" });
+    throw new StreamIdleError();
+  });
+  mocked.getQuestions.mockResolvedValue({ questions: [done("q1", "why?", "Saved.")], busy: false });
+  await runAsk(store, "A", "why?", "opus");
+  expect(store.getWorkspace("A").thread.turns[0]).toMatchObject({ status: "done", answer: "Saved." });
+});
+
+test("a 409 waits for the earlier question, fixes its dropped turn, then asks again", async () => {
+  vi.useFakeTimers();
+  try {
+    // The first question's stream dropped before it was saved: it shows an error.
+    const first = controllableStream();
+    mocked.getQuestions.mockResolvedValueOnce({ questions: [], busy: false });
+    const p1 = runAsk(store, "A", "first", "opus");
+    first.emit({ type: "model", question_id: "q1", model, billed_to: "api_key" });
+    first.end();
+    await vi.advanceTimersByTimeAsync(0);
+    await p1;
+    expect(store.getWorkspace("A").thread.turns[0].status).toBe("error");
+
+    // Asking again: the server is still finishing the first one.
+    mocked.streamAsk.mockRejectedValueOnce(new WorkspaceBusyError("This workspace is already answering a question."));
+    const second = controllableStream();
+    mocked.getQuestions
+      .mockResolvedValueOnce({ questions: [], busy: true })
+      .mockResolvedValueOnce({ questions: [done("q1", "first", "One.")], busy: false });
+    const p2 = runAsk(store, "A", "second", "opus");
+    await vi.advanceTimersByTimeAsync(RECOVER_POLL_MS * 2);
+    expect(mocked.streamAsk).toHaveBeenCalledTimes(3);
+    second.emit({ type: "model", question_id: "q2", model, billed_to: "api_key" });
+    second.emit({ type: "done", question_id: "q2", answer: "Two.", steps: 0 });
+    second.end();
+    await p2;
+    const turns = store.getWorkspace("A").thread.turns;
+    expect(turns.map((t) => [t.question, t.status, t.answer])).toEqual([
+      ["first", "done", "One."],
+      ["second", "done", "Two."],
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a 409 that never clears says the workspace is busy", async () => {
+  vi.useFakeTimers();
+  try {
+    mocked.streamAsk.mockRejectedValueOnce(new WorkspaceBusyError("This workspace is already answering a question."));
+    mocked.getQuestions.mockResolvedValue({ questions: [], busy: true });
+    const p = runAsk(store, "A", "q", "opus");
+    await vi.advanceTimersByTimeAsync(BUSY_WAIT_MS + RECOVER_POLL_MS * 2);
+    await p;
+    const t = store.getWorkspace("A").thread.turns[0];
+    expect(t.status).toBe("error");
+    expect(t.error?.message).toMatch(/already answering/);
+  } finally {
+    vi.useRealTimers();
+  }
 });

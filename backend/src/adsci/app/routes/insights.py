@@ -142,7 +142,10 @@ def delete_insight(request: Request, wid: str, iid: str) -> Response:
 
 @router.get("/workspaces/{wid}/questions", dependencies=[Depends(owned_workspace)])
 def questions(request: Request, wid: str) -> dict:
-    return {"questions": [q.model_dump(mode="json") for q in _session(request, wid).questions]}
+    # ``busy``: a question is still being answered. After its stream dropped, Ask polls this until the answer is
+    # saved (then shows it) or the workspace is free again (then says the connection was lost).
+    s = _session(request, wid)
+    return {"questions": [q.model_dump(mode="json") for q in s.questions], "busy": s.lock.locked()}
 
 
 @router.get("/workspaces/{wid}/export/notebook", dependencies=[Depends(owned_workspace)])

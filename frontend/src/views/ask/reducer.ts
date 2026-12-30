@@ -47,7 +47,13 @@ export type ThreadAction =
   /** `turn` binds the event to one turn's key; without it the event goes to the last turn. */
   | { type: "event"; event: AgentEvent; turn?: string }
   | { type: "stopped"; turn: string }
-  | { type: "hydrate"; questions: QuestionRecord[] };
+  | { type: "hydrate"; questions: QuestionRecord[] }
+  /**
+   * Saved answers fetched after a stream dropped: each turn that failed or was cut off, and the live turn `turn`,
+   * becomes its saved record when the server has one. The live turn matches by id, or by its question when the
+   * stream dropped before the server's id arrived.
+   */
+  | { type: "recover"; questions: QuestionRecord[]; turn?: string };
 
 export const emptyThread: ThreadState = { turns: [] };
 
@@ -182,6 +188,24 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
       const have = new Set(s.turns.map((t) => t.id));
       const history = a.questions.filter((r) => !have.has(r.id)).map(fromRecord);
       return history.length === 0 ? s : { turns: [...history, ...s.turns] };
+    }
+    case "recover": {
+      const ids = new Set(s.turns.map((t) => t.id));
+      let changed = false;
+      const turns = s.turns.map((t) => {
+        const live = t.key === a.turn;
+        if (!live && t.status !== "error" && t.status !== "stopped") return t;
+        let r = a.questions.find((q) => q.id === t.id);
+        if (!r && live && t.id === t.key) {
+          const last = a.questions.at(-1); // the newest saved question, if it is this one
+          if (last && last.question === t.question && !ids.has(last.id)) r = last;
+        }
+        if (!r) return t;
+        changed = true;
+        ids.add(r.id);
+        return { ...fromRecord(r), key: t.key, startedAt: t.startedAt, durationS: t.durationS ?? elapsed(t) };
+      });
+      return changed ? { turns } : s;
     }
     case "stopped":
       return update(s, a.turn, (t) =>
