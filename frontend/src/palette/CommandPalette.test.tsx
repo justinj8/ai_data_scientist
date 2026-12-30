@@ -200,6 +200,18 @@ test("Export report downloads from the export URL", SLOW, async () => {
   click.mockRestore();
 });
 
+test("Export report (HTML) downloads the HTML report", SLOW, async () => {
+  mocked.exportUrl.mockReturnValue("/api/workspaces/W1/export/report.html");
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  renderPalette();
+  await open();
+  await user.type(search(), "report html");
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(click).toHaveBeenCalledOnce());
+  expect(mocked.exportUrl).toHaveBeenCalledWith("W1", "report-html");
+  click.mockRestore();
+});
+
 test("Escape gives focus back; running a command does not", SLOW, async () => {
   renderPalette();
   const field = screen.getByRole("textbox", { name: "Outside field" });

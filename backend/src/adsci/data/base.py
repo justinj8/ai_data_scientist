@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 
 import pandas as pd
@@ -20,6 +21,7 @@ class TableInfo(BaseModel):
     columns: list[ColumnInfo]
     row_count: int | None = None
     original_name: str | None = None
+    loaded_at: datetime | None = None  # when an uploaded file's table was stored; None for database tables
 
 
 class LoadReport(BaseModel):

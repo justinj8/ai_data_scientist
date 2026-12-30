@@ -22,6 +22,8 @@ export type WorkspaceState = {
    * through its own send path, focuses itself and clears it; while a question is running it becomes the draft.
    */
   queuedAsk: string | null;
+  /** The Ask composer's unsent text, kept here so it survives switching views (the composer unmounts). */
+  draft: string;
 };
 
 export type WorkspaceAction =
@@ -31,11 +33,14 @@ export type WorkspaceAction =
   | { type: "ask"; question: string; key?: string }
   | { type: "stopped"; turn: string }
   | { type: "hydrate"; questions: QuestionRecord[] }
+  /** Saved answers that replace turns whose stream dropped (see the thread reducer); allowed mid-stream. */
+  | { type: "recover"; questions: QuestionRecord[]; turn?: string }
   | { type: "stream"; controller: AbortController | null }
   | { type: "inspect"; target: InspectTarget | null }
   | { type: "focus"; insightId: string | null }
   | { type: "prefill"; text: string | null }
-  | { type: "queue-ask"; text: string | null };
+  | { type: "queue-ask"; text: string | null }
+  | { type: "draft"; text: string };
 
 export type StoreState = {
   activeId: string | null;
@@ -51,6 +56,7 @@ const INITIAL: WorkspaceState = {
   focusInsight: null,
   prefill: null,
   queuedAsk: null,
+  draft: "",
 };
 
 function reduce(w: WorkspaceState, a: WorkspaceAction): WorkspaceState {
@@ -58,6 +64,7 @@ function reduce(w: WorkspaceState, a: WorkspaceAction): WorkspaceState {
     case "view":
       return w.view === a.view ? w : { ...w, view: a.view };
     case "event":
+    case "recover":
     case "stopped": {
       const thread = threadReducer(w.thread, a);
       return thread === w.thread ? w : { ...w, thread };
@@ -77,6 +84,8 @@ function reduce(w: WorkspaceState, a: WorkspaceAction): WorkspaceState {
       return w.prefill === a.text ? w : { ...w, prefill: a.text };
     case "queue-ask":
       return w.queuedAsk === a.text ? w : { ...w, queuedAsk: a.text };
+    case "draft":
+      return w.draft === a.text ? w : { ...w, draft: a.text };
   }
 }
 

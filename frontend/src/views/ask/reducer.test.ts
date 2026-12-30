@@ -7,7 +7,7 @@ const model = { id: "claude-opus-5-5", provider: "anthropic" as const, family: "
 const ask = (question: string, key?: string): ThreadAction => ({ type: "ask", question, key });
 const delta = (text: string): AgentEvent => ({ type: "text_delta", text });
 
-const THREAD_TYPES = new Set(["ask", "hydrate", "stopped", "event"]);
+const THREAD_TYPES = new Set(["ask", "hydrate", "recover", "stopped", "event"]);
 const isThreadAction = (a: ThreadAction | AgentEvent): a is ThreadAction => THREAD_TYPES.has(a.type);
 
 /** Folds asks and bare agent events (applied to the last turn) into a thread. */
@@ -158,5 +158,30 @@ describe("threadReducer", () => {
     expect(t).toMatchObject({ id: "q9", status: "done", final: true, answer: "**A.**\nBody", plan: "Plan", durationS: null });
     expect(t.steps).toHaveLength(1);
     expect(t.verification?.ungrounded).toEqual(["31%"]);
+  });
+  test("recover replaces a dropped live turn and failed turns with their saved records, keeping keys", () => {
+    let s = run(
+      ask("first", "k1"),
+      { type: "model", question_id: "q1", model, billed_to: "api_key" },
+      { type: "error", message: "closed", user_action: "retry" },
+      ask("second", "k2"),
+      delta("par"),
+    );
+    const saved = (id: string, question: string): QuestionRecord => ({ id, question, model_id: "m", steps: [], answer: id });
+    // The live turn never got the server's id: it matches the newest saved question when that is the same one.
+    s = threadReducer(s, { type: "recover", questions: [saved("q1", "first"), saved("q2", "second")], turn: "k2" });
+    expect(s.turns.map((t) => [t.key, t.id, t.status, t.answer])).toEqual([
+      ["k1", "q1", "done", "q1"],
+      ["k2", "q2", "done", "q2"],
+    ]);
+    expect(threadReducer(s, { type: "recover", questions: [saved("q1", "first")] })).toBe(s);
+  });
+
+  test("recover leaves a running turn alone unless it is the one recovering, and never guesses an older match", () => {
+    const s = run(ask("same", "k1"), delta("x"));
+    const older: QuestionRecord = { id: "q0", question: "same", model_id: "m", steps: [], answer: "old" };
+    const other: QuestionRecord = { id: "q5", question: "other", model_id: "m", steps: [], answer: "o" };
+    expect(threadReducer(s, { type: "recover", questions: [older] })).toBe(s);
+    expect(threadReducer(s, { type: "recover", questions: [older, other], turn: "k1" })).toBe(s);
   });
 });

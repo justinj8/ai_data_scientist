@@ -26,7 +26,7 @@ def test_upload_csv_shows_in_schema(client):
 
 def test_upload_rejects_other_types(client):
     sid = _new(client)
-    r = client.post(f"/api/workspaces/{sid}/files", files={"file": ("notes.txt", b"hello", "text/plain")})
+    r = client.post(f"/api/workspaces/{sid}/files", files={"file": ("notes.pdf", b"%PDF-1.4", "application/pdf")})
     assert r.status_code == 415
 
 

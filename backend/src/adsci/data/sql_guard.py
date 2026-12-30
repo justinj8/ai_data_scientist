@@ -113,3 +113,18 @@ def guard_sql(sql: str, dialect: str, limit: int) -> str:
     if current is None or current > limit:
         root = root.limit(limit, copy=False) if hasattr(root, "limit") else root
     return root.sql(dialect=dialect)
+
+
+def random_sample_sql(sql: str, dialect: str, n: int) -> str:
+    """``SELECT * FROM (<sql>) AS t ORDER BY <random> LIMIT n`` in ``dialect``: n rows spread over the whole
+    result instead of its first n. Raises :class:`UnsafeSQLError` when ``sql`` doesn't parse to one statement."""
+    try:
+        statements = [s for s in sqlglot.parse(sql.strip().rstrip(";").strip(), read=dialect) if s is not None]
+    except (ParseError, SqlglotError) as e:
+        raise UnsafeSQLError(f"Could not parse the SQL ({dialect}): {str(e).splitlines()[0]}") from e
+    if len(statements) != 1:
+        raise UnsafeSQLError("Only a single SELECT statement can be sampled.")
+    # SQL Server evaluates RAND() once per query, which would keep table order: NEWID() differs per row.
+    shuffle = exp.Anonymous(this="NEWID") if dialect == "tsql" else exp.Rand()
+    inner = exp.Subquery(this=statements[0], alias=exp.TableAlias(this=exp.to_identifier("t")))
+    return exp.select("*").from_(inner).order_by(shuffle).limit(n).sql(dialect=dialect)

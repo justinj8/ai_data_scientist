@@ -146,7 +146,9 @@ class OpenAICompatAdapter:
             return RateLimitError(f"{what}: {msg}", self.provider)
         if isinstance(e, openai.NotFoundError):
             return ProviderError(f"Model not found on {who}: {msg}", self.provider, user_action="switch_model")
-        if isinstance(e, openai.InternalServerError | openai.APIConnectionError):
+        if isinstance(e, openai.InternalServerError | openai.APIConnectionError) or (
+            isinstance(e, openai.APIStatusError) and e.status_code >= 500
+        ):
             return ProviderUnavailable(f"{who} is unavailable: {msg}", self.provider)
         if isinstance(e, openai.APIStatusError):
             return ProviderError(f"{who} API error ({e.status_code}): {msg}", self.provider)
@@ -195,7 +197,10 @@ class OpenAICompatAdapter:
             raise ProviderUnavailable("The response stream ended before completing.", self.provider)
         if final.status == "failed":
             err = getattr(final, "error", None)
-            raise ProviderError(f"The model failed: {getattr(err, 'message', 'unknown error')}", self.provider)
+            msg = f"The model failed: {getattr(err, 'message', 'unknown error')}"
+            if getattr(err, "code", None) == "server_error":
+                raise ProviderUnavailable(msg, self.provider)  # transient: worth a retry
+            raise ProviderError(msg, self.provider)
 
         output = [o.model_dump(mode="json", exclude_none=True) for o in final.output]
         calls = [o for o in output if o.get("type") == "function_call"]

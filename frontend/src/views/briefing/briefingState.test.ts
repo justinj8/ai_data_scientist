@@ -202,7 +202,7 @@ test("cards enter one after another, and Show more starts a new sequence", () =>
 
 test("dropped files keep CSV and Excel and name the rest", () => {
   const f = (name: string) => new File([""], name);
-  const { ok, skipped } = acceptedFiles([f("a.csv"), f("B.XLSX"), f("c.xls"), f("notes.txt")]);
-  expect(ok.map((x) => x.name)).toEqual(["a.csv", "B.XLSX"]);
-  expect(skipped).toEqual(["c.xls", "notes.txt"]);
+  const { ok, skipped } = acceptedFiles([f("a.csv"), f("B.XLSX"), f("c.xls"), f("notes.txt"), f("d.tsv"), f("e.xlsm"), f("deck.pdf")]);
+  expect(ok.map((x) => x.name)).toEqual(["a.csv", "B.XLSX", "notes.txt", "d.tsv", "e.xlsm"]);
+  expect(skipped).toEqual(["c.xls", "deck.pdf"]);
 });

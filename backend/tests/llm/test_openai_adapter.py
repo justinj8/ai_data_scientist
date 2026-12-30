@@ -3,7 +3,7 @@ import json
 import httpx2
 import pytest
 
-from adsci.llm.base import AccessDenied, AuthError, ProviderUnavailable, RateLimitError
+from adsci.llm.base import AccessDenied, AuthError, ProviderError, ProviderUnavailable, RateLimitError
 from adsci.llm.openai_adapter import OpenAICompatAdapter, openai_family, to_responses_input, xai_family
 from adsci.llm.types import (
     Message,
@@ -15,7 +15,7 @@ from adsci.llm.types import (
     ToolSpec,
 )
 
-from .sse import openai_incomplete_turn, openai_tool_turn
+from .sse import _response_obj, openai_incomplete_turn, openai_tool_turn, sse
 
 TOOLS = [ToolSpec(name="run_sql", description="d", parameters={"type": "object", "properties": {}})]
 
@@ -148,3 +148,20 @@ async def test_list_models_with_chatgpt_plan_shape():
     models = await a.list_models()
     assert [m.id for m in models] == ["gpt-6.2-astra"] and models[0].display_name == "GPT-6.2 Astra"
     assert rec.requests[-1].headers["authorization"] == "Bearer tok-123"
+
+
+@pytest.mark.parametrize("code,exc", [("server_error", ProviderUnavailable), ("invalid_prompt", ProviderError)])
+async def test_failed_response_is_transient_only_for_server_errors(code, exc):
+    failed = _response_obj([], status="failed")
+    failed["error"] = {"code": code, "message": "boom"}
+    a, _ = make(sse_response(sse([(None, {"type": "response.failed", "sequence_number": 0, "response": failed})])))
+    with pytest.raises(ProviderError) as e:
+        [x async for x in a.stream(model="m", system="s", messages=_history(), tools=[])]
+    assert type(e.value) is exc and e.value.retryable is (exc is ProviderUnavailable)
+
+
+async def test_503_is_transient():
+    a, _ = make(httpx2.Response(503, json={"error": {"message": "busy", "type": "x"}}))
+    with pytest.raises(ProviderUnavailable) as e:
+        [x async for x in a.stream(model="m", system="s", messages=_history(), tools=[])]
+    assert e.value.retryable
