@@ -1,3 +1,5 @@
+import pandas as pd
+
 from adsci.data.files import FileDataSource, load_csv, load_xlsx
 
 from .conftest import SAMPLE
@@ -179,3 +181,57 @@ def test_snap_combined_and_temp_objects_stay_out_of_the_files_listing(tmp_path):
     reopened = FileDataSource("files", tmp_path / "s.duckdb")  # ensure_schemas is idempotent
     assert [t.name for t in reopened.schema()] == ["customers"]
     reopened.close()
+
+
+def test_reads_do_not_wait_for_the_write_lock(tmp_path):
+    """Chat SQL and schema listings run on their own cursors: a writer holding the lock (a snapshot write, a
+    combined save) doesn't hold them up, and they see the last committed state."""
+    import threading
+
+    src = FileDataSource("files", tmp_path / "s.duckdb")
+    src._store("t", "t.csv", pd.DataFrame({"a": [1, 2, 3]}), [])
+    held, release = threading.Event(), threading.Event()
+
+    def writer() -> None:
+        with src.lock:
+            held.set()
+            release.wait(10)
+
+    t = threading.Thread(target=writer)
+    t.start()
+    try:
+        assert held.wait(5)
+        done: dict = {}
+        reader = threading.Thread(target=lambda: done.update(rows=src.query("SELECT sum(a) AS s FROM t"),
+                                                             tables=src.schema()))
+        reader.start()
+        reader.join(5)
+        assert not reader.is_alive(), "a read waited for the write lock"
+        assert int(done["rows"]["s"][0]) == 6
+        assert [(i.name, i.row_count, i.original_name) for i in done["tables"]] == [("t", 3, "t.csv")]
+    finally:
+        release.set()
+        t.join()
+        src.close()
+
+
+def test_a_timeout_stops_only_its_own_query(tmp_path):
+    import threading
+    import time
+
+    src = FileDataSource("files", tmp_path / "s.duckdb", timeout_s=1)
+    out: dict = {}
+
+    def run_slow() -> None:
+        try:
+            src.query("SELECT count(*) FROM range(100000000000) a, range(100000000000) b")
+        except TimeoutError:
+            out["slow"] = "timed out"
+
+    t = threading.Thread(target=run_slow)
+    t.start()
+    time.sleep(0.3)
+    assert int(src.query("SELECT 41 + 1 AS x")["x"][0]) == 42  # runs alongside, and isn't the one interrupted
+    t.join(20)
+    assert out.get("slow") == "timed out"
+    src.close()
