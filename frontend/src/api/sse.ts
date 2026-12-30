@@ -21,7 +21,16 @@ export class SSEParser {
         .filter((line) => line.startsWith("data:"))
         .map((line) => line.slice(5).replace(/^ /, ""))
         .join("\n");
-      if (data) this.onEvent(JSON.parse(data) as AgentEvent);
+      if (!data) continue;
+      let event: AgentEvent;
+      try {
+        event = JSON.parse(data) as AgentEvent;
+      } catch {
+        // One malformed frame (a proxy splicing in text, say) must not end the whole answer: skip it.
+        console.warn("Skipped an unreadable stream frame", data.slice(0, 200));
+        continue;
+      }
+      this.onEvent(event);
     }
   }
 }
