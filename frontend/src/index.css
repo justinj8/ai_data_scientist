@@ -94,7 +94,37 @@ body {
   padding: 0.05rem 0.3rem;
   border-radius: 4px;
 }
-.prose-answer table { border-collapse: collapse; margin: 0.6rem 0; font-variant-numeric: tabular-nums; }
+.prose-answer table { border-collapse: collapse; margin: 0.7rem 0; font-variant-numeric: tabular-nums; font-size: 0.93em; }
 .prose-answer th,
-.prose-answer td { border-bottom: 1px solid var(--rule); padding: 0.25rem 0.6rem; text-align: left; }
+.prose-answer td { border-bottom: 0.5px solid var(--separator); padding: 0.3rem 0.75rem; text-align: left; }
+.prose-answer :is(th, td):first-child { padding-left: 0; }
+.prose-answer th { font-weight: 600; color: var(--secondary); border-bottom-color: var(--tertiary); }
+/* Markdown's column alignment (|---:|) is kept, so figures line up on the right. */
+.prose-answer :is(th, td)[align="right"] { text-align: right; }
+.prose-answer :is(th, td)[align="center"] { text-align: center; }
+.prose-answer tr:last-child td { border-bottom: 0; }
+/* A caveat or a quoted note: set apart by a rule in the accent, not by a box. */
+.prose-answer blockquote {
+  margin: 0.7rem 0;
+  padding: 0.05rem 0 0.05rem 0.85rem;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--secondary);
+}
+.prose-answer blockquote p { margin: 0.25rem 0; }
+.prose-answer a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.prose-answer hr { border: 0; border-top: 0.5px solid var(--separator); margin: 1rem 0; }
+.prose-answer pre {
+  margin: 0.6rem 0;
+  padding: 0.6rem 0.8rem;
+  overflow-x: auto;
+  border-radius: var(--r-control);
+  background: var(--surface);
+  box-shadow: 0 0 0 var(--hairline) var(--separator);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.prose-answer pre code { background: none; padding: 0; font-size: inherit; }
+.prose-answer h1,
+.prose-answer h2,
+.prose-answer h3 { font-family: var(--font-display); letter-spacing: -0.01em; }
 

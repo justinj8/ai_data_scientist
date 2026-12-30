@@ -25,7 +25,14 @@ def _decode(obj: Any) -> Any:
 
 
 def figure_to_plain(fig: Any) -> dict:
-    """Return a JSON-safe figure dict whose arrays are plain lists."""
+    """Return a JSON-safe figure dict whose arrays are plain lists.
+
+    Plotly's theme (``layout.template``) is dropped: it is about 7 KB on every figure, often two thirds of a
+    chart's bytes, and the app draws every chart in its own theme anyway. Saved answers, briefings and the
+    inspector then load that much less."""
     if hasattr(fig, "to_json"):
         fig = json.loads(fig.to_json())
-    return _decode(fig)
+    plain = _decode(fig)
+    if isinstance(plain, dict) and isinstance(plain.get("layout"), dict):
+        plain["layout"].pop("template", None)
+    return plain

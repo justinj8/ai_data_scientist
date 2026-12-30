@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { styleLayout, styleTraces } from "./chartStyle";
+import { hasLegend, humanize, styleLayout, styleTraces, tidyHover, tidyLayout } from "./chartStyle";
 
 const SURFACE = "#1c1c1e";
 const COLORS = ["#0a84ff"];
@@ -68,4 +68,52 @@ test("a lone bar series leads with its latest period, or else its largest bar", 
   // Bars that already color themselves, or a series among several, are left alone.
   const [own] = styleTraces([{ type: "bar", x: ["a", "b", "c"], y: [1, 2, 3], marker: { color: ["red", "red", "red"] } }], SURFACE, COLORS) as { marker: { color: string[] } }[];
   expect(own.marker.color).toEqual(["red", "red", "red"]);
+});
+
+test("column names read as words; anything already worded stays", () => {
+  expect(humanize("order_date")).toBe("Order date");
+  expect(humanize("revenue")).toBe("Revenue");
+  expect(humanize("Revenue ($)")).toBe("Revenue ($)");
+  expect(humanize("avgRevenue")).toBe("avgRevenue");
+});
+
+test("Plotly Express hovers get worded labels and a bold, rounded value", () => {
+  const hover = tidyHover({ type: "bar", x: ["East"], y: [193.2041], hovertemplate: "region=%{x}<br>revenue=%{y}<extra></extra>" });
+  expect(hover).toBe("Region  %{x}<br>Revenue  <b>%{y:,.2~f}</b><extra></extra>");
+  // Small values keep full precision; a horizontal bar's value is on x.
+  expect(tidyHover({ type: "bar", y: [0.012], hovertemplate: "rate=%{y}" })).toBe("Rate  <b>%{y}</b><extra></extra>");
+  expect(tidyHover({ type: "bar", orientation: "h", x: [500], hovertemplate: "n=%{x}<br>g=%{y}" })).toBe(
+    "N  <b>%{x:,.2~f}</b><br>G  %{y}<extra></extra>",
+  );
+  // A template of the figure's own is left alone.
+  expect(tidyHover({ type: "bar", hovertemplate: "%{x}: <b>%{y}</b><extra></extra>" })).toBeUndefined();
+});
+
+test("boxes are tinted and their outliers small", () => {
+  const [box] = styleTraces([{ type: "box", marker: { color: "#0a84ff" } }], SURFACE, COLORS) as { fillcolor: string; marker: { size: number } }[];
+  expect(box.fillcolor).toBe("rgba(10,132,255,0.2)");
+  expect(box.marker.size).toBe(3);
+});
+
+test("axis titles read as words, a date axis drops its title, and a legend named in the title drops its own", () => {
+  const data = [
+    { type: "scatter", mode: "lines", x: ["2023-01", "2023-02"], y: [1, 2] },
+    { type: "scatter", mode: "lines", x: ["2023-01", "2023-02"], y: [3, 4] },
+  ];
+  const out = tidyLayout(
+    { title: { text: "Monthly revenue by channel" }, xaxis: { title: { text: "month" } }, yaxis: { title: { text: "revenue" } }, legend: { title: { text: "channel" } } },
+    data,
+  ) as { xaxis: { title: { text?: string } }; yaxis: { title: { text?: string } }; legend: { title: { text?: string } } };
+  expect(out.xaxis.title.text).toBeUndefined();
+  expect(out.yaxis.title.text).toBe("Revenue");
+  expect(out.legend.title.text).toBeUndefined();
+  const groups = tidyLayout({ xaxis: { title: { text: "region" } }, legend: { title: { text: "sales_channel" } } }, [{ type: "bar", x: ["East"] }]) as {
+    xaxis: { title: { text?: string } };
+    legend: { title: { text?: string } };
+  };
+  expect(groups.xaxis.title.text).toBe("Region");
+  expect(groups.legend.title.text).toBe("Sales channel");
+  expect(hasLegend(data, {})).toBe(true);
+  expect(hasLegend([data[0]], {})).toBe(false);
+  expect(hasLegend(data, { showlegend: false })).toBe(false);
 });

@@ -1,5 +1,7 @@
 import { observeElementRect, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
-import { useMemo, useRef } from "react";
+import { ArrowDown, ArrowUp } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { type Sort, sortOrder } from "./tableSort";
 import type { TableBlock } from "../api/types";
 
 const ROW_HEIGHT = 32;
@@ -7,10 +9,13 @@ const HEADER_HEIGHT = 32;
 const OVERSCAN = 8;
 // Column widths come from the widest values in the first rows, so they stay put while rows scroll in and out.
 const WIDTH_SAMPLE = 500;
-const CHAR_PX = 7.4;
+const CHAR_PX = 7.8; // a 13 px tabular figure; at 7.4 a full date ("2023-01-01") was cut to "2023-01..."
 const CELL_PAD_PX = 24;
 const MIN_COL_PX = 64;
 const MAX_COL_PX = 320;
+// The header leaves room for its sort arrow.
+const SORT_PAD_PX = 22;
+
 
 function fmt(v: unknown): string {
   if (v === null || v === undefined) return "";
@@ -41,6 +46,11 @@ export function DataTable(props: DataTableProps) {
   const height = (props.block ? props.maxHeight : props.height) ?? 320;
   const totalRows = props.block?.total_rows;
   const format = props.format ?? fmt;
+  // Click a header to sort by it: ascending, then descending, then back to the original order.
+  const [sort, setSort] = useState<Sort>(null);
+  const order = useMemo(() => sortOrder(rows, sort), [rows, sort]);
+  const cycle = (col: number) =>
+    setSort((s) => (s?.col !== col ? { col, desc: false } : s.desc ? null : { col, desc: true }));
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
@@ -58,8 +68,9 @@ export function DataTable(props: DataTableProps) {
     return {
       numeric: columns.map((_, i) => sample.some((r) => typeof r[i] === "number")),
       widths: columns.map((c, i) => {
-        const chars = sample.reduce((m, r) => Math.max(m, format(r[i]).length), c.length);
-        return Math.min(MAX_COL_PX, Math.max(MIN_COL_PX, Math.ceil(chars * CHAR_PX + CELL_PAD_PX)));
+        const cells = sample.reduce((m, r) => Math.max(m, format(r[i]).length), 0);
+        const px = Math.max(cells * CHAR_PX, c.length * CHAR_PX + SORT_PAD_PX);
+        return Math.min(MAX_COL_PX, Math.max(MIN_COL_PX, Math.ceil(px + CELL_PAD_PX)));
       }),
     };
   }, [columns, rows, format]);
@@ -92,16 +103,35 @@ export function DataTable(props: DataTableProps) {
           </colgroup>
           <thead className="sticky top-0 z-10">
             <tr aria-rowindex={1} style={{ height: HEADER_HEIGHT }}>
-              {columns.map((c, i) => (
-                <th
-                  key={c + i}
-                  scope="col"
-                  title={c}
-                  className={`material truncate border-b-[0.5px] border-separator px-3 font-medium text-secondary ${align(i)}`}
-                >
-                  {c}
-                </th>
-              ))}
+              {columns.map((c, i) => {
+                const sorted = sort?.col === i ? sort : null;
+                const Arrow = sorted?.desc ? ArrowDown : ArrowUp;
+                return (
+                  <th
+                    key={c + i}
+                    scope="col"
+                    aria-sort={sorted ? (sorted.desc ? "descending" : "ascending") : undefined}
+                    className={`material border-b-[0.5px] border-separator p-0 font-medium ${align(i)}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => cycle(i)}
+                      title={`Sort by ${c}`}
+                      className={`group/sort flex h-8 w-full items-center gap-1 px-3 outline-none hover:text-label focus-visible:bg-fill ${
+                        numeric[i] ? "flex-row-reverse" : ""
+                      } ${sorted ? "text-label" : "text-secondary"}`}
+                    >
+                      <span className="min-w-0 truncate">{c}</span>
+                      <Arrow
+                        size={11}
+                        strokeWidth={2}
+                        aria-hidden="true"
+                        className={`shrink-0 transition-opacity duration-150 ${sorted ? "text-accent opacity-100" : "opacity-0 group-hover/sort:opacity-50"}`}
+                      />
+                    </button>
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
@@ -111,13 +141,18 @@ export function DataTable(props: DataTableProps) {
               </tr>
             )}
             {items.map((item) => {
-              const row = rows[item.index];
+              const row = rows[order[item.index]];
               return (
                 <tr key={item.key} aria-rowindex={item.index + 2} style={{ height: ROW_HEIGHT }} className={item.index % 2 ? "bg-fill/50" : undefined}>
                   {columns.map((_, i) => {
                     const text = format(row[i]);
                     return (
-                      <td key={i} title={text.length > 24 ? text : undefined} className={`truncate px-3 text-label ${align(i)}`}>
+                      // A blank cell shows a faint dash (drawn by CSS, so the cell's text stays empty).
+                      <td
+                        key={i}
+                        title={text.length > 24 ? text : undefined}
+                        className={`truncate px-3 text-label empty:before:text-tertiary empty:before:content-['–'] ${align(i)}`}
+                      >
                         {text}
                       </td>
                     );

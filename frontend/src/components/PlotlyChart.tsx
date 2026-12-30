@@ -4,7 +4,7 @@ import type { PlotlyFigure } from "../api/types";
 import { Button } from "../ui/Button";
 import { useReducedMotionSafe } from "../ui/motion";
 import { Shimmer } from "../ui/Shimmer";
-import { layer, styleLayout, styleTraces } from "./chartStyle";
+import { hasLegend, layer, styleLayout, styleTraces, tidyLayout } from "./chartStyle";
 import { colorway, cssVar, recolor } from "./chartTheme";
 import { loadPlotly, type PlotlyApi } from "./chartLibrary";
 
@@ -176,10 +176,16 @@ export function PlotlyChart({
       // a gradient fill (it throws mid-draw and the chart is lost), so charts with one update in place instead.
       const drawn = ((el as GraphDiv & { data?: unknown[] }).data?.length ?? 0) > 0;
       const gradient = data.some((t) => typeof t === "object" && t !== null && "fillgradient" in t);
+      const own = tidyLayout(figure.layout ?? {}, data);
+      const titled = Boolean(own.title);
+      // A title and a legend share the top: the title sits at the top edge and the legend in a row beneath
+      // it, instead of both drawing on the same line.
+      const legend = hasLegend(data, own);
+      const top = titled ? (legend ? 62 : 40) : legend ? 30 : 16;
       const layout = {
         bargap: styled.bargap,
         ...(styled.hovermode ? { hovermode: styled.hovermode } : {}),
-        ...(figure.layout ?? {}),
+        ...own,
         template: undefined,
         height,
         autosize: true,
@@ -194,21 +200,32 @@ export function PlotlyChart({
           ...((figure.layout?.hoverlabel as object) ?? {}),
         },
         colorway: colors,
-        margin: { l: 48, r: 12, t: figure.layout?.title ? 40 : 16, b: 36, ...((figure.layout?.margin as object) ?? {}) },
+        margin: { l: 48, r: 12, t: top, b: 36, ...((own.margin as object) ?? {}) },
         // automargin grows the margins to fit tick and axis labels, so category names are never clipped.
-        xaxis: { ...layer(styled.xaxis as Record<string, unknown>, figure.layout?.xaxis), automargin: true },
-        yaxis: { ...layer(styled.yaxis as Record<string, unknown>, figure.layout?.yaxis), automargin: true },
+        xaxis: { ...layer(styled.xaxis as Record<string, unknown>, own.xaxis), automargin: true },
+        yaxis: { ...layer(styled.yaxis as Record<string, unknown>, own.yaxis), automargin: true },
         legend: {
           orientation: "h",
           x: 0,
-          y: 1.02,
+          y: 1,
           yanchor: "bottom",
           font: { size: 11, color: secondary },
           itemsizing: "constant",
-          ...((figure.layout?.legend as object) ?? {}),
+          ...((own.legend as object) ?? {}),
+          title: { font: { size: 11, color: muted }, ...(((own.legend as { title?: object } | undefined)?.title) ?? {}) },
         },
-        title: figure.layout?.title
-          ? { ...(figure.layout.title as object), font: { family: DISPLAY_FONT, size: 14, color: cssVar("--label") }, x: 0, xanchor: "left" }
+        title: titled
+          ? {
+              ...(typeof own.title === "string" ? { text: own.title } : (own.title as object)),
+              font: { family: DISPLAY_FONT, size: 14, color: cssVar("--label") },
+              x: 0,
+              xanchor: "left",
+              xref: "container",
+              y: 1,
+              yref: "container",
+              yanchor: "top",
+              pad: { t: 6 },
+            }
           : undefined,
         transition: animate && drawn && !reduced && !gradient ? { duration: TRANSITION_MS, easing: "cubic-in-out" } : undefined,
       };
