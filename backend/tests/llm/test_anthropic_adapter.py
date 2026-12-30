@@ -5,7 +5,7 @@ import httpx2
 import pytest
 
 from adsci.llm.anthropic_adapter import AnthropicAdapter, to_anthropic_messages
-from adsci.llm.base import AuthError, RateLimitError
+from adsci.llm.base import AuthError, ProviderUnavailable, RateLimitError
 from adsci.llm.types import (
     Message,
     TextDelta,
@@ -17,7 +17,7 @@ from adsci.llm.types import (
     TurnEnd,
 )
 
-from .sse import anthropic_refusal_turn, anthropic_tool_turn
+from .sse import anthropic_refusal_turn, anthropic_tool_turn, sse
 
 
 class Recorder:
@@ -79,7 +79,7 @@ async def test_stream_text_then_tool_call():
     assert end.provider_state["provider"] == "anthropic"
     assert end.provider_state["content"][0]["type"] == "thinking"  # thinking block kept for replay
     body = json.loads(rec.requests[-1].content)
-    assert body["model"] == "claude-opus-5-5" and body["system"] == "sys"
+    assert body["model"] == "claude-opus-5-5" and body["system"][0]["text"] == "sys"
     assert body["fallbacks"] == "default" and body["output_config"]["effort"] == "high"
     # Adaptive thinking; blocks invalidated by a history change are dropped instead of failing the request.
     assert body["thinking"] == {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
@@ -117,3 +117,51 @@ async def test_list_models_families():
 def test_default_client_ignores_ambient_base_url(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://proxy.example.com")
     assert str(AnthropicAdapter(api_key="k").client.base_url).startswith("https://api.anthropic.com")
+
+
+async def test_prompt_caching_breakpoints_and_cached_cost():
+    """System prompt, tool definitions and the conversation so far are cached; cached tokens are priced."""
+    adapter, rec = adapter_with(sse_response(anthropic_tool_turn()))
+    [e async for e in adapter.stream(model="claude-opus-5-5", system="sys", messages=_history(), tools=TOOLS)]
+    body = json.loads(rec.requests[-1].content)
+    assert body["system"] == [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]
+    assert body["tools"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert body["messages"][-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    # Earlier messages carry no breakpoint (at most four are allowed per request).
+    assert all("cache_control" not in b for m in body["messages"][:-1] for b in m["content"])
+
+
+def test_cached_tokens_priced_at_cache_rates():
+    from types import SimpleNamespace
+
+    from adsci.llm.anthropic_adapter import _cost
+
+    usage = SimpleNamespace(input_tokens=100, output_tokens=10, cache_read_input_tokens=1000, cache_creation_input_tokens=200)
+    expected = (100 + 1000 * 0.1 + 200 * 1.25) * 4 / 1e6 + 10 * 20 / 1e6
+    assert _cost("claude-opus-5-5", usage) == pytest.approx(expected)
+
+
+def test_cache_breakpoints_do_not_mutate_replayed_state():
+    from adsci.llm.anthropic_adapter import with_cache_breakpoints
+
+    raw = [{"type": "text", "text": "Plan"}]
+    msgs = to_anthropic_messages([Message(role="assistant", parts=[TextPart(text="Plan")],
+                                          provider_state={"provider": "anthropic", "content": raw})])
+    with_cache_breakpoints("s", [], msgs)
+    assert raw == [{"type": "text", "text": "Plan"}]
+
+
+@pytest.mark.parametrize("status", [500, 503, 529])
+async def test_server_errors_are_transient(status):
+    adapter, _ = adapter_with(httpx2.Response(status, json={"type": "error", "error": {"type": "x", "message": "busy"}}))
+    with pytest.raises(ProviderUnavailable) as e:
+        [e async for e in adapter.stream(model="claude-opus-5-5", system="s", messages=_history(), tools=[])]
+    assert e.value.retryable and e.value.user_action == "retry"
+
+
+async def test_overloaded_error_mid_stream_is_transient():
+    body = sse([("error", {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}})])
+    adapter, _ = adapter_with(sse_response(body))
+    with pytest.raises(ProviderUnavailable) as e:
+        [e async for e in adapter.stream(model="claude-opus-5-5", system="s", messages=_history(), tools=[])]
+    assert "overloaded" in e.value.message and e.value.retryable

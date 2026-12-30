@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -83,3 +84,20 @@ def test_partial_final_period_is_dropped_with_warning(orders):
     assert r.forecast[0].date == "2025-11-01"
     assert any("incomplete" in w.lower() for w in r.warnings)
     assert min(p.value for p in r.forecast) > 250_000  # not dragged down by a 5-day "month"
+
+
+def test_anomalies_on_raw_event_timestamps_bucket_by_day():
+    """Transactions at arbitrary times must be summed per day, not aligned to an exact-timestamp grid."""
+    rng = np.random.default_rng(0)
+    ts = pd.Timestamp("2025-01-01") + pd.to_timedelta(rng.uniform(0, 90 * 86400, 5000), unit="s")
+    df = pd.DataFrame({"t": ts, "revenue": rng.gamma(2, 20, 5000)})
+    r = detect_anomalies(df, date_col="t", value_col="revenue")
+    assert 85 <= r.n_checked <= 90 and len(r.anomalies) <= 2
+
+
+def test_anomalies_with_a_duplicate_timestamp_keep_the_series_frequency():
+    rng = np.random.default_rng(1)
+    dates = list(pd.date_range("2020-01-01", periods=60, freq="MS")) + [pd.Timestamp("2020-03-01")]
+    df = pd.DataFrame({"t": dates, "revenue": rng.normal(100, 5, 61)})
+    r = detect_anomalies(df, date_col="t", value_col="revenue")
+    assert r.n_checked == 60  # monthly, not ~1,800 zero-filled days

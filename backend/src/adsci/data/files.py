@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import codecs
 import csv
 import re
 import threading
 import warnings as _warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -21,10 +23,16 @@ from adsci.data.sql_guard import guard_sql
 
 _NUMBER = re.compile(r"^[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$")
 _HAS_DIGIT = re.compile(r"\d")
+# "02134", "000123": zip codes, SKUs and account numbers. Converting them to numbers drops the zeros and breaks
+# joins against the same codes elsewhere, so a column with any such value stays text. ("0.5" is still a number.)
+_LEADING_ZERO = re.compile(r"^[-+]?0\d")
 _META_COLUMNS = "_adsci_columns"
 _META_TABLES = "_adsci_tables"
 FRAME = "_adsci_frame"  # the name a DataFrame passed to FileDataSource.execute is registered under
 INTERNAL_SCHEMAS = ("snap", "combined")  # snapshots of database tables, and combined-dataset views
+CSV_SUFFIXES = (".csv", ".tsv", ".txt")  # delimited text: .tsv is read as tab-separated, the others are sniffed
+WORKBOOK_SUFFIXES = (".xlsx", ".xlsm")  # openpyxl reads both (macros are ignored)
+SUPPORTED_SUFFIXES = CSV_SUFFIXES + WORKBOOK_SUFFIXES
 
 
 _DATEISH = re.compile(
@@ -68,7 +76,7 @@ def _coerce_types(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
         values = values[values != ""]
         if values.empty:
             continue
-        if values.str.match(_NUMBER).all():
+        if values.str.match(_NUMBER).all() and not values.str.match(_LEADING_ZERO).any():
             df[col] = pd.to_numeric(s.astype(str).str.strip().str.replace(",", "", regex=False), errors="coerce")
             continue
         if values.str.match(_DATEISH).mean() < 0.9:
@@ -88,31 +96,80 @@ def _coerce_types(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     return df, warns
 
 
+def coerce_date_columns(df: pd.DataFrame, sample: int = 500) -> pd.DataFrame:
+    """Turn text columns that hold dates into datetimes, in place; returns ``df``.
+
+    Uploaded files get this at load time. Database tables often store dates as text (SQLite has no date type,
+    and many schemas use VARCHAR), and without it the briefing and dashboard find no date to trend over. A
+    column is only parsed in full when a sample looks like dates, so wide text tables stay cheap.
+    """
+    for col in df.columns:
+        s = df[col]
+        if not (s.dtype == object or pd.api.types.is_string_dtype(s)):
+            continue
+        values = s.dropna()
+        if values.empty:
+            continue
+        probe = values.sample(min(sample, len(values)), random_state=0).astype(str).str.strip()
+        if probe.str.match(_DATEISH).mean() < 0.9:
+            continue
+        values = values.astype(str).str.strip()
+        fmt, parsed, _ = _parse_dates(values)
+        if parsed is None or parsed.notna().mean() < 0.9:
+            continue
+        with _warnings.catch_warnings():
+            _warnings.simplefilter("ignore")
+            df[col] = pd.to_datetime(s.astype("string").str.strip(), format=fmt, errors="coerce")
+    return df
+
+
+SNIFF_BYTES = 1 << 20  # the encoding is judged from the BOM and the first MiB, not the whole (possibly huge) file
+_FALLBACK_ENCODINGS = ("cp1252", "latin-1")
+
+
 def _detect_encoding(path: Path) -> str:
-    raw = path.read_bytes()
+    with Path(path).open("rb") as f:
+        head = f.read(SNIFF_BYTES)
+    if head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"  # Excel's "Unicode text"; the codec reads the BOM to pick the byte order
     for enc in ("utf-8-sig", "cp1252"):
         try:
-            raw.decode(enc)
+            # incremental, not final: the sample may end inside a multi-byte character
+            codecs.getincrementaldecoder(enc)().decode(head, final=False)
             return enc
         except UnicodeDecodeError:
             continue
     return "latin-1"
 
 
-def load_csv(path: Path) -> tuple[pd.DataFrame, list[str]]:
-    """Read a CSV with sniffed encoding and delimiter; returns the frame (original headers) and warnings."""
+def _read_csv(path: Path, delimiter: str, encoding: str) -> pd.DataFrame:
+    """pyarrow's multithreaded reader when it can parse the file, else pandas' own (more forgiving) parser."""
+    try:
+        return pd.read_csv(path, sep=delimiter, encoding=encoding, engine="pyarrow")
+    except Exception:  # noqa: BLE001 - ragged rows, odd quoting, a missing pyarrow: the C parser decides
+        return pd.read_csv(path, sep=delimiter, encoding=encoding, low_memory=False)
+
+
+def load_csv(path: Path, delimiter: str | None = None) -> tuple[pd.DataFrame, list[str]]:
+    """Read a CSV (or TSV / delimited text) with sniffed encoding and delimiter (unless ``delimiter`` is given);
+    returns the frame (original headers) and warnings."""
     path = Path(path)
     warns: list[str] = []
     encoding = _detect_encoding(path)
-    with path.open(encoding=encoding, newline="") as f:
+    with path.open(encoding=encoding, newline="", errors="replace") as f:
         sample = f.read(65536)
+    if delimiter is None:
+        try:
+            delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
+        except csv.Error:
+            delimiter = ","
     try:
-        delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
-    except csv.Error:
-        delimiter = ","
+        df = _read_csv(path, delimiter, encoding)
+    except UnicodeDecodeError:  # a byte past the sniffed head that isn't valid in the guessed encoding
+        encoding = next(e for e in _FALLBACK_ENCODINGS if e != encoding)
+        df = _read_csv(path, delimiter, encoding)
     if encoding not in ("utf-8-sig",):
         warns.append(f"Read with {encoding} encoding.")
-    df = pd.read_csv(path, sep=delimiter, encoding=encoding, low_memory=False)
     df.columns = dedupe([str(c).strip() for c in df.columns])
     df, notes = _coerce_types(df)
     return df, warns + notes
@@ -137,6 +194,14 @@ def _header_name(v, i: int) -> str:
     return str(v).strip()
 
 
+def _filled_width(row) -> int:
+    """1 + the index of the row's last non-empty cell (0 for an empty row)."""
+    for i in range(len(row) - 1, -1, -1):
+        if row[i] is not None and str(row[i]).strip() != "":
+            return i + 1
+    return 0
+
+
 def load_xlsx(path: Path, skipped: list[str] | None = None) -> dict[str, tuple[pd.DataFrame, list[str]]]:
     """Read every non-empty sheet. Empty sheets are skipped and reported via ``skipped``."""
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
@@ -155,7 +220,14 @@ def load_xlsx(path: Path, skipped: list[str] | None = None) -> dict[str, tuple[p
             header = list(rows[h])
             while header and header[-1] is None:
                 header.pop()
+            # Data to the right of the last header cell is kept, under generated names, not silently dropped.
+            named = len(header)
+            width = max([named] + [_filled_width(r) for r in rows[h + 1 :]])
+            header += [None] * (width - named)
             names = dedupe([_header_name(v, i) for i, v in enumerate(header)])
+            if width > named:
+                warns.append(f"Sheet '{ws.title}': {width - named} column(s) had data but no header and were "
+                             f"named {', '.join(names[named:])}.")
             data = [list(r[: len(names)]) + [None] * (len(names) - len(r)) for r in rows[h + 1 :]]
             df = pd.DataFrame(data, columns=names)
             df, notes = _coerce_types(df)
@@ -209,6 +281,9 @@ class FileDataSource:
             f"CREATE TABLE IF NOT EXISTS {_META_COLUMNS} (table_name TEXT, column_name TEXT, original_name TEXT)"
         )
         self._con.execute(f"CREATE TABLE IF NOT EXISTS {_META_TABLES} (table_name TEXT, original_name TEXT)")
+        # When each upload was stored: a re-upload with the same row count is still new data. (Added to
+        # databases written before the column existed; their tables have no stamp until uploaded again.)
+        self._con.execute(f"ALTER TABLE {_META_TABLES} ADD COLUMN IF NOT EXISTS loaded_at TEXT")
         self.ensure_schemas()
 
     # -- shared connection access (snapshots and combined datasets live in the same DuckDB file) --------------
@@ -269,24 +344,46 @@ class FileDataSource:
         path = Path(path)
         stem = normalize_identifier(path.stem)
         suffix = path.suffix.lower()
-        if suffix == ".csv":
-            df, warns = load_csv(path)
+        if suffix in CSV_SUFFIXES:
+            df, warns = load_csv(path, delimiter="\t" if suffix == ".tsv" else None)
             return [self._store(stem, path.name, df, warns)]
-        if suffix == ".xlsx":
+        if suffix in WORKBOOK_SUFFIXES:
             skipped: list[str] = []
             sheets = load_xlsx(path, skipped)
             reports = [
                 self._store(f"{stem}__{normalize_identifier(sheet)}", f"{path.name} [{sheet}]", df, warns)
                 for sheet, (df, warns) in sheets.items()
             ]
+            removed = self._drop_stale_sheets(stem, {r.table for r in reports})
             if reports:
                 reports[0].warnings.extend(skipped)
+                if removed:
+                    reports[0].warnings.append(
+                        f"Removed {', '.join(removed)}: no longer a sheet in this workbook.")
             return reports
-        raise ValueError(f"Unsupported file type '{suffix}'. Upload a .csv or .xlsx file.")
+        raise ValueError(f"Unsupported file type '{suffix}'. Upload a {', '.join(sorted(SUPPORTED_SUFFIXES))} file.")
+
+    def _drop_stale_sheets(self, stem: str, keep: set[str]) -> list[str]:
+        """Drop the tables of an earlier upload of this workbook whose sheets are gone; returns their names."""
+        with self._lock:
+            stored = self._con.execute(
+                f"SELECT table_name, original_name FROM {_META_TABLES} WHERE starts_with(table_name, ?)",
+                [f"{stem}__"],
+            ).fetchall()
+            stale = [
+                t for t, original in stored
+                if t not in keep and original and " [" in original
+                and normalize_identifier(Path(original.split(" [", 1)[0]).stem) == stem
+            ]
+            for t in stale:
+                self._con.execute(f'DROP TABLE IF EXISTS "{t}"')
+                self._con.execute(f"DELETE FROM {_META_COLUMNS} WHERE table_name = ?", [t])
+                self._con.execute(f"DELETE FROM {_META_TABLES} WHERE table_name = ?", [t])
+        return stale
 
     def _store(self, table: str, original: str, df: pd.DataFrame, warns: list[str]) -> LoadReport:
+        # ``df`` is the loader's own frame, so it is renamed in place rather than copied (uploads can be large).
         originals = [str(c) for c in df.columns]
-        df = df.copy()
         df.columns = dedupe([normalize_identifier(c) for c in originals])
         with self._lock:
             # One transaction, so a schema listing on a reader sees the table and its original names together.
@@ -303,7 +400,10 @@ class FileDataSource:
                     f"INSERT INTO {_META_COLUMNS} VALUES (?, ?, ?)",
                     [[table, n, o] for n, o in zip(df.columns, originals, strict=True)],
                 )
-                self._con.execute(f"INSERT INTO {_META_TABLES} VALUES (?, ?)", [table, original])
+                self._con.execute(
+                    f"INSERT INTO {_META_TABLES} (table_name, original_name, loaded_at) VALUES (?, ?, ?)",
+                    [table, original, datetime.now(UTC).isoformat()],
+                )
                 self._con.execute("COMMIT")
             except BaseException:
                 self._con.execute("ROLLBACK")
@@ -320,10 +420,16 @@ class FileDataSource:
                 "ORDER BY table_name, ordinal_position"
             ).fetchall()
             originals = {(t, c): o for t, c, o in cur.execute(f"SELECT * FROM {_META_COLUMNS}").fetchall()}
-            table_originals = dict(cur.execute(f"SELECT * FROM {_META_TABLES}").fetchall())
+            meta = {
+                t: (o, datetime.fromisoformat(at) if at else None)
+                for t, o, at in cur.execute(
+                    f"SELECT table_name, original_name, loaded_at FROM {_META_TABLES}").fetchall()
+            }
             tables: dict[str, TableInfo] = {}
             for t, c, dtype, nullable in cols:
-                info = tables.setdefault(t, TableInfo(name=t, columns=[], original_name=table_originals.get(t)))
+                original, loaded_at = meta.get(t, (None, None))
+                info = tables.setdefault(
+                    t, TableInfo(name=t, columns=[], original_name=original, loaded_at=loaded_at))
                 info.columns.append(
                     ColumnInfo(name=c, dtype=dtype, nullable=nullable == "YES", original_name=originals.get((t, c)))
                 )

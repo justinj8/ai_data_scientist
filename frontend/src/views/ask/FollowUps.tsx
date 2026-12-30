@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Pin } from "lucide-react";
+import { Check, Copy, Pencil, Pin, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api } from "../../api/client";
@@ -22,7 +22,7 @@ function insightFor(turn: Turn, headline: string | null, chart: ChartBlock | nul
   };
 }
 
-/** Suggested follow-up questions as pills, plus "Pin to Board". */
+/** Suggested follow-up questions as pills, plus "Pin to Board", "Copy", "Ask again" and "Edit question". */
 export function FollowUps({
   wid,
   turn,
@@ -43,6 +43,20 @@ export function FollowUps({
   const qc = useQueryClient();
   const store = useWorkspaceStoreApi();
   const [pinned, setPinned] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(turn.answer ?? "");
+      setCopied(true);
+      toast("Answer copied");
+    } catch {
+      toast.error("Couldn't copy the answer.");
+    }
+  };
+  const edit = () => {
+    store.dispatch(wid, { type: "prefill", text: turn.question });
+  };
 
   const pin = useMutation({
     mutationFn: () => api.createInsight(wid, insightFor(turn, headline, chart)),
@@ -77,6 +91,18 @@ export function FollowUps({
       >
         {pinned ? <Check {...ICON} aria-hidden="true" /> : <Pin {...ICON} aria-hidden="true" />}
         {pinned ? "Pinned" : pin.isPending ? "Pinning…" : "Pin to Board"}
+      </button>
+      <button type="button" onClick={() => void copy()} className={PILL}>
+        {copied ? <Check {...ICON} aria-hidden="true" /> : <Copy {...ICON} aria-hidden="true" />}
+        {copied ? "Copied" : "Copy"}
+      </button>
+      <button type="button" onClick={() => onAsk(turn.question)} disabled={disabled} className={PILL}>
+        <RotateCcw {...ICON} aria-hidden="true" />
+        Ask again
+      </button>
+      <button type="button" onClick={edit} className={PILL}>
+        <Pencil {...ICON} aria-hidden="true" />
+        Edit question
       </button>
       {pin.error && (
         <p role="alert" className="basis-full text-[13px] leading-[18px] text-red">

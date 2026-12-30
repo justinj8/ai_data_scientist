@@ -80,11 +80,47 @@ def to_anthropic_messages(messages: list[Message]) -> list[dict]:
     return out
 
 
+# Prompt caching: writing the cache costs 1.25x the input price (5-minute TTL) and a cache hit costs 0.1x.
+CACHE_WRITE_MULTIPLIER = 1.25
+CACHE_READ_MULTIPLIER = 0.1
+_EPHEMERAL = {"type": "ephemeral"}
+
+
+def _cached_tokens(usage) -> tuple[int, int]:
+    """(cache_read, cache_write) token counts; missing or None in older responses and test fixtures."""
+    return int(getattr(usage, "cache_read_input_tokens", 0) or 0), int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+
+
 def _cost(model: str, usage) -> float | None:
     price = PRICES.get(model)
     if price is None:
         return None
-    return usage.input_tokens * price[0] / 1e6 + usage.output_tokens * price[1] / 1e6
+    read, write = _cached_tokens(usage)
+    # ``input_tokens`` excludes cached tokens, which are billed at their own rates.
+    input_cost = (usage.input_tokens + read * CACHE_READ_MULTIPLIER + write * CACHE_WRITE_MULTIPLIER) * price[0]
+    return input_cost / 1e6 + usage.output_tokens * price[1] / 1e6
+
+
+def with_cache_breakpoints(system: str, tools: list[dict], messages: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
+    """Mark the stable prefix (system prompt, tool definitions) and the conversation so far as cacheable.
+
+    The agent loop re-sends the same system prompt (with the data schema), every tool definition and a growing
+    history on each step, so caching cuts both latency and input cost on every step after the first. The
+    conversation breakpoint sits on the last block of the last message, so the cached prefix moves forward each
+    step. Three of the four allowed breakpoints are used. Inputs are not mutated.
+    """
+    system_blocks = [{"type": "text", "text": system, "cache_control": _EPHEMERAL}] if system else []
+    tools = [dict(t) for t in tools]
+    if tools:
+        tools[-1]["cache_control"] = _EPHEMERAL
+    messages = list(messages)
+    if messages and messages[-1]["content"]:
+        last = dict(messages[-1])
+        content = [dict(b) for b in last["content"]]
+        content[-1]["cache_control"] = _EPHEMERAL
+        last["content"] = content
+        messages[-1] = last
+    return system_blocks, tools, messages
 
 
 def _map_error(e: Exception) -> ProviderError:
@@ -99,7 +135,15 @@ def _map_error(e: Exception) -> ProviderError:
         return RateLimitError(f"Anthropic rate limit reached: {msg}", PROVIDER)
     if isinstance(e, anthropic.NotFoundError):
         return ProviderError(f"Model not found on Anthropic: {msg}", PROVIDER, user_action="switch_model")
-    if isinstance(e, anthropic.InternalServerError | anthropic.APIConnectionError):
+    # An error event mid-stream arrives on a 200 response, so its type is only in the body.
+    body = getattr(e, "body", None)
+    err = body.get("error") if isinstance(body, dict) else None
+    err_type = err.get("type") if isinstance(err, dict) else None
+    if (isinstance(e, anthropic.APIStatusError) and e.status_code == 529) or err_type == "overloaded_error":
+        return ProviderUnavailable(f"Anthropic is overloaded right now: {msg}", PROVIDER)
+    if isinstance(e, anthropic.InternalServerError | anthropic.APIConnectionError) or err_type == "api_error" or (
+        isinstance(e, anthropic.APIStatusError) and e.status_code >= 500
+    ):
         return ProviderUnavailable(f"Anthropic is unavailable: {msg}", PROVIDER)
     if isinstance(e, anthropic.APIStatusError):
         return ProviderError(f"Anthropic API error ({e.status_code}): {msg}", PROVIDER)
@@ -127,11 +171,13 @@ class AnthropicAdapter:
     ) -> AsyncIterator[StreamEvent]:
         import anthropic
 
+        tool_defs = [{"name": t.name, "description": t.description, "input_schema": t.parameters} for t in tools]
+        system_blocks, tool_defs, wire_messages = with_cache_breakpoints(system, tool_defs, to_anthropic_messages(messages))
         kwargs: dict = {
             "model": model,
             "max_tokens": max_tokens,
-            "system": system,
-            "messages": to_anthropic_messages(messages),
+            "system": system_blocks,
+            "messages": wire_messages,
             "output_config": {"effort": self.effort},
             # A changed history (new data source in the system prompt, model switch, compaction) invalidates
             # later thinking blocks; drop them instead of failing the request.
@@ -139,8 +185,8 @@ class AnthropicAdapter:
             "betas": [FALLBACK_BETA, BINDING_BETA],
             "fallbacks": "default",
         }
-        if tools:
-            kwargs["tools"] = [{"name": t.name, "description": t.description, "input_schema": t.parameters} for t in tools]
+        if tool_defs:
+            kwargs["tools"] = tool_defs
         try:
             async with self.client.beta.messages.stream(**kwargs) as stream:
                 async for event in stream:
@@ -164,6 +210,8 @@ class AnthropicAdapter:
             usage=Usage(
                 input_tokens=final.usage.input_tokens,
                 output_tokens=final.usage.output_tokens,
+                cache_read_tokens=_cached_tokens(final.usage)[0],
+                cache_write_tokens=_cached_tokens(final.usage)[1],
                 cost_usd=_cost(final.model or model, final.usage),
                 billed_to="api_key",
             ),

@@ -55,7 +55,7 @@ export function useDataActions(wid: string) {
       <input
         ref={fileInput}
         type="file"
-        accept=".csv,.xlsx"
+        accept=".csv,.tsv,.txt,.xlsx,.xlsm"
         multiple
         hidden
         data-testid="data-file-input"

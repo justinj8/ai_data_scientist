@@ -10,6 +10,9 @@ from __future__ import annotations
 from adsci.llm.types import Message, TextPart, ToolResultPart
 
 CLIP_CHARS = 500
+# Text the agent loop itself sends as a user turn (a revision request, a cut-off notice). These continue the
+# current question, so compaction must not mistake them for the start of a new one.
+AGENT_NOTE_PREFIXES = ("A reviewer checked your answer", "Your reply was cut off")
 
 
 def _size(messages: list[Message]) -> int:
@@ -21,6 +24,7 @@ def _question_starts(messages: list[Message]) -> list[int]:
         i for i, m in enumerate(messages)
         if m.role == "user" and any(isinstance(p, TextPart) for p in m.parts)
         and not any(isinstance(p, ToolResultPart) for p in m.parts)
+        and not m.text.startswith(AGENT_NOTE_PREFIXES)
     ]
 
 

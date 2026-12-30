@@ -91,3 +91,15 @@ def test_holm_adjust_matches_statsmodels(seed):
 
 def test_holm_adjust_empty():
     assert holm_adjust([]).size == 0
+
+
+def test_perfect_2x2_association_has_cramers_v_of_one():
+    df = pd.DataFrame({"a": ["x"] * 50 + ["y"] * 50, "b": ["p"] * 50 + ["q"] * 50})
+    assert association_test(df, "a", "b").effect_size == pytest.approx(1.0)
+
+
+def test_high_cardinality_association_is_refused():
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({"a": rng.integers(0, 3000, 3000).astype(str), "b": rng.integers(0, 3000, 3000).astype(str)})
+    with pytest.raises(ValueError, match="too many categories"):
+        association_test(df, "a", "b")

@@ -86,6 +86,8 @@ describe("api client", () => {
   test("exports and preferences", async () => {
     expect(api.exportUrl("w1", "notebook")).toBe("/api/workspaces/w1/export/notebook");
     expect(api.exportUrl("w1", "report")).toBe("/api/workspaces/w1/export/report");
+    expect(api.exportUrl("w1", "report-html")).toBe("/api/workspaces/w1/export/report.html");
+    expect(api.exportUrl("w1", "notebook-portable")).toBe("/api/workspaces/w1/export/notebook?portable=true");
     await api.getPreferences();
     expect(lastCall().url).toBe("/api/preferences");
     await api.patchPreferences({ ai_briefing: false });

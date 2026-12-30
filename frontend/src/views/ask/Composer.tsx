@@ -10,7 +10,9 @@ const ROUND_BUTTON =
 
 /**
  * The floating composer. Enter sends, Shift+Enter adds a line, and Stop replaces send while a question
- * runs. It focuses when the view opens, and takes a draft handed over in the store's `prefill`.
+ * runs (Escape stops it too). ArrowUp in an empty composer brings back the last question asked. It focuses
+ * when the view opens, takes a draft handed over in the store's `prefill`, and keeps its unsent text in the
+ * store's `draft`, so the text is still there after switching views. Mount it with `key={wid}`.
  */
 export function Composer({
   wid,
@@ -35,7 +37,7 @@ export function Composer({
 }) {
   const store = useWorkspaceStoreApi();
   const prefill = useWorkspaceStore((s) => s.workspaces[wid]?.prefill ?? null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => store.getWorkspace(wid).draft);
   const input = useRef<HTMLTextAreaElement>(null);
   const id = useId();
 
@@ -74,6 +76,11 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queued, ready]);
 
+  // Keep the unsent text in the store: the composer unmounts when the view changes.
+  useEffect(() => {
+    store.dispatch(wid, { type: "draft", text: draft });
+  }, [draft, store, wid]);
+
   // Grow with the text up to a few lines, then scroll.
   useLayoutEffect(() => {
     const el = input.current;
@@ -90,9 +97,20 @@ export function Composer({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       send();
+    } else if (e.key === "Escape" && running) {
+      e.preventDefault();
+      onStop();
+    } else if (e.key === "ArrowUp" && draft === "" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      // Read at the moment of the key press: the composer doesn't re-render on every streamed turn.
+      const last = store.getWorkspace(wid).thread.turns.at(-1)?.question;
+      if (last) {
+        e.preventDefault();
+        setDraft(last);
+      }
     }
   };
 
