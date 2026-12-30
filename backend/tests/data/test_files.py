@@ -157,32 +157,6 @@ def test_runaway_duckdb_query_times_out(tmp_path):
     assert len(src.query("select 1 as x")) == 1  # the connection is still usable
 
 
-def test_add_file_after_schema(tmp_path):
-    # schema() counts rows; an unfetched count result used to block the next upload's register() in DuckDB 2.
-    src = FileDataSource("files", tmp_path / "s.duckdb")
-    (tmp_path / "a.csv").write_text("x\n1\n2\n")
-    (tmp_path / "b.csv").write_text("y\n3\n")
-    src.add_file(tmp_path / "a.csv")
-    assert [t.row_count for t in src.schema()] == [2]
-    src.add_file(tmp_path / "b.csv")
-    assert {t.name: t.row_count for t in src.schema()} == {"a": 2, "b": 1}
-
-
-def test_snap_combined_and_temp_objects_stay_out_of_the_files_listing(tmp_path):
-    src = FileDataSource("files", tmp_path / "s.duckdb")
-    src.add_file(SAMPLE / "customers.csv")
-    schemas = {r[0] for r in src.execute("SELECT schema_name FROM information_schema.schemata")}
-    assert {"snap", "combined"} <= schemas  # created on open
-    src.execute('CREATE TABLE snap."db__orders__abc" AS SELECT 1 AS a')
-    src.execute('CREATE VIEW combined."x" AS SELECT 1 AS a')
-    src.execute('CREATE TEMP TABLE "preview_k" AS SELECT 1 AS a')
-    assert [t.name for t in src.schema()] == ["customers"]
-    src.close()
-    reopened = FileDataSource("files", tmp_path / "s.duckdb")  # ensure_schemas is idempotent
-    assert [t.name for t in reopened.schema()] == ["customers"]
-    reopened.close()
-
-
 def test_reads_do_not_wait_for_the_write_lock(tmp_path):
     """Chat SQL and schema listings run on their own cursors: a writer holding the lock (a snapshot write, a
     combined save) doesn't hold them up, and they see the last committed state."""
@@ -235,3 +209,30 @@ def test_a_timeout_stops_only_its_own_query(tmp_path):
     t.join(20)
     assert out.get("slow") == "timed out"
     src.close()
+
+
+def test_add_file_after_schema(tmp_path):
+    # schema() counts rows; an unfetched count result used to block the next upload's register() in DuckDB 2.
+    src = FileDataSource("files", tmp_path / "s.duckdb")
+    (tmp_path / "a.csv").write_text("x\n1\n2\n")
+    (tmp_path / "b.csv").write_text("y\n3\n")
+    src.add_file(tmp_path / "a.csv")
+    assert [t.row_count for t in src.schema()] == [2]
+    src.add_file(tmp_path / "b.csv")
+    assert {t.name: t.row_count for t in src.schema()} == {"a": 2, "b": 1}
+
+
+def test_snap_combined_and_temp_objects_stay_out_of_the_files_listing(tmp_path):
+    src = FileDataSource("files", tmp_path / "s.duckdb")
+    src.add_file(SAMPLE / "customers.csv")
+    schemas = {r[0] for r in src.execute("SELECT schema_name FROM information_schema.schemata")}
+    assert {"snap", "combined"} <= schemas  # created on open
+    src.execute('CREATE TABLE snap."db__orders__abc" AS SELECT 1 AS a')
+    src.execute('CREATE VIEW combined."x" AS SELECT 1 AS a')
+    src.execute('CREATE TEMP TABLE "preview_k" AS SELECT 1 AS a')
+    assert [t.name for t in src.schema()] == ["customers"]
+    src.close()
+    reopened = FileDataSource("files", tmp_path / "s.duckdb")  # ensure_schemas is idempotent
+    assert [t.name for t in reopened.schema()] == ["customers"]
+    reopened.close()
+
