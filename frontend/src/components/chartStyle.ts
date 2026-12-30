@@ -227,6 +227,8 @@ const withText = (t: unknown, text: string | undefined): unknown => (isObj(t) ? 
  *  "Order date" rather than "order_date". An axis of dates or periods drops its title ("month" under
  *  Jan 2023, Jul 2023 says nothing), and so does a legend titled by its one column when the chart has a
  *  title that names the split ("… by channel"). */
+const YEAR = /^(1[89]|2[01])\d\d$/;
+
 export function tidyLayout(layout: Obj, data: unknown[]): Obj {
   const traces = data.filter(isObj) as Trace[];
   const out: Obj = { ...layout };
@@ -240,6 +242,17 @@ export function tidyLayout(layout: Obj, data: unknown[]): Obj {
     const labels = traces.flatMap((t) => ((t[field] as unknown[] | undefined) ?? []).slice(0, 50));
     const dates = labels.length > 0 && labels.every((v) => typeof v === "string" && (ISO_DATE.test(v) || PERIOD.test(v)));
     out[key] = { ...axis, title: withText(axis.title, dates ? undefined : humanize(text)) };
+  }
+  // Bars over years ("2023", 2024) would get a number axis with ticks at 2,023.5; keep them categories.
+  const bars = traces.filter((t) => t.type === "bar");
+  if (bars.length > 0) {
+    const key = bars.every((t) => t.orientation === "h") ? "yaxis" : "xaxis";
+    const field = key === "xaxis" ? "x" : "y";
+    const values = bars.flatMap((t) => (t[field] as unknown[] | undefined) ?? []);
+    if (values.length > 0 && values.length <= 60 && values.every((v) => YEAR.test(String(v)))) {
+      const axis = isObj(out[key]) ? (out[key] as Obj) : {};
+      if (axis.type === undefined || axis.type === "-") out[key] = { ...axis, type: "category" };
+    }
   }
   const legend = layout.legend;
   if (isObj(legend)) {

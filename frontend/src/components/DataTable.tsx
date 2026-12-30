@@ -1,6 +1,7 @@
 import { observeElementRect, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import { columnStats, looksLikeId } from "./tableStats";
 import { type Sort, sortOrder } from "./tableSort";
 import type { TableBlock } from "../api/types";
 
@@ -34,6 +35,9 @@ export type DataTableProps = (
 ) & {
   /** How a cell reads; the default keeps six significant digits. */
   format?: (v: unknown) => string;
+  /** A summary row pinned under the rows: each number column's average, with its median, range and total on
+   *  hover. ID columns are left blank. */
+  summary?: boolean;
 };
 
 /**
@@ -74,6 +78,10 @@ export function DataTable(props: DataTableProps) {
       }),
     };
   }, [columns, rows, format]);
+  const stats = useMemo(
+    () => (props.summary ? columns.map((c, i) => (numeric[i] && !looksLikeId(c, rows, i) ? columnStats(rows, i) : null)) : null),
+    [props.summary, columns, rows, numeric],
+  );
   const tableWidth = widths.reduce((a, b) => a + b, 0);
 
   const items = virtualizer.getVirtualItems();
@@ -166,11 +174,35 @@ export function DataTable(props: DataTableProps) {
               </tr>
             )}
           </tbody>
+          {stats && (
+            <tfoot className="sticky bottom-0 z-10">
+              <tr style={{ height: ROW_HEIGHT }}>
+                {stats.map((st, i) => (
+                  <td
+                    key={i}
+                    title={
+                      st
+                        ? `Average ${format(st.mean)}\nMedian ${format(st.median)}\nRange ${format(st.min)} to ${format(st.max)}\nTotal ${format(st.sum)}\n${st.count.toLocaleString()} values`
+                        : undefined
+                    }
+                    className={`material truncate border-t-[0.5px] border-separator px-3 font-semibold text-label ${align(i)}`}
+                  >
+                    {st ? format(Number(st.mean.toPrecision(4))) : i === 0 ? <span className="font-medium text-secondary">Average</span> : ""}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
       {totalRows !== undefined && totalRows > rows.length && (
         <p className="t-caption mt-1 text-tertiary">
           Showing {rows.length.toLocaleString()} of {totalRows.toLocaleString()} rows
+        </p>
+      )}
+      {stats && (
+        <p className="t-caption mt-1 text-tertiary">
+          Bottom row: averages of the {rows.length.toLocaleString()} rows shown. Hover one for its median, range and total.
         </p>
       )}
     </div>

@@ -154,3 +154,9 @@ test("a lone donut shows its total, and a pie counts as having a legend", () => 
   expect(donutTotal([pie, pie], "#000", "#777")).toBeUndefined();
   expect(hasLegend([pie], {})).toBe(true);
 });
+
+test("bars over years keep a category axis", () => {
+  const out = tidyLayout({}, [{ type: "bar", x: ["2023", "2024", "2025"], y: [1, 2, 3] }]);
+  expect((out.xaxis as { type: string }).type).toBe("category");
+  expect(tidyLayout({}, [{ type: "bar", x: [1, 2, 3], y: [1, 2, 3] }]).xaxis).toBeUndefined();
+});

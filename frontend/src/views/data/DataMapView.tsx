@@ -1,3 +1,4 @@
+import { MapSummary } from "./MapSummary";
 import {
   DndContext,
   DragOverlay,
@@ -256,6 +257,7 @@ export default function DataMapView({ wid }: ViewProps) {
   return (
     <div ref={viewportRef} className="relative h-full min-h-[320px]">
       {actions.host}
+      <MapSummary cards={cards} links={links} />
       <div ref={scrollRef} className="absolute inset-0 overflow-auto">
         <DndContext
           sensors={sensors}

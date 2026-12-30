@@ -1,3 +1,4 @@
+import { ColumnProfiles } from "./ColumnProfiles";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -250,6 +251,12 @@ function OverviewSections({ table, data }: { table: string; data: Overview }) {
           </p>
         )}
       </Section>
+
+      {data.columns.length > 0 && (
+        <Section title="Columns" aside={`${data.columns.length}`}>
+          <ColumnProfiles columns={data.columns} />
+        </Section>
+      )}
 
       {data.distributions.length > 0 && (
         <Section title="Distributions">

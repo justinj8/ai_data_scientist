@@ -1,8 +1,8 @@
-import { CircleAlert, Copy, Download, ImageDown, Pin } from "lucide-react";
-import { useRef } from "react";
+import { CircleAlert, Copy, Download, ImageDown, Pin, Sigma } from "lucide-react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import type { ReactNode } from "react";
-import type { ChartBlock, UIBlock } from "../api/types";
+import type { ChartBlock, TableBlock, UIBlock } from "../api/types";
 import { downloadCsv, fileStem, toTsv } from "./csv";
 import { DataTable } from "./DataTable";
 import { Markdown } from "./Markdown";
@@ -32,23 +32,8 @@ export function BlockView({ block, onPin, compact }: Props) {
     </button>
   );
   switch (block.type) {
-    case "table": {
-      const partial = block.total_rows > block.rows.length ? `The ${block.rows.length.toLocaleString()} rows shown` : undefined;
-      return (
-        <div>
-          <DataTable block={block} maxHeight={compact ? 220 : 320} />
-          <div className="mt-0.5 -ml-1.5 flex flex-wrap gap-1">
-            {pin}
-            <button type="button" onClick={() => void copyTable(block.columns, block.rows)} title={partial} className={ACTION}>
-              <Copy size={12} aria-hidden="true" /> Copy
-            </button>
-            <button type="button" onClick={() => downloadCsv(block.columns, block.rows)} title={partial} className={ACTION}>
-              <Download size={12} aria-hidden="true" /> Download CSV
-            </button>
-          </div>
-        </div>
-      );
-    }
+    case "table":
+      return <TableBlockView block={block} compact={compact} pin={pin} />;
     case "chart":
       return <ChartBlockView figure={block.figure} title={block.title} height={compact ? 240 : 320} pin={pin} />;
     case "metrics":
@@ -117,5 +102,30 @@ function ChartBlockView({ figure, title, height, pin }: { figure: ChartBlock["fi
         </button>
       </div>
     </figure>
+  );
+}
+
+function TableBlockView({ block, compact, pin }: { block: TableBlock; compact?: boolean; pin: ReactNode }) {
+  const [summary, setSummary] = useState(false);
+  const partial = block.total_rows > block.rows.length ? `The ${block.rows.length.toLocaleString()} rows shown` : undefined;
+  const numeric = block.rows.length > 1 && block.columns.some((_, i) => block.rows.some((r) => typeof r[i] === "number"));
+  return (
+    <div>
+      <DataTable block={block} maxHeight={compact ? 220 : 320} summary={summary} />
+      <div className="mt-0.5 -ml-1.5 flex flex-wrap gap-1">
+        {pin}
+        {numeric && (
+          <button type="button" aria-pressed={summary} onClick={() => setSummary((v) => !v)} className={`${ACTION} ${summary ? "text-accent" : ""}`}>
+            <Sigma size={12} aria-hidden="true" /> {summary ? "Hide summary" : "Summary"}
+          </button>
+        )}
+        <button type="button" onClick={() => void copyTable(block.columns, block.rows)} title={partial} className={ACTION}>
+          <Copy size={12} aria-hidden="true" /> Copy
+        </button>
+        <button type="button" onClick={() => downloadCsv(block.columns, block.rows)} title={partial} className={ACTION}>
+          <Download size={12} aria-hidden="true" /> Download CSV
+        </button>
+      </div>
+    </div>
   );
 }

@@ -4,6 +4,7 @@ import type { Finding } from "../../api/types";
 import { CountUp } from "../../ui/CountUp";
 import { spring, useReducedMotionSafe } from "../../ui/motion";
 import { enterDelay } from "./briefingState";
+import { evidenceStrength, STRENGTH_TONE } from "./evidence";
 import { FindingDetail } from "./FindingDetail";
 import { MiniChart } from "./MiniChart";
 import { miniSeries } from "./miniSeries";
@@ -38,6 +39,8 @@ export function FindingCard({
 }) {
   const { reduced, transition } = useReducedMotionSafe();
   const series = useMemo(() => miniSeries(finding), [finding]);
+  // The card face shows tested findings only; a plain comparison says so in its detail.
+  const strength = useMemo(() => (finding.kind === "trend" ? null : evidenceStrength(finding)), [finding]);
   const [readout, setReadout] = useState<string | null>(null);
   const detailId = useId();
   const titleId = useId();
@@ -80,7 +83,14 @@ export function FindingCard({
         }`}
       >
         <span className="flex w-full items-baseline justify-between gap-3 text-[12px] leading-4">
-          <span className="shrink-0 text-tertiary">{finding.label}</span>
+          <span className="flex min-w-0 shrink-0 items-baseline gap-1.5 text-tertiary">
+            {finding.label}
+            {strength && (
+              <span className={`rounded-[5px] px-1.5 text-[10.5px] leading-4 font-semibold ${STRENGTH_TONE[strength.level]}`} title={strength.reason}>
+                {strength.label}
+              </span>
+            )}
+          </span>
           {series && !open && (
             <span className={`min-w-0 truncate tabular-nums ${readout ? "text-label" : "text-tertiary"}`}>{readout ?? resting}</span>
           )}

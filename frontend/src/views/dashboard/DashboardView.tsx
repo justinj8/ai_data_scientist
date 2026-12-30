@@ -3,7 +3,7 @@ import { ArrowDownRight, ArrowUpRight, ChevronDown, Database, FlaskConical, Pin,
 import { lazy, Suspense, useEffect, useMemo, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, ApiError } from "../../api/client";
-import type { Dashboard, DashAgg, DashBreakdown, DashDistribution, DashFormat, DashKpi, PlotlyFigure } from "../../api/types";
+import type { Dashboard, DashAgg, DashBreakdown, DashDistribution, DashFormat, DashGrain, DashKpi, PlotlyFigure } from "../../api/types";
 import { resolveFigure } from "../../components/chartTheme";
 import type { ChartPoint } from "../../components/PlotlyChart";
 import { loadPlotly } from "../../components/chartLibrary";
@@ -42,6 +42,7 @@ import {
 } from "./query";
 import { useCountUp } from "../../ui/entrance";
 import { Sparkline } from "./Sparkline";
+import { concentration, direction, trendSummary, type TrendSummary } from "./insights";
 
 // Loaded on first use, as in the other views: a static import would list the chart chunk in the entry
 // bundle's preload map.
@@ -176,10 +177,17 @@ function Board({
   // unchanged slice keeps the same figure, so only the charts whose data changed redraw. React Query keeps
   // unchanged parts of a refetched response as the same objects.
   const { trend, correlation, scatter, pivot, quality, format, agg } = d;
+  // The trend can carry a trailing average: a quarter's worth of months, a month of weeks, a week of days.
+  const [smooth, setSmooth] = useState(false);
+  const span = trend ? SMOOTH_WINDOW[trend.grain] : 0;
+  const canSmooth = Boolean(trend && trend.series.length === 1 && trend.series[0].points.length > span + 1);
   const trendFig = useMemo(
-    () => trend && trendFigure(trend, { format, measure: d.measure, agg, from: d.date_from, to: d.date_to }),
-    [trend, format, d.measure, agg, d.date_from, d.date_to],
+    () =>
+      trend &&
+      trendFigure(trend, { format, measure: d.measure, agg, from: d.date_from, to: d.date_to, smooth: smooth && canSmooth ? span : 0 }),
+    [trend, format, d.measure, agg, d.date_from, d.date_to, smooth, canSmooth, span],
   );
+  const summary = useMemo(() => trend && trendSummary(trend), [trend]);
   const correlationFig = useMemo(() => correlation && correlationFigure(correlation), [correlation]);
   const scatterFig = useMemo(() => scatter && scatterFigure(scatter), [scatter]);
   const pivotFig = useMemo(() => pivot && pivotFigure(pivot, format), [pivot, format]);
@@ -230,6 +238,14 @@ function Board({
               height={300}
               onSelectX={(r) => r && update((s) => setRange(s, r))}
             />
+            {summary && (
+              <TrendFacts
+                s={summary}
+                grain={d.trend.grain}
+                format={d.format}
+                smooth={canSmooth ? { on: smooth, window: span, toggle: () => setSmooth((v) => !v) } : null}
+              />
+            )}
           </Card>
         )}
 
@@ -323,6 +339,8 @@ function BreakdownCard({
 }) {
   const t = `${measure} by ${human(b.column)}`;
   const fig = useMemo(() => breakdownFigure(b, format, agg), [b, format, agg]);
+  // Shares of a total only mean something for totals and counts, not averages.
+  const spread = useMemo(() => concentration(b), [b]);
   return (
     <Card
       title={t}
@@ -334,6 +352,14 @@ function BreakdownCard({
         <PlotlyChart figure={fig} height={barHeight(b.bars.length + (b.other != null ? 1 : 0))} onPointClick={onBar} />
       ) : (
         <Empty>No rows match the other filters.</Empty>
+      )}
+      {spread && agg !== "mean" && (
+        <p className="mt-1 text-[12px] leading-4 text-secondary">
+          {spread.half === 1
+            ? `${b.bars[0]?.label ?? "The top value"} alone makes ${formatShare(spread.halfShare)} of the total`
+            : `The top ${spread.half} make ${formatShare(spread.halfShare)} of the total`}
+          {spread.lead != null && spread.lead >= 0.05 && <>, and the leader is {formatShare(spread.lead)} ahead of the next</>}.
+        </p>
       )}
     </Card>
   );
@@ -645,6 +671,67 @@ function Card({
       </div>
       {children}
     </section>
+  );
+}
+
+const SMOOTH_WINDOW: Record<DashGrain, number> = { day: 7, week: 4, month: 3, quarter: 4, year: 3 };
+const formatShare = (f: number) => `${Math.round(f * 100)}%`;
+
+/** The trend in a sentence of numbers: change over the range, typical period, best and worst, and the
+ *  direction a straight line finds, with how well it fits. */
+function TrendFacts({
+  s,
+  grain,
+  format,
+  smooth,
+}: {
+  s: TrendSummary;
+  grain: DashGrain;
+  format: DashFormat;
+  smooth: { on: boolean; window: number; toggle: () => void } | null;
+}) {
+  const dir = direction(s);
+  const per = grain === "day" ? "a day" : `a ${grain}`;
+  const facts: [string, string, string?][] = [
+    [
+      `${formatPeriod(s.first.period, grain)} to ${formatPeriod(s.last.period, grain)}`,
+      s.change == null ? formatValue(s.last.value - s.first.value, format) : formatDelta(s.change),
+    ],
+    [`Typical ${grain}`, formatValue(s.mean, format)],
+    ["Best", formatValue(s.best.value, format), formatPeriod(s.best.period, grain)],
+    ["Lowest", formatValue(s.worst.value, format), formatPeriod(s.worst.period, grain)],
+    [
+      "Direction",
+      dir === "flat" ? "No steady trend" : `${dir === "rising" ? "Up" : "Down"} ${formatValue(Math.abs(s.slope), format)} ${per}`,
+      `Line fits ${Math.round(s.r2 * 100)}% of the movement`,
+    ],
+  ];
+  return (
+    <div className="mt-2 border-t-[0.5px] border-separator pt-3">
+      <dl className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-x-5 gap-y-2.5">
+        {facts.map(([k, v, note]) => (
+          <div key={k} className="min-w-0">
+            <dt className="truncate text-[12px] leading-4 text-tertiary">{k}</dt>
+            <dd className="t-figure m-0 truncate text-[17px] leading-[22px] text-label">{v}</dd>
+            {note && <dd className="m-0 truncate text-[11.5px] leading-4 text-secondary" title={note}>{note}</dd>}
+          </div>
+        ))}
+      </dl>
+      {smooth && (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={smooth.on}
+          onClick={smooth.toggle}
+          className="mt-3 inline-flex items-center gap-2 rounded-full px-2 py-1 -ml-2 text-[12px] leading-4 text-secondary transition-colors duration-150 hover:bg-fill hover:text-label"
+        >
+          <span aria-hidden="true" className={`relative h-3.5 w-6 rounded-full transition-colors duration-150 ${smooth.on ? "bg-accent" : "bg-fill hairline"}`}>
+            <span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white shadow-sm transition-[left] duration-150 ${smooth.on ? "left-3" : "left-0.5"}`} />
+          </span>
+          Show the {smooth.window}-{grain} average
+        </button>
+      )}
+    </div>
   );
 }
 
