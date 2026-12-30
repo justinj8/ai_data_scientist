@@ -7,6 +7,8 @@ import csv
 import re
 import threading
 import warnings as _warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -235,6 +237,21 @@ def load_xlsx(path: Path, skipped: list[str] | None = None) -> dict[str, tuple[p
     return out
 
 
+def run_with_timeout(cur: duckdb.DuckDBPyConnection, sql: str, timeout_s: int) -> pd.DataFrame:
+    """Run ``sql`` on ``cur`` and return the result, interrupting it after ``timeout_s`` (DuckDB has no statement
+    timeout). ``cur`` must be used by this call alone, so the interrupt can't stop anyone else's query."""
+    watchdog = threading.Timer(timeout_s, cur.interrupt)
+    watchdog.start()
+    try:
+        return cur.execute(sql).df()
+    except duckdb.InterruptException:
+        raise TimeoutError(
+            f"The query timed out after {timeout_s}s and was stopped. Aggregate or filter more."
+        ) from None
+    finally:
+        watchdog.cancel()
+
+
 class FileDataSource:
     """All uploaded files of a session, stored as tables in one DuckDB database."""
 
@@ -253,6 +270,16 @@ class FileDataSource:
         # No file or network access from SQL: uploads are loaded through pandas, so queries never need it.
         self._con = duckdb.connect(str(self.db_path), config={"enable_external_access": False})
         self._lock = threading.RLock()  # re-entrant: callers may hold ``lock`` across several ``execute`` calls
+        # Guarded reads (chat SQL, briefing and dashboard loads, schema listings) each run on a cursor of their own,
+        # without ``lock``: DuckDB runs them side by side under MVCC, so a quick question never waits behind a slow
+        # load or a snapshot write. Cursors come from ``_readers``, a connection that never runs SQL itself, so
+        # making one never waits for a statement on ``_con``. They see committed data only: no temp tables and no
+        # registered frames, which belong to ``_con``.
+        self._readers = self._con.cursor()
+        self._readers_lock = threading.Lock()  # cursor() is not safe to call from two threads at once
+        # Reads still running: ``close`` waits for them, since DuckDB refuses to close a connection whose cursor is busy.
+        self._active_reads = 0
+        self._reads_done = threading.Condition(self._readers_lock)
         self._con.execute(
             f"CREATE TABLE IF NOT EXISTS {_META_COLUMNS} (table_name TEXT, column_name TEXT, original_name TEXT)"
         )
@@ -293,8 +320,28 @@ class FileDataSource:
 
     def cursor(self) -> duckdb.DuckDBPyConnection:
         """A separate connection to the same database (same settings: no file or network access)."""
-        with self._lock:
-            return self._con.cursor()
+        with self._readers_lock:
+            return self._readers.cursor()
+
+    @contextmanager
+    def reader(self, search_path: str | None = None) -> Iterator[duckdb.DuckDBPyConnection]:
+        """A fresh cursor for one read, closed afterwards. It does not take ``lock``: reads run in parallel with
+        each other and with writers, and see the last committed state. Making one costs microseconds."""
+        with self._readers_lock:
+            cur = self._readers.cursor()
+            self._active_reads += 1
+        try:
+            if search_path is not None:
+                cur.execute(f"SET search_path = '{search_path}'")
+            yield cur
+        finally:
+            try:
+                cur.close()
+            except duckdb.Error:  # the database was closed meanwhile
+                pass
+            with self._readers_lock:
+                self._active_reads -= 1
+                self._reads_done.notify_all()
 
     def checkpoint(self) -> None:
         """Flush the write-ahead log into the database file so it can be copied safely."""
@@ -347,37 +394,43 @@ class FileDataSource:
         originals = [str(c) for c in df.columns]
         df.columns = dedupe([normalize_identifier(c) for c in originals])
         with self._lock:
-            self._con.register("_adsci_upload", df)
+            # One transaction, so a schema listing on a reader sees the table and its original names together.
+            self._con.execute("BEGIN TRANSACTION")
             try:
-                self._con.execute(f'CREATE OR REPLACE TABLE "{table}" AS SELECT * FROM _adsci_upload')
-            finally:
-                self._con.unregister("_adsci_upload")
-            self._con.execute(f"DELETE FROM {_META_COLUMNS} WHERE table_name = ?", [table])
-            self._con.execute(f"DELETE FROM {_META_TABLES} WHERE table_name = ?", [table])
-            self._con.executemany(
-                f"INSERT INTO {_META_COLUMNS} VALUES (?, ?, ?)",
-                [[table, n, o] for n, o in zip(df.columns, originals, strict=True)],
-            )
-            self._con.execute(
-                f"INSERT INTO {_META_TABLES} (table_name, original_name, loaded_at) VALUES (?, ?, ?)",
-                [table, original, datetime.now(UTC).isoformat()],
-            )
+                self._con.register("_adsci_upload", df)
+                try:
+                    self._con.execute(f'CREATE OR REPLACE TABLE "{table}" AS SELECT * FROM _adsci_upload')
+                finally:
+                    self._con.unregister("_adsci_upload")
+                self._con.execute(f"DELETE FROM {_META_COLUMNS} WHERE table_name = ?", [table])
+                self._con.execute(f"DELETE FROM {_META_TABLES} WHERE table_name = ?", [table])
+                self._con.executemany(
+                    f"INSERT INTO {_META_COLUMNS} VALUES (?, ?, ?)",
+                    [[table, n, o] for n, o in zip(df.columns, originals, strict=True)],
+                )
+                self._con.execute(
+                    f"INSERT INTO {_META_TABLES} (table_name, original_name, loaded_at) VALUES (?, ?, ?)",
+                    [table, original, datetime.now(UTC).isoformat()],
+                )
+                self._con.execute("COMMIT")
+            except BaseException:
+                self._con.execute("ROLLBACK")
+                raise
         return LoadReport(table=table, rows=len(df), warnings=list(warns))
 
     def schema(self) -> list[TableInfo]:
-        with self._lock:
-            cols = self._con.execute(
+        with self.reader() as cur:
+            cur.begin()  # one read transaction, so the counts match the listed tables; closing the cursor ends it
+            cols = cur.execute(
                 "SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns "
                 "WHERE table_catalog = current_database() AND table_schema = 'main' "
                 "AND table_name NOT LIKE '\\_adsci%' ESCAPE '\\' "
                 "ORDER BY table_name, ordinal_position"
             ).fetchall()
-            originals = {
-                (t, c): o for t, c, o in self._con.execute(f"SELECT * FROM {_META_COLUMNS}").fetchall()
-            }
+            originals = {(t, c): o for t, c, o in cur.execute(f"SELECT * FROM {_META_COLUMNS}").fetchall()}
             meta = {
                 t: (o, datetime.fromisoformat(at) if at else None)
-                for t, o, at in self._con.execute(
+                for t, o, at in cur.execute(
                     f"SELECT table_name, original_name, loaded_at FROM {_META_TABLES}").fetchall()
             }
             tables: dict[str, TableInfo] = {}
@@ -389,23 +442,14 @@ class FileDataSource:
                     ColumnInfo(name=c, dtype=dtype, nullable=nullable == "YES", original_name=originals.get((t, c)))
                 )
             for t, info in tables.items():
-                info.row_count = self._con.execute(f'SELECT count(*) FROM "{t}"').fetchall()[0][0]  # fetchall: an unfinished result blocks register()
+                info.row_count = cur.execute(f'SELECT count(*) FROM "{t}"').fetchall()[0][0]
         return list(tables.values())
 
     def query(self, sql: str, limit: int | None = None) -> pd.DataFrame:
         """Run a guarded, read-only query returning ``limit`` rows (default ``row_limit``, capped at ``max_limit``)."""
         sql = guard_sql(sql, self.dialect, min(limit or self.row_limit, self.max_limit))
-        with self._lock:
-            watchdog = threading.Timer(self.timeout_s, self._con.interrupt)  # DuckDB has no statement timeout
-            watchdog.start()
-            try:
-                return self._con.execute(sql).df()
-            except duckdb.InterruptException:
-                raise TimeoutError(
-                    f"The query timed out after {self.timeout_s}s and was stopped. Aggregate or filter more."
-                ) from None
-            finally:
-                watchdog.cancel()
+        with self.reader() as cur:
+            return run_with_timeout(cur, sql, self.timeout_s)
 
     def test_connection(self) -> None:
         with self._lock:
@@ -413,4 +457,9 @@ class FileDataSource:
 
     def close(self) -> None:
         with self._lock:
-            self._con.close()
+            with self._readers_lock:
+                # Let reads in flight finish (they are capped at ``timeout_s``); after that, stop any still running.
+                if not self._reads_done.wait_for(lambda: self._active_reads == 0, timeout=self.timeout_s):
+                    self._con.interrupt()
+                    self._reads_done.wait_for(lambda: self._active_reads == 0, timeout=5)
+                self._con.close()  # closes ``_readers`` and every cursor made from it

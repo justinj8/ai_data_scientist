@@ -1,4 +1,6 @@
 import codecs
+import threading
+import time
 
 import openpyxl
 import pandas as pd
@@ -161,6 +163,60 @@ def test_runaway_duckdb_query_times_out(tmp_path):
     assert len(src.query("select 1 as x")) == 1  # the connection is still usable
 
 
+def test_reads_do_not_wait_for_the_write_lock(tmp_path):
+    """Chat SQL and schema listings run on their own cursors: a writer holding the lock (a snapshot write, a
+    combined save) doesn't hold them up, and they see the last committed state."""
+    import threading
+
+    src = FileDataSource("files", tmp_path / "s.duckdb")
+    src._store("t", "t.csv", pd.DataFrame({"a": [1, 2, 3]}), [])
+    held, release = threading.Event(), threading.Event()
+
+    def writer() -> None:
+        with src.lock:
+            held.set()
+            release.wait(10)
+
+    t = threading.Thread(target=writer)
+    t.start()
+    try:
+        assert held.wait(5)
+        done: dict = {}
+        reader = threading.Thread(target=lambda: done.update(rows=src.query("SELECT sum(a) AS s FROM t"),
+                                                             tables=src.schema()))
+        reader.start()
+        reader.join(5)
+        assert not reader.is_alive(), "a read waited for the write lock"
+        assert int(done["rows"]["s"][0]) == 6
+        assert [(i.name, i.row_count, i.original_name) for i in done["tables"]] == [("t", 3, "t.csv")]
+    finally:
+        release.set()
+        t.join()
+        src.close()
+
+
+def test_a_timeout_stops_only_its_own_query(tmp_path):
+    import threading
+    import time
+
+    src = FileDataSource("files", tmp_path / "s.duckdb", timeout_s=1)
+    out: dict = {}
+
+    def run_slow() -> None:
+        try:
+            src.query("SELECT count(*) FROM range(100000000000) a, range(100000000000) b")
+        except TimeoutError:
+            out["slow"] = "timed out"
+
+    t = threading.Thread(target=run_slow)
+    t.start()
+    time.sleep(0.3)
+    assert int(src.query("SELECT 41 + 1 AS x")["x"][0]) == 42  # runs alongside, and isn't the one interrupted
+    t.join(20)
+    assert out.get("slow") == "timed out"
+    src.close()
+
+
 def test_add_file_after_schema(tmp_path):
     # schema() counts rows; an unfetched count result used to block the next upload's register() in DuckDB 2.
     src = FileDataSource("files", tmp_path / "s.duckdb")
@@ -309,3 +365,21 @@ def test_a_meta_table_without_stamps_gets_the_column(tmp_path):
     (tmp_path / "u.csv").write_text("b\n2\n")
     src.add_file(tmp_path / "u.csv")
     assert {x.name: x.loaded_at is not None for x in src.schema()} == {"t": False, "u": True}
+
+
+def test_close_waits_for_a_read_in_flight(tmp_path):
+    src = FileDataSource("files", tmp_path / "f.duckdb")
+    started, out = threading.Event(), {}
+
+    def slow_read():
+        with src.reader() as cur:
+            started.set()
+            time.sleep(0.3)
+            out["n"] = cur.execute("SELECT 42").fetchall()[0][0]
+
+    t = threading.Thread(target=slow_read)
+    t.start()
+    started.wait()
+    src.close()  # used to fail: DuckDB refuses to close a connection whose cursor is busy
+    t.join()
+    assert out["n"] == 42

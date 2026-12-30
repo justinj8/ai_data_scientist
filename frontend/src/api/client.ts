@@ -190,7 +190,8 @@ export const api = {
   regenerateBriefing: (wid: string) => request<void>(`${w(wid)}/briefing/regenerate`, { method: "POST" }),
 
   // questions and board
-  getQuestions: (wid: string) => request<{ questions: QuestionRecord[] }>(`${w(wid)}/questions`),
+  /** `busy`: the workspace is still answering a question (a stream may have dropped while it ran). */
+  getQuestions: (wid: string) => request<{ questions: QuestionRecord[]; busy?: boolean }>(`${w(wid)}/questions`),
   dashboard: (wid: string, query: DashboardQuery) =>
     request<Dashboard>(`${w(wid)}/dashboard`, { method: "POST", ...json(query) }),
   getInsights: (wid: string) => request<{ insights: Insight[] }>(`${w(wid)}/insights`),

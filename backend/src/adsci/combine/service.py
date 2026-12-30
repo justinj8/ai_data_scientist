@@ -5,6 +5,10 @@ snapshot, ``CREATE OR REPLACE VIEW``, persist, then drop the snapshots no datase
 workspace (this service: one per session) serializes saves, deletes, refreshes, restores and that cleanup, so the
 cleanup's set of referenced snapshots is always computed after the last save finished.
 
+Database pulls are the slow part, so a preview or save first pulls its inputs' preview copies *outside* the
+workspace lock (``_prefetch``); under the lock it then only reads copies that are already there. A slow database
+never holds up other previews, the dataset list or a save that doesn't read it.
+
 A preview never creates a view. It reads the database inputs' temporary copies through the files source's own
 connection (``files.fetch_df``): temporary tables belong to that connection, so the ``combined`` cursor can't see them.
 """
@@ -16,6 +20,7 @@ import logging
 import secrets
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
@@ -66,6 +71,7 @@ PREVIEW_ROWS = 50
 TYPE_SAMPLE_ROWS = 500  # rows read to tell ISO date text from other text in a database's TEXT columns
 DELETED_DATASET = "a deleted combined dataset"
 _ERROR_CHARS = 300
+REFRESH_WORKERS = 4  # database pulls a refresh runs side by side
 SAMPLE_ROWS = 5000  # rows per table read for match suggestions (ruling R11: row samples, not distinct values)
 _AGG_WORDS = {"sum": "summed", "mean": "averaged", "count": "counted"}
 _SHOWN_VALUES = 5
@@ -893,9 +899,31 @@ class CombineService:
                 raise RecipeError([f"Couldn't read {label}: {describe_error(src, e)}"]) from None
         return coerce_frame(df, types)
 
+    def _pull_keys(self, recipe: Recipe) -> list[str]:
+        """Snapshot keys of ``recipe``'s database inputs (the ones that are pulled)."""
+        return [snapshot_key(i.ref.source, i) for i in recipe.inputs
+                if isinstance(i.ref, TableRef) and not self.is_file_ref(i.ref) and i.ref.source != COMBINED_SOURCE]
+
+    def _prefetch(self, recipe: Recipe, self_id: str | None) -> None:
+        """Pull the preview copies of ``recipe``'s database inputs without the workspace lock, so the locked part
+        of a preview or save finds them cached. A recipe that doesn't validate pulls nothing: the locked part
+        reports why. A failed pull raises its RecipeError now rather than pulling a second time under the lock."""
+        ctx = self._ctx()
+        if self._validate(ctx, recipe, self_id, check_name=False):
+            return
+        for inp, types in zip(recipe.inputs, self._col_types(ctx, recipe), strict=True):
+            ref = inp.ref
+            if isinstance(ref, TableRef) and not self.is_file_ref(ref) and ref.source != COMBINED_SOURCE:
+                self._snapshot(ref, inp, types, preview=True)
+
     def preview(self, recipe: Recipe, id: str | None = None) -> PreviewOut:  # noqa: A002 - the dataset being edited
         """Rows, size, match stats and warnings for ``recipe``, from preview snapshots; no view is created.
         ``id`` is the dataset being edited, so including itself is refused."""
+        with self.snapshots.pinned(self._pull_keys(recipe)):
+            self._prefetch(recipe, id)
+            return self._preview(recipe, id)
+
+    def _preview(self, recipe: Recipe, id: str | None) -> PreviewOut:  # noqa: A002
         with self._lock:
             try:
                 ctx, _, sides = self._checked_sides(recipe, id, check_name=False)
@@ -976,6 +1004,11 @@ class CombineService:
         return self._save(id, recipe, confirm_breaking)
 
     def _save(self, id: str | None, recipe: Recipe, confirm_breaking: bool = False) -> DatasetOut:  # noqa: A002
+        with self.snapshots.pinned(self._pull_keys(recipe)):
+            self._prefetch(recipe, id)
+            return self._save_locked(id, recipe, confirm_breaking)
+
+    def _save_locked(self, id: str | None, recipe: Recipe, confirm_breaking: bool) -> DatasetOut:  # noqa: A002
         with self._lock:
             old = None
             if id is not None:
@@ -1029,27 +1062,63 @@ class CombineService:
             self._gc(ctx)
             self._set_counts(ctx)
 
+    def _refresh_inputs(self, ctx: _Ctx, targets: list[_Dataset],
+                        ) -> list[tuple[str, TableRef, Input, dict[str, str] | None]]:
+        """(key, ref, input, column types) of each database input to pull again for ``targets``, once per key.
+        A chained dataset refreshes the snapshots of the datasets it is built on."""
+        out, seen = [], set()
+        for d in targets:
+            for owner, i in _table_inputs(ctx.datasets, d):
+                inp = owner.recipe.inputs[i]
+                ref = inp.ref
+                if not isinstance(ref, TableRef) or self.is_file_ref(ref):
+                    continue
+                key = snapshot_key(ref.source, inp)
+                if key not in seen:
+                    seen.add(key)
+                    out.append((key, ref, inp, self._stored_col_types(ctx, owner)[i]))
+        return out
+
+    def _targets(self, ctx: _Ctx, id: str | None) -> list[_Dataset]:  # noqa: A002
+        if id is not None and id not in ctx.datasets:
+            raise KeyError(id)
+        return [ctx.datasets[id]] if id is not None else list(ctx.datasets.values())
+
+    def _prepull(self, id: str | None) -> dict[str, tuple[pd.DataFrame, bool] | SnapshotError]:  # noqa: A002
+        """Pull every input a refresh of ``id`` needs, side by side and without the workspace lock, so other work
+        in the workspace carries on meanwhile. The locked part only writes the rows (and pulls any input that a
+        concurrent edit added since)."""
+        try:
+            items = self._refresh_inputs(ctx := self._ctx(), self._targets(ctx, id))
+        except KeyError:
+            return {}  # the locked part says so
+        jobs = [(key, src, inp, types) for key, ref, inp, types in items
+                if (src := self.session.sources.get(ref.source)) is not None]
+
+        def pull(job):
+            key, src, inp, types = job
+            try:
+                return key, self.snapshots.pull(src, inp, types)
+            except SnapshotError as e:
+                return key, e
+
+        if len(jobs) <= 1:
+            return dict(map(pull, jobs))
+        with ThreadPoolExecutor(max_workers=min(len(jobs), REFRESH_WORKERS)) as pool:
+            return dict(pool.map(pull, jobs))
+
     def refresh(self, id: str | None = None) -> list[DatasetOut]:  # noqa: A002
         """Pull the database inputs of dataset ``id`` (every dataset when None) again and rebuild the views.
         A failed pull keeps the old snapshot; its error stays on the dataset until a refresh succeeds."""
+        pulled = self._prepull(id)
         with self._lock:
             ctx = self._ctx()
-            if id is not None and id not in ctx.datasets:
-                raise KeyError(id)
-            targets = [ctx.datasets[id]] if id is not None else list(ctx.datasets.values())
+            targets = self._targets(ctx, id)
             self._db_types.clear()
             done: set[str] = set()
-            for d in targets:  # a chained dataset refreshes the snapshots of the datasets it is built on
-                for owner, i in _table_inputs(ctx.datasets, d):
-                    inp = owner.recipe.inputs[i]
-                    ref = inp.ref
-                    if not isinstance(ref, TableRef) or self.is_file_ref(ref):
-                        continue
-                    key = snapshot_key(ref.source, inp)
-                    if key in done:
-                        continue
-                    done.add(key)
-                    self._refresh_one(key, ref, inp, self._stored_col_types(ctx, owner)[i])
+            for key, ref, inp, types in self._refresh_inputs(ctx, targets):
+                done.add(key)
+                self._refresh_one(key, ref, inp, types, pulled.get(key))
             ctx = self._ctx()
             ids = {d.id for d in targets}
             ids |= {d.id for d in ctx.datasets.values()  # other datasets reading a snapshot that just changed
@@ -1061,7 +1130,8 @@ class CombineService:
             self._set_counts(ctx)
             return [self._out(ctx, ctx.datasets[d.id]) for d in targets]
 
-    def _refresh_one(self, key: str, ref: TableRef, inp: Input, col_types: dict[str, str] | None) -> None:
+    def _refresh_one(self, key: str, ref: TableRef, inp: Input, col_types: dict[str, str] | None,
+                     pulled: tuple[pd.DataFrame, bool] | SnapshotError | None = None) -> None:
         src = self.session.sources.get(ref.source)
         if src is None:
             reason = self.session.unavailable.get(ref.source)
@@ -1069,7 +1139,7 @@ class CombineService:
                 self._refresh_errors[key] = reason
             return
         try:
-            info = self.snapshots.refresh(key, src, inp, col_types=col_types)
+            info = self.snapshots.refresh(key, src, inp, col_types=col_types, pulled=pulled)
         except SnapshotError as e:  # no snapshot to fall back on
             self._refresh_errors[key] = str(e)
             return

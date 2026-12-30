@@ -4,6 +4,10 @@ A preview pulls into a temporary table, kept in a small per-workspace cache. Sav
 ``snap."<key>"`` without pulling again. Saved snapshots survive restarts; their metadata lives in the store.
 DuckDB can't reach the database (external access is off), so every pull goes through the source's own guarded
 ``query`` and the rows are written from a DataFrame.
+
+Locking: one lock per snapshot key, held across that key's pull, so the same input is never pulled twice at once.
+A short ``_state`` lock guards the preview cache and is never held during a pull, so one slow database never
+holds up previews of other inputs, or lookups of copies that are already cached.
 """
 
 from __future__ import annotations
@@ -12,7 +16,9 @@ import hashlib
 import json
 import re
 import threading
-from collections import OrderedDict
+from collections import Counter, OrderedDict
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -136,7 +142,27 @@ class SnapshotManager:
         self.wid = wid
         self.cap = cap
         self._previews: OrderedDict[str, SnapshotInfo] = OrderedDict()  # temp tables, oldest first
-        self._mutex = threading.Lock()  # one pull per key at a time
+        self._state = threading.Lock()  # guards _previews, _pins and _keys; held briefly, never during a pull
+        self._keys: dict[str, threading.Lock] = {}  # key -> its lock: one pull per key at a time
+        self._pins: Counter[str] = Counter()  # preview copies in use by a preview or save: never evicted
+
+    def _key_lock(self, key: str) -> threading.Lock:
+        with self._state:
+            return self._keys.setdefault(key, threading.Lock())
+
+    @contextmanager
+    def pinned(self, keys: Iterable[str]) -> Iterator[None]:
+        """Keep the preview copies of ``keys`` cached while the caller reads them, even past ``PREVIEW_CACHE``
+        (a preview pulled by someone else meanwhile would otherwise evict them)."""
+        keys = list(keys)
+        with self._state:
+            self._pins.update(keys)
+        try:
+            yield
+        finally:
+            with self._state:
+                self._pins.subtract(keys)
+                self._pins += Counter()  # drop the zeros
 
     # -- lookup -----------------------------------------------------------------------------------------------
 
@@ -154,13 +180,19 @@ class SnapshotManager:
         return SnapshotInfo.model_validate(meta)
 
     def info(self, key: str) -> SnapshotInfo | None:
-        return self._saved(key) or self._previews.get(key)
+        saved = self._saved(key)
+        if saved is not None:
+            return saved
+        with self._state:
+            return self._previews.get(key)
 
     def table(self, key: str) -> exp.Table:
         """Where the snapshot's rows are: ``snap."<key>"`` once saved, else the preview's ``temp."<key>"``."""
         if self._saved(key) is not None:
             return exp.Table(this=_ident(key), db=exp.to_identifier(SNAP_SCHEMA))
-        if key in self._previews:
+        with self._state:
+            cached = key in self._previews
+        if cached:
             return exp.Table(this=_ident(key), db=exp.to_identifier(TEMP_CATALOG))
         raise KeyError(key)
 
@@ -192,17 +224,36 @@ class SnapshotManager:
         self.store.put_snapshot(self.wid, info.key, meta, info.taken_at)
 
     def _cache(self, info: SnapshotInfo) -> None:
-        self._previews[info.key] = info
-        self._previews.move_to_end(info.key)
-        while len(self._previews) > PREVIEW_CACHE:
-            old, _ = self._previews.popitem(last=False)
-            self._drop_temp(old)
+        """Cache a preview copy (the caller holds its key lock), evicting the oldest ones past ``PREVIEW_CACHE``.
+        A copy that is pinned, or whose key is being pulled or promoted right now, is skipped this time."""
+        evicted: list[tuple[str, threading.Lock]] = []
+        with self._state:
+            self._previews[info.key] = info
+            self._previews.move_to_end(info.key)
+            extra = len(self._previews) - PREVIEW_CACHE
+            for old in list(self._previews):
+                if extra <= 0:
+                    break
+                if old == info.key or self._pins[old]:
+                    continue
+                lock = self._keys.setdefault(old, threading.Lock())
+                if not lock.acquire(blocking=False):  # never wait for another key while holding _state
+                    continue
+                del self._previews[old]
+                evicted.append((old, lock))
+                extra -= 1
+        for old, lock in evicted:
+            try:
+                self._drop_temp(old)
+            finally:
+                lock.release()
 
     def _drop_temp(self, key: str) -> None:
         self.files.execute(f"DROP TABLE IF EXISTS {TEMP_CATALOG}.{_ident(key).sql('duckdb')}")
 
     def _promote(self, key: str, inp: Input) -> SnapshotInfo:
-        info = self._previews.pop(key)
+        with self._state:
+            info = self._previews.pop(key)
         name = _ident(key).sql("duckdb")
         with self.files.lock:
             self.files.execute(f"CREATE OR REPLACE TABLE {SNAP_SCHEMA}.{name} AS SELECT * FROM {TEMP_CATALOG}.{name}")
@@ -221,14 +272,16 @@ class SnapshotManager:
         Raises SnapshotError, scrubbed, when the pull fails.
         """
         key = snapshot_key(source_name, inp)
-        with self._mutex:
+        with self._key_lock(key):  # a second ask for the same input waits for this pull and then reuses it
             saved = self._saved(key)
             if saved is not None:
                 return saved
-            if key in self._previews:
-                if preview:
+            with self._state:
+                cached = self._previews.get(key)
+                if cached is not None and preview:
                     self._previews.move_to_end(key)
-                    return self._previews[key]
+                    return cached
+            if cached is not None:
                 return self._promote(key, inp)
             try:
                 df, truncated = self._pull(src, inp, col_types)
@@ -242,24 +295,38 @@ class SnapshotManager:
                 self._persist(info, inp)
             return info
 
-    def refresh(self, key: str, src: DataSource, inp: Input, *, col_types: dict[str, str] | None = None) -> SnapshotInfo:
+    def pull(self, src: DataSource, inp: Input, col_types: dict[str, str] | None = None,
+             ) -> tuple[pd.DataFrame, bool]:
+        """Pull ``inp``'s rows without storing them: (rows, truncated). For ``refresh(pulled=...)``, so a slow pull
+        can happen before the caller takes its locks. Raises SnapshotError, scrubbed."""
+        try:
+            return self._pull(src, inp, col_types)
+        except Exception as e:  # noqa: BLE001 - every driver raises its own types
+            raise SnapshotError(describe_error(src, e)) from None
+
+    def refresh(self, key: str, src: DataSource, inp: Input, *, col_types: dict[str, str] | None = None,
+                pulled: tuple[pd.DataFrame, bool] | SnapshotError | None = None) -> SnapshotInfo:
         """Pull ``key`` again and replace its rows; views that read it see the new rows. On failure the old rows
-        stay and the old info comes back with a scrubbed ``error``."""
-        with self._mutex:
+        stay and the old info comes back with a scrubbed ``error``. ``pulled`` is the result of an earlier
+        ``pull`` of the same input (rows, or the error it raised), used instead of pulling here."""
+        with self._key_lock(key):
             saved = self._saved(key)
-            old = saved or self._previews.get(key)
+            with self._state:
+                cached = self._previews.get(key)
+            old = saved or cached
             source = old.source if old else src.name
             if snapshot_key(source, inp) != key:
                 raise ValueError("This snapshot was taken from a different input.")
             try:
-                df, truncated = self._pull(src, inp, col_types)
-            except Exception as e:  # noqa: BLE001 - every driver raises its own types
-                message = describe_error(src, e)
+                if isinstance(pulled, SnapshotError):
+                    raise pulled
+                df, truncated = pulled if pulled is not None else self.pull(src, inp, col_types)
+            except SnapshotError as e:
                 if old is None:
-                    raise SnapshotError(message) from None
-                return old.model_copy(update={"error": message})
+                    raise SnapshotError(str(e)) from None
+                return old.model_copy(update={"error": str(e)})
             info = self._info(key, source, inp, df, truncated)
-            preview_only = saved is None and key in self._previews
+            preview_only = saved is None and cached is not None
             self._write(key, df, temp=preview_only)
             if preview_only:
                 self._cache(info)
@@ -268,8 +335,9 @@ class SnapshotManager:
             return info
 
     def gc(self, referenced: set[str]) -> None:
-        """Drop saved snapshots (tables and metadata) that no dataset uses. Preview copies are left alone."""
-        with self._mutex, self.files.lock:
+        """Drop saved snapshots (tables and metadata) that no dataset uses. Preview copies are left alone. Saves,
+        which are the only writers of saved snapshots, hold the workspace lock, as does every caller of this."""
+        with self.files.lock:
             for key in self._saved_keys() - referenced:
                 self.files.execute(f"DROP TABLE IF EXISTS {SNAP_SCHEMA}.{_ident(key).sql('duckdb')}")
             for key in set(self.store.snapshots(self.wid)) - referenced:
