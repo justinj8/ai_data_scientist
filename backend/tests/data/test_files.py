@@ -235,4 +235,3 @@ def test_snap_combined_and_temp_objects_stay_out_of_the_files_listing(tmp_path):
     reopened = FileDataSource("files", tmp_path / "s.duckdb")  # ensure_schemas is idempotent
     assert [t.name for t in reopened.schema()] == ["customers"]
     reopened.close()
-
