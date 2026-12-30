@@ -5,6 +5,10 @@ snapshot, ``CREATE OR REPLACE VIEW``, persist, then drop the snapshots no datase
 workspace (this service: one per session) serializes saves, deletes, refreshes, restores and that cleanup, so the
 cleanup's set of referenced snapshots is always computed after the last save finished.
 
+Database pulls are the slow part, so a preview or save first pulls its inputs' preview copies *outside* the
+workspace lock (``_prefetch``); under the lock it then only reads copies that are already there. A slow database
+never holds up other previews, the dataset list or a save that doesn't read it.
+
 A preview never creates a view. It reads the database inputs' temporary copies through the files source's own
 connection (``files.fetch_df``): temporary tables belong to that connection, so the ``combined`` cursor can't see them.
 """
@@ -893,9 +897,31 @@ class CombineService:
                 raise RecipeError([f"Couldn't read {label}: {describe_error(src, e)}"]) from None
         return coerce_frame(df, types)
 
+    def _pull_keys(self, recipe: Recipe) -> list[str]:
+        """Snapshot keys of ``recipe``'s database inputs (the ones that are pulled)."""
+        return [snapshot_key(i.ref.source, i) for i in recipe.inputs
+                if isinstance(i.ref, TableRef) and not self.is_file_ref(i.ref) and i.ref.source != COMBINED_SOURCE]
+
+    def _prefetch(self, recipe: Recipe, self_id: str | None) -> None:
+        """Pull the preview copies of ``recipe``'s database inputs without the workspace lock, so the locked part
+        of a preview or save finds them cached. A recipe that doesn't validate pulls nothing: the locked part
+        reports why. A failed pull raises its RecipeError now rather than pulling a second time under the lock."""
+        ctx = self._ctx()
+        if self._validate(ctx, recipe, self_id, check_name=False):
+            return
+        for inp, types in zip(recipe.inputs, self._col_types(ctx, recipe), strict=True):
+            ref = inp.ref
+            if isinstance(ref, TableRef) and not self.is_file_ref(ref) and ref.source != COMBINED_SOURCE:
+                self._snapshot(ref, inp, types, preview=True)
+
     def preview(self, recipe: Recipe, id: str | None = None) -> PreviewOut:  # noqa: A002 - the dataset being edited
         """Rows, size, match stats and warnings for ``recipe``, from preview snapshots; no view is created.
         ``id`` is the dataset being edited, so including itself is refused."""
+        with self.snapshots.pinned(self._pull_keys(recipe)):
+            self._prefetch(recipe, id)
+            return self._preview(recipe, id)
+
+    def _preview(self, recipe: Recipe, id: str | None) -> PreviewOut:  # noqa: A002
         with self._lock:
             try:
                 ctx, _, sides = self._checked_sides(recipe, id, check_name=False)
@@ -976,6 +1002,11 @@ class CombineService:
         return self._save(id, recipe, confirm_breaking)
 
     def _save(self, id: str | None, recipe: Recipe, confirm_breaking: bool = False) -> DatasetOut:  # noqa: A002
+        with self.snapshots.pinned(self._pull_keys(recipe)):
+            self._prefetch(recipe, id)
+            return self._save_locked(id, recipe, confirm_breaking)
+
+    def _save_locked(self, id: str | None, recipe: Recipe, confirm_breaking: bool) -> DatasetOut:  # noqa: A002
         with self._lock:
             old = None
             if id is not None:

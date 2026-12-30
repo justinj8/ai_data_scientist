@@ -576,3 +576,38 @@ def test_unavailable_source_shows_its_reason(svc, session):
         svc.preview(R(RECIPE_ORDERS_JOIN_CUSTOMERS))  # customers was never copied: no types, no snapshot
     assert "Couldn't connect: database is locked" in e.value.messages
     assert not any(m.startswith("Missing input") for m in e.value.messages)
+
+
+def test_a_slow_database_pull_does_not_hold_up_the_workspace(svc, monkeypatch):
+    """The pull for a preview or save runs outside the workspace lock: other previews, the dataset list and saves
+    that don't read that table carry on meanwhile, and the locked part then reuses the copy without pulling."""
+    db = svc.session.sources[DB]
+    svc.create(R(RECIPE_STACK_2025_SHEET_AND_2024_DB, name="saved"))  # so list() has something to show
+    entered, gate = threading.Event(), threading.Event()
+    real = type(db).query
+
+    def gated(self, sql, limit=None):
+        if "customers" in sql:
+            entered.set()
+            assert gate.wait(10)
+        return real(self, sql, limit)
+
+    monkeypatch.setattr(type(db), "query", gated)
+    out: dict = {}
+    slow = threading.Thread(target=lambda: out.update(slow=svc.preview(R(RECIPE_ORDERS_JOIN_CUSTOMERS))))
+    slow.start()
+    try:
+        assert entered.wait(10)
+        quick = threading.Thread(target=lambda: out.update(
+            files=svc.preview(R(RECIPE_STACK_2025_SHEET_AND_2024_DB)), listed=svc.list()))
+        quick.start()
+        quick.join(10)
+        assert not quick.is_alive(), "a file preview or the list waited for another preview's pull"
+        assert out["files"].row_count > 0 and [d.name for d in out["listed"]] == ["saved"]
+    finally:
+        gate.set()
+        slow.join(20)
+    calls = db.calls
+    assert out["slow"].row_count > 0
+    svc.create(R(RECIPE_ORDERS_JOIN_CUSTOMERS))
+    assert db.calls == calls  # the save promoted the preview's copies
