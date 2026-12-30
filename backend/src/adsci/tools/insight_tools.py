@@ -26,6 +26,10 @@ from adsci.tools.base import (
 )
 
 
+def _r(v: float | None, nd: int = 5) -> float | None:
+    return None if v is None else round(v, nd)
+
+
 def _g(v: float | None) -> str:
     if v is None:
         return "n/a"
@@ -104,7 +108,8 @@ class ExplainChangeTool(Tool):
                 cols = ["segment", "baseline", "comparison", "change", "share of change"]
                 rows = [[s.segment, round(s.baseline, 4), round(s.comparison, 4), round(s.contribution, 4),
                          None if s.share_of_change is None else round(s.share_of_change, 4)] for s in d.segments]
-            ui.append(TextBlock(format="markdown", text=f"**By {d.dimension}** (unevenness {d.unevenness:.2f})"))
+            noise = "" if d.noise_unevenness is None else f", {d.noise_unevenness:.2f} by chance"
+            ui.append(TextBlock(format="markdown", text=f"**By {d.dimension}** (unevenness {d.unevenness:.2f}{noise})"))
             ui.append(TableBlock(columns=cols, rows=rows, total_rows=len(d.segments) + d.other_segments))
         notes = r.warnings + warns
         ui.append(TextBlock(format="markdown", text=r.summary + ("\n\n" + "\n".join(f"- ⚠ {n}" for n in notes)
@@ -119,7 +124,8 @@ class ExplainChangeTool(Tool):
         if r.p_value is not None:
             lines.append(f"Welch p for the overall change: {r.p_value:.4g}")
         for d in r.dimensions:
-            head = f"By {d.dimension} (unevenness {d.unevenness:.3f}, concentration {d.concentration:.3f}"
+            head = (f"By {d.dimension} (unevenness {d.unevenness:.3f}, chance level {d.noise_unevenness or 0:.3f}, "
+                    f"signal {d.signal or 0:.2f} sd, concentration {d.concentration:.3f}")
             if d.mix_effect is not None:
                 head += f", rate {d.rate_effect:.6g}, mix {d.mix_effect:.6g}"
             lines.append(head + "):")
@@ -144,7 +150,8 @@ class RegressionInput(BaseModel):
 class RegressionTool(Tool):
     name = "regression_analysis"
     description = (
-        "Regression with controls: OLS (numeric outcome) or logistic (0/1 outcome) with robust HC3 standard errors. "
+        "Regression with controls: OLS (numeric outcome, HC3 robust errors) or logistic (0/1 outcome, robust sandwich "
+        "errors, near-separation flagged). "
         "Reports each coefficient with a 95% CI and p-value (odds ratios for logistic, standardized coefficients for "
         "OLS), the reference level of each categorical, R², and checks for multicollinearity (VIF) and thin data. "
         "Use it for 'how does Y relate to X once we account for Z' questions; train_model is for prediction."
@@ -166,15 +173,16 @@ class RegressionTool(Tool):
         ])]
         if r.kind == "logit":
             cols = ["term", "odds ratio", "OR ci_low", "OR ci_high", "coef", "p_value", "VIF"]
-            rows = [[c.term, round(c.odds_ratio, 5), round(c.or_ci[0], 5), round(c.or_ci[1], 5), round(c.coef, 5),
+            rows = [[c.term + (" (unstable)" if c.unstable else ""), round(c.odds_ratio, 5),
+                     *([round(c.or_ci[0], 5), round(c.or_ci[1], 5)] if c.or_ci else [None, None]), round(c.coef, 5),
                      round(c.p_value, 6), None if c.vif is None else round(c.vif, 2)] for c in r.coefficients]
         else:
             cols = ["term", "coef", "ci_low", "ci_high", "std coef", "p_value", "VIF"]
-            rows = [[c.term, round(c.coef, 5), round(c.ci_low, 5), round(c.ci_high, 5),
+            rows = [[c.term, round(c.coef, 5), _r(c.ci_low), _r(c.ci_high),
                      None if c.std_coef is None else round(c.std_coef, 4), round(c.p_value, 6),
                      None if c.vif is None else round(c.vif, 2)] for c in r.coefficients]
         ui.append(TableBlock(columns=cols, rows=rows, total_rows=len(rows)))
-        shown = r.coefficients[:20][::-1]
+        shown = [c for c in r.coefficients if not c.unstable][:20][::-1]
         if r.kind == "logit":
             x = [c.odds_ratio for c in shown]
             err_hi = [c.or_ci[1] - c.odds_ratio for c in shown]
@@ -203,7 +211,10 @@ class RegressionTool(Tool):
                  + f" overall_p={r.f_or_lr_p:.4g}",
                  "references: " + (", ".join(f"{k}={v}" for k, v in r.references.items()) or "none")]
         for c in r.coefficients:
-            extra = (f" OR={c.odds_ratio:.4g} OR_CI=[{c.or_ci[0]:.4g}, {c.or_ci[1]:.4g}]" if c.odds_ratio is not None
+            if c.unstable:
+                lines.append(f"{c.term}: coef={c.coef:.6g} UNSTABLE (near-separation; no valid CI or p-value)")
+                continue
+            extra = (f" OR={c.odds_ratio:.4g} OR_CI=[{c.or_ci[0]:.4g}, {c.or_ci[1]:.4g}]" if c.or_ci
                      else (f" std_coef={c.std_coef:.4g}" if c.std_coef is not None else ""))
             vif = "" if c.vif is None else f" VIF={c.vif:.3g}"
             lines.append(f"{c.term}: coef={c.coef:.6g} CI=[{c.ci_low:.6g}, {c.ci_high:.6g}] p={c.p_value:.4g}{extra}{vif}")

@@ -52,6 +52,9 @@ def segment(
         if s.notna().sum() == 0:
             dropped.append((c, "all values missing"))
             continue
+        if pd.api.types.is_datetime64_any_dtype(s) or isinstance(s.dtype, pd.PeriodDtype):
+            dropped.append((c, "date; derive a numeric feature such as days since signup first"))
+            continue
         if pd.api.types.is_bool_dtype(s):
             s = s.astype(float)
         if not pd.api.types.is_numeric_dtype(s):
@@ -70,6 +73,8 @@ def segment(
     X = df[features].apply(lambda col: pd.to_numeric(col, errors="coerce")).astype(float)
     X = X.replace([np.inf, -np.inf], np.nan)
     X = X.fillna(X.median())
+    if k is not None and k >= len(X):
+        raise ValueError(f"k={k} needs more than {k} rows; there are {len(X)}.")
     if len(X) < 4:
         raise ValueError("Segmentation needs at least 4 rows.")
     # Log-transform heavily right-skewed non-negative features so they don't dominate distances.

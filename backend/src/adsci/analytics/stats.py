@@ -103,8 +103,11 @@ def _normality(x: np.ndarray, label: str) -> AssumptionCheck:
     if len(x) < 3:
         return AssumptionCheck(name="normality", passed=False, detail=f"{label}: too few values to check")
     if len(x) > SHAPIRO_MAX_N:
+        ok = _clt_ok(x)
         return AssumptionCheck(
-            name="normality", passed=True, detail=f"{label}: n={len(x)} > {SHAPIRO_MAX_N}; the mean is ~normal (CLT)"
+            name="normality", passed=ok,
+            detail=f"{label}: n={len(x)} > {SHAPIRO_MAX_N}; " + (
+                "the mean is ~normal (CLT)" if ok else "too heavy-tailed for the CLT at this size (Cochran's rule)"),
         )
     p = stats.shapiro(x).pvalue
     return AssumptionCheck(name="normality", passed=p >= 0.05, detail=f"{label}: Shapiro-Wilk {_fmt_p(p)}")
@@ -130,7 +133,8 @@ def hodges_lehmann(a: np.ndarray, b: np.ndarray, level: float = 0.95, seed: int 
     d = np.sort(np.subtract.outer(a, b).ravel())
     est = float(np.median(d))
     z = stats.norm.ppf(0.5 + level / 2)
-    k = int(np.floor(n * m / 2 - z * np.sqrt(n * m * (n + m + 1) / 12)))
+    # The C-th order statistic counting from 1 (Hollander & Wolfe), so index C - 1 from 0.
+    k = int(round(n * m / 2 - z * np.sqrt(n * m * (n + m + 1) / 12))) - 1
     k = min(max(k, 0), len(d) - 1)
     return est, float(d[k]), float(d[len(d) - 1 - k])
 
@@ -223,8 +227,16 @@ def compare_groups(df: pd.DataFrame, value: str, group: str, alpha: float = 0.05
             name = "Mann-Whitney U"
             eff, eff_name = float(2 * mw.statistic / (len(a) * len(b)) - 1), "rank-biserial correlation"
             stat, p = float(mw.statistic), float(mw.pvalue)
-            shift, lo, hi = hodges_lehmann(a, b)
-            ci, ci_label = (lo, hi), f"95% CI of the Hodges-Lehmann shift ({ka} - {kb}; estimate {shift:.4g})"
+            if len(np.unique(np.concatenate([a, b]))) <= 10:
+                # Heavily tied values (0/1 flags, ratings): a location shift is degenerate (often exactly 0), so
+                # give the CI of the difference in means, which for 0/1 is the difference in proportions.
+                ci, ci_label = _welch_ci(a, b), f"95% CI of mean difference ({ka} - {kb})"
+            else:
+                shift, lo, hi = hodges_lehmann(a, b)
+                ci, ci_label = (lo, hi), f"95% CI of the Hodges-Lehmann shift ({ka} - {kb}; estimate {shift:.4g})"
+                if max(len(a), len(b)) > HL_MAX_N:
+                    warns.append(f"The Hodges-Lehmann CI is estimated from a random subsample of {HL_MAX_N:,} rows "
+                                 "per group.")
         result = StatTestResult(
             test=name, statistic=stat, p_value=p, effect_size=eff, effect_size_name=eff_name,
             effect_magnitude=_magnitude(eff_name, eff), ci=ci,

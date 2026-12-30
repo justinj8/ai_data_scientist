@@ -12,7 +12,9 @@ Two kinds of metric:
 
 Dimensions are ranked by how unevenly the change falls across their segments, compared with a change spread in
 proportion to each segment's baseline size (``unevenness``, 0 to 1): a dimension whose segments all moved by the
-same proportion explains nothing, however many segments it has. This is a decomposition of what changed,
+same proportion explains nothing, however many segments it has. Because a dimension with many small segments looks
+uneven by chance alone, each score is compared with the same score after shuffling the period labels (a
+permutation null), and dimensions are ranked by how far they stand above that noise. This is a decomposition of what changed,
 not a causal explanation of why.
 """
 
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 from scipy import stats
@@ -29,6 +32,7 @@ from adsci.analytics.stats import _fmt_p
 MAX_DIMENSIONS = 5
 MAX_SEGMENTS = 50
 TOP_SEGMENTS = 10
+PERMUTATIONS = 19
 
 
 class SegmentContribution(BaseModel):
@@ -48,6 +52,8 @@ class DimensionBreakdown(BaseModel):
     dimension: str
     concentration: float  # largest |contribution| / sum of |contributions|: 1 means one segment explains it all
     unevenness: float  # 0: every segment moved in proportion to its baseline size; 1: the change sits elsewhere
+    noise_unevenness: float | None = None  # mean unevenness when the period labels are shuffled (pure noise)
+    signal: float | None = None  # (unevenness - noise) / noise sd: how far above chance the pattern is
     mix_effect: float | None = None
     rate_effect: float | None = None
     segments: list[SegmentContribution]
@@ -79,6 +85,11 @@ def _match(series: pd.Series, label: str) -> pd.Series:
     mask = as_str == str(label)
     if not mask.any() and pd.api.types.is_datetime64_any_dtype(series):
         mask = as_str.str.startswith(str(label))
+    if not mask.any() and pd.api.types.is_numeric_dtype(series):
+        try:
+            mask = series == float(label)
+        except ValueError:
+            pass
     return mask
 
 
@@ -138,6 +149,24 @@ def _finish(dim: str, segs: list[SegmentContribution], expected: pd.Series, tota
 
 
 
+def _permutation_null(b: pd.DataFrame, c: pd.DataFrame, dims: list[DimensionBreakdown], metric: str, fn,
+                      seed: int = 0) -> None:
+    both = pd.concat([b, c], ignore_index=True)
+    reps = PERMUTATIONS if len(both) <= 500_000 else 9
+    rng = np.random.default_rng(seed)
+    nulls: dict[str, list[float]] = {d.dimension: [] for d in dims}
+    for _ in range(reps):
+        idx = rng.permutation(len(both))
+        pb, pc = both.iloc[idx[: len(b)]], both.iloc[idx[len(b):]]
+        tot = (pc[metric].sum() - pb[metric].sum()) if fn is _breakdown_sum else (pc[metric].mean() - pb[metric].mean())
+        for d in dims:
+            nulls[d.dimension].append(fn(pb, pc, d.dimension, metric, float(tot)).unevenness)
+    for d in dims:
+        v = np.asarray(nulls[d.dimension])
+        d.noise_unevenness = float(v.mean())
+        d.signal = float((d.unevenness - v.mean()) / max(v.std(ddof=1), 0.02))
+
+
 def _f(v: float) -> str:
     return f"{v:,.0f}" if abs(v) >= 10_000 else f"{v:.4g}"
 
@@ -189,6 +218,8 @@ def explain_change(
     else:
         vb, vc = float(b[metric].mean()), float(c[metric].mean())
     total = vc - vb
+    if abs(total) < 1e-12 * max(abs(vb), 1.0):
+        total = 0.0
     rel = total / vb if vb else None
 
     volume = average = p = None
@@ -199,7 +230,12 @@ def explain_change(
         p = float(stats.ttest_ind(c[metric], b[metric], equal_var=False).pvalue)
 
     fn = _breakdown_sum if agg == "sum" else _breakdown_mean
-    dims = sorted((fn(b, c, d, metric, total) for d in dimensions), key=lambda x: -x.unevenness)
+    dims = [fn(b, c, d, metric, total) for d in dimensions]
+    _permutation_null(b, c, dims, metric, fn)
+    dims.sort(key=lambda x: -(x.signal if x.signal is not None else x.unevenness))
+    if all((d.signal or 0) < 2 for d in dims):
+        warns.append("No dimension stands out from chance: the change is spread across segments about as evenly as "
+                     "random noise would leave it.")
 
     if abs(total) < 1e-12 * max(abs(vb), 1.0):
         warns.append("The metric did not change, so there is nothing to attribute; segment movements cancel out.")

@@ -76,3 +76,44 @@ def test_logit_reports_odds_ratios_and_flags_collinearity():
     single = regression_analysis(pd.DataFrame({"y": y, "x": x}), "y", ["x"])
     [c] = single.coefficients
     assert c.or_ci[0] < np.exp(0.8) < c.or_ci[1]
+
+
+def test_logit_flags_separation_instead_of_claiming_significance():
+    rng = np.random.default_rng(16)
+    n = 400
+    x = rng.normal(size=n)
+    flag = (x > 0.8).astype(int)  # perfectly separates the outcome
+    y = flag.copy()
+    r = regression_analysis(pd.DataFrame({"y": y, "x2": rng.normal(size=n), "flag": flag}), "y", ["x2", "flag"])
+    co = {c.term: c for c in r.coefficients}
+    assert co["flag"].unstable and co["flag"].ci_low is None and co["flag"].p_value == 1.0
+    assert "flag" not in r.interpretation.split("significant at")[-1].split("Categories")[0]
+    assert any("separated" in w for w in r.warnings)
+
+
+def test_regression_messy_predictors():
+    rng = np.random.default_rng(17)
+    n = 500
+    df = pd.DataFrame({
+        "y": rng.normal(size=n), "as_text": rng.normal(size=n).astype(str), "on": False,
+        "flag01": rng.integers(0, 2, n), "cat": rng.choice(["a", "b"], n),
+    })
+    df.loc[:2, "cat"] = "tiny"
+    r = regression_analysis(df, "y", ["as_text", "on", "flag01", "cat"])
+    terms = {c.term for c in r.coefficients}
+    assert {"as_text", "flag01", "cat=b"} <= terms or {"as_text", "flag01", "cat=a"} <= terms
+    assert ("on", "constant") in r.dropped and any("(other)" in w for w in r.warnings)
+    with pytest.raises(ValueError, match="No usable predictors"):
+        regression_analysis(df, "y", ["on"])
+
+
+def test_explain_change_ranks_signal_above_many_noisy_segments():
+    rng = np.random.default_rng(18)
+    n = 20_000
+    df = pd.DataFrame({
+        "p": rng.choice(["b", "a"], n), "region": rng.choice(list("ABCDE"), n),
+        "store": rng.choice([f"s{i}" for i in range(45)], n),
+    })
+    df["y"] = rng.normal(100, 10, n) * np.where((df.p == "a") & (df.region == "E"), 1.5, 1.0)
+    r = explain_change(df, "y", "p", "b", "a", ["store", "region"])
+    assert r.dimensions[0].dimension == "region" and r.dimensions[0].signal > r.dimensions[1].signal

@@ -156,3 +156,19 @@ def test_dunn_matches_reference_values():
     se = np.sqrt(n * (n + 1) / 12 * (1 / 4 + 1 / 4))
     assert p[("x", "y")] == pytest.approx(2 * stats.norm.sf(4 / se))
     assert p[("x", "z")] == pytest.approx(2 * stats.norm.sf(8 / se))
+
+
+def test_huge_heavy_tailed_groups_are_not_forced_into_a_t_test():
+    rng = np.random.default_rng(19)
+    n = 6000
+    df = pd.DataFrame({"g": ["a"] * n + ["b"] * n, "v": np.r_[rng.pareto(1.2, n), rng.pareto(1.2, n) * 1.3]})
+    assert compare_groups(df, "v", "g").test == "Mann-Whitney U"
+
+
+def test_binary_values_with_rank_test_get_a_proportion_ci():
+    rng = np.random.default_rng(20)
+    df = pd.DataFrame({"g": ["a"] * 25 + ["b"] * 25,
+                       "v": np.r_[rng.random(25) < 0.6, rng.random(25) < 0.1].astype(float)})
+    r = compare_groups(df, "v", "g")
+    if r.test == "Mann-Whitney U":
+        assert "mean difference" in r.ci_label and r.ci[0] < r.ci[1]

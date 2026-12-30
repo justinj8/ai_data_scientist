@@ -119,7 +119,9 @@ def ab_test(
     ``covariate_col``: a pre-experiment covariate for CUPED variance reduction (it must not be affected by the
     treatment). ``expected_split``: the planned share of traffic per variant, for the sample-ratio check."""
     cols = [variant_col, metric_col] + ([covariate_col] if covariate_col else [])
+    assigned = df[variant_col].dropna().astype(str)  # every assigned row counts for the sample-ratio check
     data = df[cols].dropna().copy()
+    dropped_rows = int(len(assigned) - len(data))
     data[variant_col] = data[variant_col].astype(str)
     levels = sorted(data[variant_col].unique())
     if not MIN_VARIANTS <= len(levels) <= MAX_VARIANTS:
@@ -130,6 +132,9 @@ def ab_test(
     binary = kind_binary = _is_binary(data[metric_col])
     y = data[metric_col].astype(float)
     notes: list[str] = []
+    if dropped_rows:
+        what = f"{metric_col} or {covariate_col}" if covariate_col else metric_col
+        notes.append(f"{dropped_rows:,} assigned rows have no {what} and are left out of the lift.")
     variance_reduction = None
     if covariate_col:
         x = pd.to_numeric(data[covariate_col], errors="coerce").astype(float)
@@ -196,7 +201,7 @@ def ab_test(
         notes.append("p-values are Holm-adjusted for comparing several variants with the control.")
 
     split = _normalize_split(levels, expected_split)
-    observed = np.array([len(groups[lv]) for lv in levels])
+    observed = np.array([int((assigned == lv).sum()) for lv in levels])
     expected = np.array([split[lv] for lv in levels]) * observed.sum()
     srm_p = float(stats.chisquare(observed, expected).pvalue)
     srm = srm_p < SRM_ALPHA

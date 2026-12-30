@@ -278,6 +278,8 @@ def fit_best(
     if time_col is not None:
         if time_col not in data.columns:
             raise ValueError(f"time_col '{time_col}' not found.")
+        if pd.api.types.is_numeric_dtype(data[time_col]) or pd.api.types.is_bool_dtype(data[time_col]):
+            raise ValueError(f"time_col '{time_col}' must be a date or timestamp column, not a number.")
         when = pd.to_datetime(data[time_col], errors="coerce")
         if when.notna().sum() < 0.9 * len(data):
             raise ValueError(f"time_col '{time_col}' must be a date or timestamp column.")
