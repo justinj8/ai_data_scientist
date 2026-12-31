@@ -27,7 +27,10 @@ vi.mock("./shell/views", async (importOriginal) => {
   const real = await importOriginal<typeof import("./shell/views")>();
   return {
     ...real,
-    DEFAULT_VIEWS: { briefing: () => <p>Briefing content</p>, ask: () => <p>Ask content</p>, board: () => <p>Board content</p> },
+    // Every view needs a stub: the shell preloads each one shortly after it mounts.
+    DEFAULT_VIEWS: Object.fromEntries(
+      real.VIEW_ORDER.map((v) => [v, () => <p>{real.VIEW_LABEL[v]} content</p>]),
+    ) as unknown as typeof real.DEFAULT_VIEWS,
   };
 });
 
