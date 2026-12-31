@@ -81,6 +81,8 @@ export type CommandContext = {
     regenerate: () => void;
     exportNotebook: () => void;
     exportReport: () => void;
+    /** Optional so callers built before the HTML report still type-check. */
+    exportReportHtml?: () => void;
     toggleTheme: () => void;
     openSettings: () => void;
     switchWorkspace: (wid: string) => void;
@@ -114,6 +116,9 @@ export function buildCommands(ctx: CommandContext): Command[] {
     action("regenerate", "Regenerate briefing", a.regenerate, ["refresh", "rebuild", "findings"]),
     action("export-notebook", "Export notebook", a.exportNotebook, ["download", "ipynb", "jupyter"]),
     action("export-report", "Export report", a.exportReport, ["download", "markdown", "md"]),
+    ...(a.exportReportHtml
+      ? [action("export-report-html", "Export report (HTML)", a.exportReportHtml, ["download", "html", "charts", "web page"])]
+      : []),
     action("toggle-theme", "Toggle appearance", a.toggleTheme, ["dark mode", "light mode", "theme"]),
     action("settings", "Open settings", a.openSettings, ["models", "keys", "providers", "preferences"]),
     ...(a.showShortcuts ? [action("shortcuts", "Keyboard shortcuts", a.showShortcuts, ["keys", "hotkeys", "help"])] : []),

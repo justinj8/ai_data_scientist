@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import threading
 from contextlib import closing
 from pathlib import Path
 
@@ -229,3 +230,63 @@ def test_combined_source_uses_the_files_row_limits(tmp_path):
     assert len(src.query('SELECT * FROM "r"', limit=1000)) == 30
     src.close()
     files.close()
+
+
+class GatedSource(CountingSource):
+    """Pulls of ``orders`` wait at a gate until the test opens it."""
+
+    def __init__(self, path: Path, settings) -> None:
+        super().__init__(path, settings)
+        self.entered = threading.Event()
+        self.gate = threading.Event()
+
+    def query(self, sql: str, limit: int | None = None):
+        if "orders" in sql:
+            self.entered.set()
+            assert self.gate.wait(10), "the gate was never opened"
+        return super().query(sql, limit)
+
+
+@pytest.fixture
+def gated_src(db_path, settings):
+    src = GatedSource(db_path, settings)
+    yield src
+    src.gate.set()
+    src.close()
+
+
+CUSTOMERS_RAW = Input(ref=TableRef(source="db", table="customers"))
+
+
+def test_a_slow_pull_holds_up_only_its_own_input(files, gated_src, store):
+    m = SnapshotManager(files, store, "W")
+    results: list = []
+    slow = [threading.Thread(target=lambda: results.append(m.ensure("db", gated_src, ORDERS_RAW, preview=True)))
+            for _ in range(2)]  # two asks for the same input
+    for t in slow:
+        t.start()
+    assert gated_src.entered.wait(5)
+    other = threading.Thread(target=lambda: results.append(m.ensure("db", gated_src, CUSTOMERS_RAW, preview=True)))
+    other.start()
+    other.join(5)
+    assert not other.is_alive(), "a pull of another table waited for the slow one"
+    assert m.info(snapshot_key("db", CUSTOMERS_RAW)) is not None
+    gated_src.gate.set()
+    for t in slow:
+        t.join(10)
+    assert len(results) == 3 and gated_src.calls == 2  # orders was pulled once for both asks, customers once
+
+
+def test_pinned_previews_are_not_evicted(files, sqlite_src, store):
+    m = SnapshotManager(files, store, "W")
+    first = m.ensure("db", sqlite_src, ORDERS_RAW, preview=True).key
+    with m.pinned([first]):
+        for month in range(1, PREVIEW_CACHE + 2):
+            inp = Input(ref=TableRef(source="db", table="orders"),
+                        filter=[Condition(column="order_date", op=">=", value=f"2024-{month:02d}-01")])
+            m.ensure("db", sqlite_src, inp, preview=True)
+        assert first in _temp_tables(files) and m.info(first) is not None
+    later = Input(ref=TableRef(source="db", table="orders"),
+                  filter=[Condition(column="order_date", op=">=", value="2025-01-01")])
+    m.ensure("db", sqlite_src, later, preview=True)  # unpinned now: the oldest copies go
+    assert first not in _temp_tables(files) and len(_temp_tables(files)) == PREVIEW_CACHE

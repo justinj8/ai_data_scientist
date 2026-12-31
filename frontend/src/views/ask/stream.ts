@@ -1,9 +1,33 @@
 import { api } from "../../api/client";
+import { StreamIdleError, WorkspaceBusyError } from "../../api/sse";
 import type { AgentEvent } from "../../api/types";
 import type { WorkspaceStore } from "../../state/workspaces";
 import { newTurnKey } from "./reducer";
 
 const known = (store: WorkspaceStore, wid: string) => wid in store.getState().workspaces;
+
+/** After a stream drops: how often to look for the saved answer, and for how long while the server still works. */
+export const RECOVER_POLL_MS = 2_000;
+export const RECOVER_FOR_MS = 180_000;
+/** A 409 (still answering, usually a question whose stream dropped) waits this long for it before giving up. */
+export const BUSY_WAIT_MS = 60_000;
+
+const CLOSED = "The connection closed before the answer finished. Try again.";
+const LOST = "The connection was lost before the answer finished. Try again.";
+
+/** Resolves after `ms`, or at once when `signal` aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const t = setTimeout(done, ms);
+    function done() {
+      clearTimeout(t);
+      signal.removeEventListener("abort", done);
+      resolve();
+    }
+    signal.addEventListener("abort", done);
+  });
+}
 
 const loading = new WeakMap<WorkspaceStore, Map<string, Promise<boolean>>>();
 
@@ -57,15 +81,71 @@ export async function runAsk(store: WorkspaceStore, wid: string, question: strin
     settle();
   });
 
+  const running = () => alive() && store.getWorkspace(wid).thread.turns.find((t) => t.key === turn)?.status === "running";
+
+  /**
+   * Polls the saved questions until this turn's answer is there (then shows it), or the server is no longer
+   * answering, or `forMs` passes. True when the answer was recovered. Errors while polling (still offline) just
+   * mean another try. Every saved record also fixes earlier turns whose stream dropped.
+   */
+  const recover = async (forMs: number): Promise<boolean> => {
+    // Before the server's first event (its id for the question) it may never have started: look once, don't wait.
+    const live = store.getWorkspace(wid).thread.turns.find((t) => t.key === turn);
+    const until = live && live.id !== live.key ? Date.now() + forMs : 0;
+    for (;;) {
+      if (controller.signal.aborted || !alive()) return false;
+      try {
+        const { questions, busy } = await api.getQuestions(wid);
+        if (controller.signal.aborted || !alive()) return false;
+        store.dispatch(wid, { type: "recover", questions, turn });
+        if (!running()) return true;
+        if (!busy) return false;
+      } catch {
+        /* still unreachable: try again */
+      }
+      if (Date.now() >= until) return false;
+      await pause(RECOVER_POLL_MS, controller.signal);
+    }
+  };
+
+  /** Waits out a 409 (see `recover`), then asks once more. */
+  const ask = async (): Promise<void> => {
+    try {
+      await api.streamAsk(wid, text, model, controller.signal, send);
+    } catch (e) {
+      if (!(e instanceof WorkspaceBusyError)) throw e;
+      const until = Date.now() + BUSY_WAIT_MS;
+      for (;;) {
+        await pause(RECOVER_POLL_MS, controller.signal);
+        if (controller.signal.aborted || !alive()) return;
+        const r = await api.getQuestions(wid).catch(() => null);
+        if (r) store.dispatch(wid, { type: "recover", questions: r.questions });
+        if (r && !r.busy) break;
+        if (Date.now() >= until) throw e;
+      }
+      await api.streamAsk(wid, text, model, controller.signal, send);
+    }
+  };
+
   try {
-    await api.streamAsk(wid, text, model, controller.signal, send);
-    send({ type: "error", message: "The connection closed before the answer finished. Try again.", user_action: "retry" });
+    await ask();
+    // Ended without "done" or "error": the answer may still be finishing, or saved, on the server.
+    if (running() && !(await recover(RECOVER_FOR_MS))) send({ type: "error", message: CLOSED, user_action: "retry" });
   } catch (e) {
-    send({
-      type: "error",
-      message: e instanceof Error ? `Couldn't reach the backend: ${e.message}` : "Couldn't reach the backend.",
-      user_action: "retry",
-    });
+    if (e instanceof WorkspaceBusyError) {
+      send({ type: "error", message: e.message, user_action: "retry" });
+    } else if (controller.signal.aborted) {
+      /* Stop: already marked stopped */
+    } else if (await recover(RECOVER_FOR_MS)) {
+      /* the saved answer is shown */
+    } else {
+      const reason = e instanceof StreamIdleError ? LOST : null;
+      send({
+        type: "error",
+        message: reason ?? (e instanceof Error ? `Couldn't reach the backend: ${e.message}` : "Couldn't reach the backend."),
+        user_action: "retry",
+      });
+    }
   } finally {
     settle();
     if (alive() && !store.getWorkspace(wid).hydrated) void loadHistory(store, wid);

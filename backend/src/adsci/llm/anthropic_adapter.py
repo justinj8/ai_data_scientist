@@ -135,9 +135,15 @@ def _map_error(e: Exception) -> ProviderError:
         return RateLimitError(f"Anthropic rate limit reached: {msg}", PROVIDER)
     if isinstance(e, anthropic.NotFoundError):
         return ProviderError(f"Model not found on Anthropic: {msg}", PROVIDER, user_action="switch_model")
-    if isinstance(e, anthropic.APIStatusError) and e.status_code == 529:
+    # An error event mid-stream arrives on a 200 response, so its type is only in the body.
+    body = getattr(e, "body", None)
+    err = body.get("error") if isinstance(body, dict) else None
+    err_type = err.get("type") if isinstance(err, dict) else None
+    if (isinstance(e, anthropic.APIStatusError) and e.status_code == 529) or err_type == "overloaded_error":
         return ProviderUnavailable(f"Anthropic is overloaded right now: {msg}", PROVIDER)
-    if isinstance(e, anthropic.InternalServerError | anthropic.APIConnectionError):
+    if isinstance(e, anthropic.InternalServerError | anthropic.APIConnectionError) or err_type == "api_error" or (
+        isinstance(e, anthropic.APIStatusError) and e.status_code >= 500
+    ):
         return ProviderUnavailable(f"Anthropic is unavailable: {msg}", PROVIDER)
     if isinstance(e, anthropic.APIStatusError):
         return ProviderError(f"Anthropic API error ({e.status_code}): {msg}", PROVIDER)

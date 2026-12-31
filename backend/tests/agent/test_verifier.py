@@ -1,7 +1,7 @@
 import pytest
 
 from adsci.agent.orchestrator import Orchestrator
-from adsci.agent.verifier import Verifier, extract_numbers, ground
+from adsci.agent.verifier import CLIP_MARKER, Verifier, clip, evidence_prompt, extract_numbers, ground
 from adsci.llm.fake import FakeAdapter
 from adsci.llm.types import ModelInfo
 from adsci.tools.base import ToolOutput, default_registry
@@ -84,16 +84,18 @@ async def test_orchestrator_revises_ungrounded_answer(settings, session):
     assert v.status == "verified" and session.questions[-1].verification.status == "verified"
 
 
-async def test_failed_revision_keeps_the_first_answer(settings, session):
+async def test_failed_revision_keeps_the_first_answer(settings, session, monkeypatch):
     """A provider error during revision must not discard the answer the user already saw."""
+    from adsci.agent import orchestrator
     from adsci.llm.base import ProviderUnavailable
 
+    monkeypatch.setattr(orchestrator, "RETRY_DELAYS", (0.0, 0.0))
     orch = Orchestrator(default_registry(), Verifier(settings), settings)
     q = {"source": "files", "query": "select count(*) as n from orders", "purpose": "count"}
     fake = FakeAdapter([
         [text("Plan: count"), call("c1", "run_sql", q), end("tool_use")],
         [text("There are 99,999 orders."), end()],
-        ProviderUnavailable("Anthropic is overloaded right now", provider="anthropic"),
+        *[ProviderUnavailable("Anthropic is overloaded right now", provider="anthropic")] * 3,  # 1 + 2 retries
     ], json_responses=[{"issues": []}])
     events = [e async for e in orch.run(session, "How many orders?", fake, MODEL)]
     assert "error" not in [e.type for e in events]
@@ -103,3 +105,38 @@ async def test_failed_revision_keeps_the_first_answer(settings, session):
     # History is rolled back to before the revision request, so it stays valid for the next question.
     assert session.history[-1].role == "assistant" and session.history[-1].text == "There are 99,999 orders."
     assert session.questions[-1].answer == "There are 99,999 orders."
+
+
+def test_clip_keeps_head_and_tail():
+    t = "HEAD" + "x" * 5000 + "TAIL"
+    c = clip(t, 900)
+    assert c.startswith("HEAD") and c.endswith("TAIL") and CLIP_MARKER in c and len(c) <= 900
+    assert clip("short", 900) == "short"
+
+
+def test_evidence_prompt_gives_every_result_a_share():
+    summaries = ["A" * 20_000, "late result: total 4242"]
+    p = evidence_prompt(summaries, budget=12_000)
+    assert "[tool result 2]\nlate result: total 4242" in p  # a huge first result no longer hides the rest
+    assert len(p) < 12_000 + 200
+    many = evidence_prompt([f"r{i} " + "y" * 3000 + f" end{i}" for i in range(40)], budget=12_000)
+    assert all(f"end{i}" in many for i in range(40))  # each keeps at least MIN_RESULT_CHARS, tail included
+
+
+async def test_critic_sees_clipped_results_and_is_told_so(settings):
+    outs = [ToolOutput(summary="A" * 20_000), ToolOutput(summary="churn_rate 0.2")]
+    fake = FakeAdapter([], json_responses=[{"issues": []}])
+    await Verifier(settings).verify("q", "Churn is 20%.", outs, fake, MODEL)
+    assert "churn_rate 0.2" in fake.calls[-1]["prompt"] and CLIP_MARKER in fake.calls[-1]["prompt"]
+    assert "clipped" in fake.calls[-1]["system"]
+
+
+async def test_prior_evidence_grounds_numbers_but_is_not_shown_to_the_critic(settings):
+    outs = [ToolOutput(summary="rows 12")]
+    fake = FakeAdapter([], json_responses=[{"issues": []}, {"issues": []}])
+    v = Verifier(settings)
+    without = await v.verify("q", "Revenue was $4.66M.", outs, fake, MODEL)
+    assert without.ungrounded == ["$4.66M"]
+    with_prior = await v.verify("q", "Revenue was $4.66M.", outs, fake, MODEL,
+                                prior_evidence=["total revenue 4658795.4"])
+    assert with_prior.status == "verified" and "4658795.4" not in fake.calls[-1]["prompt"]

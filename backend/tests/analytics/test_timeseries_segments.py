@@ -101,3 +101,28 @@ def test_anomalies_with_a_duplicate_timestamp_keep_the_series_frequency():
     df = pd.DataFrame({"t": dates, "revenue": rng.normal(100, 5, 61)})
     r = detect_anomalies(df, date_col="t", value_col="revenue")
     assert r.n_checked == 60  # monthly, not ~1,800 zero-filled days
+
+
+def test_segment_skips_unusable_columns_with_a_note():
+    rng = np.random.default_rng(10)
+    df = pd.DataFrame({
+        "a": np.r_[rng.normal(0, 1, 300), rng.normal(6, 1, 300)], "b": rng.normal(size=600),
+        "name": ["x"] * 600, "empty": np.nan, "const": 1.0,
+    })
+    r = segment(df, ["a", "b", "name", "empty", "const"])
+    assert r.features == ["a", "b"] and r.k == 2
+    assert dict(r.dropped_features) == {"name": "not numeric; encode it or segment within each of its values",
+                                        "empty": "all values missing", "const": "constant"}
+    with pytest.raises(ValueError, match="No usable numeric features"):
+        segment(df, ["name", "empty"])
+
+
+def test_segment_large_table_chooses_k_on_a_sample():
+    rng = np.random.default_rng(11)
+    n = 60_000
+    centers = np.repeat([[0, 0], [8, 0], [4, 8]], n // 3, axis=0)
+    pts = centers + rng.normal(size=(n, 2))
+    df = pd.DataFrame({"a": pts[:, 0], "b": pts[:, 1]})
+    r = segment(df, ["a", "b"])
+    assert r.k == 3 and sum(p.size for p in r.profiles) == n and len(r.labels) == n
+    assert any("random sample" in w for w in r.warnings)

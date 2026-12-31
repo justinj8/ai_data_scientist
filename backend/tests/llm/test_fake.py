@@ -46,7 +46,7 @@ async def test_fake_adapter_raises_scripted_error():
     fake = FakeAdapter([RateLimitError("slow down", provider="fake")])
     with pytest.raises(RateLimitError) as e:
         [e async for e in fake.stream(model="m", system="s", messages=[], tools=[])]
-    assert e.value.user_action == "switch_model" and e.value.retryable
+    assert e.value.user_action == "switch_model" and not e.value.retryable
 
 
 async def test_fake_list_models_and_json():

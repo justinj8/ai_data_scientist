@@ -112,8 +112,25 @@ def test_fingerprint_without_datasets_is_unchanged(settings):
     mgr = SessionManager(settings)
     s = mgr.create("Plain")
     s.files.add_file(SAMPLE_OUT / "customers.csv")
-    # a workspace without combined datasets keeps the fingerprint it had before, so its briefing isn't rebuilt
+    s.files.execute("UPDATE _adsci_tables SET loaded_at = NULL")  # stored before uploads were stamped
+    # a workspace without combined datasets or stamps keeps the fingerprint it had before, so its briefing isn't
+    # rebuilt
     assert runner_mod.fingerprint(s) == hashlib.sha256(json.dumps(sorted(runner_mod.list_tables(s), key=str)).encode()).hexdigest()
+    mgr.close_all()
+
+
+def test_fingerprint_changes_on_a_same_row_count_reupload(settings, tmp_path):
+    from adsci.app.sessions import SessionManager
+
+    mgr = SessionManager(settings)
+    s = mgr.create("Plain")
+    (tmp_path / "t.csv").write_text("a\n1\n")
+    s.files.add_file(tmp_path / "t.csv")
+    fp = runner_mod.fingerprint(s)
+    assert runner_mod.fingerprint(s) == fp
+    (tmp_path / "t.csv").write_text("a\n2\n")
+    s.files.add_file(tmp_path / "t.csv")
+    assert runner_mod.list_tables(s) == [("files", "t", 1)] and runner_mod.fingerprint(s) != fp
     mgr.close_all()
 
 

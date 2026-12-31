@@ -35,13 +35,70 @@ export class SSEParser {
   }
 }
 
-/** POST a question and stream the agent's events until the response ends. */
+/** The server sends a ping every 15s, so this long without a byte means the connection is gone. */
+export const STREAM_IDLE_MS = 45_000;
+
+/** The stream went silent for `STREAM_IDLE_MS`: it was closed here, and the answer may still be saved. */
+export class StreamIdleError extends Error {
+  constructor() {
+    super("The connection went quiet.");
+    this.name = "StreamIdleError";
+  }
+}
+
+/** 409: the workspace is still answering another question (often one whose stream just dropped). */
+export class WorkspaceBusyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkspaceBusyError";
+  }
+}
+
+/**
+ * POST a question and stream the agent's events until the response ends. Throws `WorkspaceBusyError` on 409,
+ * and `StreamIdleError` when nothing arrives for `idleMs` (the request is aborted then).
+ */
 export async function streamAsk(
   workspaceId: string,
   question: string,
   model: string | null | undefined,
   signal: AbortSignal | undefined,
   onEvent: (e: AgentEvent) => void,
+  idleMs: number = STREAM_IDLE_MS,
+): Promise<void> {
+  // Our own controller, so the idle watchdog can end the request without it looking like the user's Stop.
+  const local = new AbortController();
+  const forward = () => local.abort(signal?.reason);
+  if (signal?.aborted) forward();
+  signal?.addEventListener("abort", forward);
+  let idle = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      idle = true;
+      local.abort();
+    }, idleMs);
+  };
+  try {
+    arm();
+    await readStream(workspaceId, question, model, local.signal, onEvent, arm);
+  } catch (e) {
+    if (idle && !signal?.aborted) throw new StreamIdleError();
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", forward);
+  }
+}
+
+async function readStream(
+  workspaceId: string,
+  question: string,
+  model: string | null | undefined,
+  signal: AbortSignal,
+  onEvent: (e: AgentEvent) => void,
+  alive: () => void,
 ): Promise<void> {
   // The hosted demo asks with the visitor's own key, sent per request.
   const own = getModelKey();
@@ -63,14 +120,17 @@ export async function streamAsk(
     } catch {
       /* keep the generic message */
     }
+    if (res.status === 409) throw new WorkspaceBusyError(message);
     onEvent({ type: "error", message, user_action: "retry" });
     return;
   }
+  alive();
   const parser = new SSEParser(onEvent);
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
+    alive();
     parser.push(value);
   }
 }

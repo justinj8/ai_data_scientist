@@ -115,7 +115,7 @@ export function Welcome({ wid }: { wid: string }) {
         )}
         {skipped.length > 0 && (
           <p role="alert" className="t-callout mt-4 text-orange">
-            Apollo reads CSV and Excel (.xlsx) files, so it skipped {skipped.join(", ")}.
+            Apollo reads CSV, TSV, text and Excel (.xlsx, .xlsm) files, so it skipped {skipped.join(", ")}.
           </p>
         )}
         {data.warnings.length > 0 && (

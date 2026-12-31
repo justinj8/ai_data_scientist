@@ -18,6 +18,15 @@ _EXPORTS: dict[str, str] = {
     "VariantResult": "experiments",
     "WhatIfResult": "scenarios",
     "ab_test": "experiments",
+    "bootstrap_ci": "resampling",
+    "plan_experiment": "resampling",
+    "concentration": "customers",
+    "rfm_analysis": "customers",
+    "detect_changepoints": "changepoints",
+    "funnel": "funnel",
+    "survival_analysis": "survival",
+    "explain_change": "drivers",
+    "regression_analysis": "regression",
     "association_test": "stats",
     "cohort_retention": "cohorts",
     "compare_groups": "stats",
@@ -30,12 +39,21 @@ _EXPORTS: dict[str, str] = {
 }
 
 __all__ = [
+    "bootstrap_ci",
+    "plan_experiment",
+    "concentration",
+    "rfm_analysis",
+    "detect_changepoints",
+    "funnel",
+    "survival_analysis",
     "ABTestResult",
     "CohortResult",
     "VariantResult",
     "WhatIfResult",
     "ab_test",
     "association_test",
+    "explain_change",
+    "regression_analysis",
     "cohort_retention",
     "compare_groups",
     "detect_anomalies",
@@ -49,14 +67,21 @@ assert sorted(__all__) == sorted(_EXPORTS)
 
 if TYPE_CHECKING:
     from adsci.analytics.anomalies import detect_anomalies
+    from adsci.analytics.changepoints import detect_changepoints
     from adsci.analytics.cohorts import CohortResult, cohort_retention
+    from adsci.analytics.customers import concentration, rfm_analysis
+    from adsci.analytics.drivers import explain_change
     from adsci.analytics.experiments import ABTestResult, VariantResult, ab_test
     from adsci.analytics.forecasting import forecast_series
+    from adsci.analytics.funnel import funnel
     from adsci.analytics.modeling import train_and_evaluate
     from adsci.analytics.profile import profile_frame
+    from adsci.analytics.regression import regression_analysis
+    from adsci.analytics.resampling import bootstrap_ci, plan_experiment
     from adsci.analytics.scenarios import WhatIfResult, what_if
     from adsci.analytics.segmentation import segment
     from adsci.analytics.stats import association_test, compare_groups
+    from adsci.analytics.survival import survival_analysis
 
 
 def __getattr__(name: str) -> Any:

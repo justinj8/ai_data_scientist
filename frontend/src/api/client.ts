@@ -99,6 +99,15 @@ const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 
 const w = (wid: string) => `/api/workspaces/${wid}`;
 
+/** What each export kind downloads: the notebook (live, or portable with its results embedded) or the report. */
+const EXPORT_PATH = {
+  notebook: "notebook",
+  "notebook-portable": "notebook?portable=true",
+  report: "report",
+  "report-html": "report.html",
+} as const;
+export type ExportKind = keyof typeof EXPORT_PATH;
+
 export const api = {
   // config and public mode
   getConfig: () => request<{ public: boolean; demo_db?: boolean }>("/api/config"),
@@ -181,7 +190,8 @@ export const api = {
   regenerateBriefing: (wid: string) => request<void>(`${w(wid)}/briefing/regenerate`, { method: "POST" }),
 
   // questions and board
-  getQuestions: (wid: string) => request<{ questions: QuestionRecord[] }>(`${w(wid)}/questions`),
+  /** `busy`: the workspace is still answering a question (a stream may have dropped while it ran). */
+  getQuestions: (wid: string) => request<{ questions: QuestionRecord[]; busy?: boolean }>(`${w(wid)}/questions`),
   dashboard: (wid: string, query: DashboardQuery) =>
     request<Dashboard>(`${w(wid)}/dashboard`, { method: "POST", ...json(query) }),
   getInsights: (wid: string) => request<{ insights: Insight[] }>(`${w(wid)}/insights`),
@@ -194,7 +204,7 @@ export const api = {
     request<void>(`${w(wid)}/insights/order`, { method: "PUT", ...json({ ids }) }),
 
   // exports
-  exportUrl: (wid: string, kind: "notebook" | "report") => `${w(wid)}/export/${kind}`,
+  exportUrl: (wid: string, kind: ExportKind) => `${w(wid)}/export/${EXPORT_PATH[kind]}`,
 
   // preferences
   getPreferences: () => request<Preferences>("/api/preferences"),

@@ -1,9 +1,12 @@
 """Assumption-aware hypothesis tests that always report effect sizes.
 
 Test selection:
-- Two groups: Shapiro-Wilk per group (skipped for n > 5000, where the CLT applies) and Levene's test choose
-  between Student's t, Welch's t and Mann-Whitney U.
-- Three or more groups: one-way ANOVA, Welch ANOVA or Kruskal-Wallis, plus Holm-corrected pairwise tests.
+- Two groups: a test of means is used when each group is roughly normal (Shapiro-Wilk, skipped for n > 5000) or
+  large enough for the CLT by Cochran's rule (n > 25 * skewness^2, and n >= 30). Student's t when Levene finds equal
+  variances, Welch's t otherwise. Otherwise Mann-Whitney U, reported with the Hodges-Lehmann shift and its CI so the
+  interval matches the test. When both kinds of test are valid but disagree, a warning says so.
+- Three or more groups: one-way ANOVA or Welch ANOVA with Holm-corrected pairwise Welch tests, or Kruskal-Wallis
+  with Dunn's post-hoc test (Holm-corrected).
 - Two categorical variables: chi-square test of independence (Fisher's exact for sparse 2x2 tables).
 - Two numeric variables: Pearson (both roughly normal) or Spearman correlation, with a Fisher-z CI.
 """
@@ -21,6 +24,8 @@ from statsmodels.stats.oneway import anova_oneway
 SHAPIRO_MAX_N = 5000
 MAX_GROUPS = 50
 SMALL_N = 20
+CLT_MIN_N = 30
+HL_MAX_N = 3000  # per group: Hodges-Lehmann uses all n*m pairwise differences, so larger groups are subsampled
 
 
 class AssumptionCheck(BaseModel):
@@ -42,6 +47,7 @@ class PairwiseResult(BaseModel):
     p_value: float
     p_adjusted: float
     mean_diff: float
+    method: str = "Welch t-test"
 
 
 class StatTestResult(BaseModel):
@@ -97,11 +103,62 @@ def _normality(x: np.ndarray, label: str) -> AssumptionCheck:
     if len(x) < 3:
         return AssumptionCheck(name="normality", passed=False, detail=f"{label}: too few values to check")
     if len(x) > SHAPIRO_MAX_N:
+        ok = _clt_ok(x)
         return AssumptionCheck(
-            name="normality", passed=True, detail=f"{label}: n={len(x)} > {SHAPIRO_MAX_N}; the mean is ~normal (CLT)"
+            name="normality", passed=ok,
+            detail=f"{label}: n={len(x)} > {SHAPIRO_MAX_N}; " + (
+                "the mean is ~normal (CLT)" if ok else "too heavy-tailed for the CLT at this size (Cochran's rule)"),
         )
     p = stats.shapiro(x).pvalue
     return AssumptionCheck(name="normality", passed=p >= 0.05, detail=f"{label}: Shapiro-Wilk {_fmt_p(p)}")
+
+
+def _clt_ok(x: np.ndarray) -> bool:
+    """Cochran's rule of thumb: the sample mean is close enough to normal when n > 25 * skewness^2 (and n >= 30)."""
+    if len(x) < CLT_MIN_N:
+        return False
+    g1 = float(stats.skew(x)) if np.ptp(x) > 0 else 0.0
+    return len(x) > 25 * g1**2
+
+
+def hodges_lehmann(a: np.ndarray, b: np.ndarray, level: float = 0.95, seed: int = 0) -> tuple[float, float, float]:
+    """Hodges-Lehmann estimate of the location shift (a - b): the median of all pairwise differences, with the
+    distribution-free CI that inverts the Mann-Whitney test (normal approximation for the critical rank)."""
+    rng = np.random.default_rng(seed)
+    if len(a) > HL_MAX_N:
+        a = rng.choice(a, HL_MAX_N, replace=False)
+    if len(b) > HL_MAX_N:
+        b = rng.choice(b, HL_MAX_N, replace=False)
+    n, m = len(a), len(b)
+    d = np.sort(np.subtract.outer(a, b).ravel())
+    est = float(np.median(d))
+    z = stats.norm.ppf(0.5 + level / 2)
+    # The C-th order statistic counting from 1 (Hollander & Wolfe), so index C - 1 from 0.
+    k = int(round(n * m / 2 - z * np.sqrt(n * m * (n + m + 1) / 12))) - 1
+    k = min(max(k, 0), len(d) - 1)
+    return est, float(d[k]), float(d[len(d) - 1 - k])
+
+
+def dunn_test(groups: dict[str, np.ndarray]) -> list[tuple[str, str, float]]:
+    """Dunn's test: pairwise comparisons of mean ranks after Kruskal-Wallis, with the tie correction.
+    Returns (a, b, raw two-sided p) for each pair; adjust them for multiplicity."""
+    keys = list(groups)
+    all_v = np.concatenate([groups[k] for k in keys])
+    ranks = stats.rankdata(all_v)
+    n = len(all_v)
+    _, counts = np.unique(all_v, return_counts=True)
+    tie = float((counts**3 - counts).sum()) / (12 * (n - 1)) if n > 1 else 0.0
+    mean_rank, sizes, i = {}, {}, 0
+    for k in keys:
+        size = len(groups[k])
+        mean_rank[k], sizes[k] = float(ranks[i:i + size].mean()), size
+        i += size
+    out = []
+    for ka, kb in itertools.combinations(keys, 2):
+        se = np.sqrt((n * (n + 1) / 12 - tie) * (1 / sizes[ka] + 1 / sizes[kb]))
+        zab = (mean_rank[ka] - mean_rank[kb]) / se if se > 0 else 0.0
+        out.append((ka, kb, float(2 * stats.norm.sf(abs(zab)))))
+    return out
 
 
 def _summaries(groups: dict[str, np.ndarray]) -> dict[str, GroupSummary]:
@@ -138,6 +195,13 @@ def compare_groups(df: pd.DataFrame, value: str, group: str, alpha: float = 0.05
         warns.append(f"Small sample in group(s) {', '.join(small)} (n < {SMALL_N}); results are less reliable.")
     checks = [_normality(v, f"{group}={k}") for k, v in groups.items()]
     normal = all(c.passed for c in checks)
+    clt = all(_clt_ok(v) for v in groups.values())
+    if not normal and clt:
+        checks.append(AssumptionCheck(
+            name="large-sample normality of the mean", passed=True,
+            detail=f"every group meets Cochran's rule (n > 25 x skewness^2, n >= {CLT_MIN_N}), so a test of means is valid",
+        ))
+    means_ok = normal or clt
     lev_p = stats.levene(*groups.values()).pvalue
     checks.append(AssumptionCheck(name="equal variances", passed=lev_p >= 0.05, detail=f"Levene {_fmt_p(lev_p)}"))
     equal_var = lev_p >= 0.05
@@ -146,27 +210,45 @@ def compare_groups(df: pd.DataFrame, value: str, group: str, alpha: float = 0.05
 
     if len(groups) == 2:
         (ka, a), (kb, b) = groups.items()
-        if normal:
+        mw = stats.mannwhitneyu(a, b, alternative="two-sided")
+        if means_ok:
             res = stats.ttest_ind(a, b, equal_var=equal_var)
             name = "Student t-test" if equal_var else "Welch t-test"
             pooled = np.sqrt(((len(a) - 1) * a.var(ddof=1) + (len(b) - 1) * b.var(ddof=1)) / (len(a) + len(b) - 2))
             eff, eff_name = float((a.mean() - b.mean()) / pooled) if pooled > 0 else 0.0, "Cohen's d"
             stat, p = float(res.statistic), float(res.pvalue)
+            ci, ci_label = _welch_ci(a, b), f"95% CI of mean difference ({ka} - {kb})"
+            if (p < alpha) != (float(mw.pvalue) < alpha):
+                warns.append(
+                    f"The rank-based Mann-Whitney test disagrees ({_fmt_p(float(mw.pvalue))}): "
+                    "the means and the typical values tell different stories, often because of a few extreme values."
+                )
         else:
-            res = stats.mannwhitneyu(a, b, alternative="two-sided")
             name = "Mann-Whitney U"
-            eff, eff_name = float(2 * res.statistic / (len(a) * len(b)) - 1), "rank-biserial correlation"
-            stat, p = float(res.statistic), float(res.pvalue)
+            eff, eff_name = float(2 * mw.statistic / (len(a) * len(b)) - 1), "rank-biserial correlation"
+            stat, p = float(mw.statistic), float(mw.pvalue)
+            if len(np.unique(np.concatenate([a, b]))) <= 10:
+                # Heavily tied values (0/1 flags, ratings): a location shift is degenerate (often exactly 0), so
+                # give the CI of the difference in means, which for 0/1 is the difference in proportions.
+                ci, ci_label = _welch_ci(a, b), f"95% CI of mean difference ({ka} - {kb})"
+            else:
+                shift, lo, hi = hodges_lehmann(a, b)
+                ci, ci_label = (lo, hi), f"95% CI of the Hodges-Lehmann shift ({ka} - {kb}; estimate {shift:.4g})"
+                if max(len(a), len(b)) > HL_MAX_N:
+                    warns.append(f"The Hodges-Lehmann CI is estimated from a random subsample of {HL_MAX_N:,} rows "
+                                 "per group.")
         result = StatTestResult(
             test=name, statistic=stat, p_value=p, effect_size=eff, effect_size_name=eff_name,
-            effect_magnitude=_magnitude(eff_name, eff), ci=_welch_ci(a, b),
-            ci_label=f"95% CI of mean difference ({ka} - {kb})", n=n, groups=summaries, assumptions=checks,
+            effect_magnitude=_magnitude(eff_name, eff), ci=ci,
+            ci_label=ci_label, n=n, groups=summaries, assumptions=checks,
             warnings=warns,
         )
         sig = p < alpha
+        center = "mean" if means_ok else "median"
+        ca, cb = (a.mean(), b.mean()) if means_ok else (np.median(a), np.median(b))
         result.interpretation = (
-            f"The difference in {value} between {group}={ka} (mean {a.mean():.4g}) and {group}={kb} "
-            f"(mean {b.mean():.4g}) is {'statistically significant' if sig else 'not statistically significant'} "
+            f"The difference in {value} between {group}={ka} ({center} {ca:.4g}) and {group}={kb} "
+            f"({center} {cb:.4g}) is {'statistically significant' if sig else 'not statistically significant'} "
             f"({name}, {_fmt_p(p)}; {eff_name} = {eff:.3f}, {result.effect_magnitude} effect). "
             + ("" if sig else "There is no evidence of a difference at this sample size. ")
             + "This is an association in observational data, not proof of cause and effect."
@@ -175,7 +257,8 @@ def compare_groups(df: pd.DataFrame, value: str, group: str, alpha: float = 0.05
 
     values = list(groups.values())
     all_v = np.concatenate(values)
-    if normal:
+    pairs = list(itertools.combinations(groups, 2))
+    if means_ok:
         if equal_var:
             res = stats.f_oneway(*values)
             name, stat, p = "One-way ANOVA", float(res.statistic), float(res.pvalue)
@@ -185,20 +268,18 @@ def compare_groups(df: pd.DataFrame, value: str, group: str, alpha: float = 0.05
         ss_between = sum(len(v) * (v.mean() - all_v.mean()) ** 2 for v in values)
         ss_total = ((all_v - all_v.mean()) ** 2).sum()
         eff, eff_name = float(ss_between / ss_total) if ss_total else 0.0, "eta squared"
+        raw = [float(stats.ttest_ind(groups[ka], groups[kb], equal_var=False).pvalue) for ka, kb in pairs]
+        method = "Welch t-test"
     else:
         res = stats.kruskal(*values)
         name, stat, p = "Kruskal-Wallis H", float(res.statistic), float(res.pvalue)
         eff, eff_name = float(stat * (n + 1) / (n**2 - 1)), "epsilon squared"
-
-    pairs = list(itertools.combinations(groups, 2))
-    raw = []
-    for ka, kb in pairs:
-        a, b = groups[ka], groups[kb]
-        pp = stats.ttest_ind(a, b, equal_var=False).pvalue if normal else stats.mannwhitneyu(a, b).pvalue
-        raw.append(float(pp))
+        raw = [pp for _, _, pp in dunn_test(groups)]
+        method = "Dunn's test"
     adjusted = holm_adjust(raw)
     posthoc = [
-        PairwiseResult(a=ka, b=kb, p_value=pr, p_adjusted=float(pa), mean_diff=float(groups[ka].mean() - groups[kb].mean()))
+        PairwiseResult(a=ka, b=kb, p_value=pr, p_adjusted=float(pa), method=method,
+                       mean_diff=float(groups[ka].mean() - groups[kb].mean()))
         for (ka, kb), pr, pa in zip(pairs, raw, adjusted, strict=True)
     ]
     sig = p < alpha
@@ -211,7 +292,7 @@ def compare_groups(df: pd.DataFrame, value: str, group: str, alpha: float = 0.05
     result.interpretation = (
         f"{value} {'differs' if sig else 'does not differ'} significantly across {group} "
         f"({name}, {_fmt_p(p)}; {eff_name} = {eff:.3f}, {result.effect_magnitude} effect). "
-        + (f"Holm-corrected pairwise differences: {', '.join(sig_pairs) or 'none'}. " if sig else "")
+        + (f"Holm-corrected pairwise differences ({posthoc[0].method}): {', '.join(sig_pairs) or 'none'}. " if sig else "")
         + "This is an association in observational data, not proof of cause and effect."
     )
     return result

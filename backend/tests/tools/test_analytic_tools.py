@@ -1,3 +1,5 @@
+import pytest
+
 from adsci.tools.base import default_registry
 
 CUSTOMERS = {"source": "files", "sql": "select * from customers"}
@@ -126,3 +128,61 @@ async def test_what_if_tool_bad_change_is_error(ctx):
     out = await default_registry().execute("what_if", {
         "data": CUSTOMERS, "target": "churned", "changes": {"nope": {"set": 1}}}, ctx)
     assert out.is_error and "Unknown feature" in out.summary
+
+
+ORDERS_BY_YEAR = {
+    "source": "files",
+    "sql": "select strftime(order_date, '%Y') as yr, region, channel, category, revenue from orders",
+}
+
+
+async def test_explain_change_tool(ctx):
+    out = await _run(ctx, "explain_change", {
+        "data": ORDERS_BY_YEAR, "metric": "revenue", "period_col": "yr", "baseline": "2023", "comparison": "2024",
+        "dimensions": ["region", "channel"],
+    })
+    d = out.data
+    for dim in d["dimensions"]:
+        assert dim["other_segments"] == 0
+        assert sum(s["contribution"] for s in dim["segments"]) == pytest.approx(d["change"])
+    assert any(b.type == "chart" for b in out.ui) and "explain_change(" in out.code
+    assert "not what caused it" in out.summary
+
+
+async def test_regression_tool(ctx):
+    out = await _run(ctx, "regression_analysis", {
+        "data": CUSTOMERS, "target": "churned", "predictors": ["tenure_months", "plan", "last_login_days"],
+    })
+    assert out.data["kind"] == "logit" and out.data["references"] == {"plan": "basic"}
+    assert "OR=" in out.summary and "regression_analysis(" in out.code
+
+
+async def test_train_model_tool_time_split_and_effects(ctx):
+    out = await _run(ctx, "train_model", {
+        "data": {"source": "files", "sql": "select * from customers"}, "target": "churned", "time_col": "signup_date",
+    })
+    assert out.data["split"] == "time" and out.data["effects"] and out.data["confusion"]
+    assert "time_col='signup_date'" in out.code
+
+
+@pytest.mark.parametrize("name,args", [
+    ("survival_analysis", {"data": CUSTOMERS, "duration_col": "tenure_months", "event_col": "churned",
+                           "group_col": "plan", "covariates": ["support_tickets"]}),
+    ("rfm_segments", {"data": {"source": "files", "sql": "select * from orders"}, "customer_col": "customer_id",
+                      "date_col": "order_date", "value_col": "revenue"}),
+    ("concentration", {"data": {"source": "files", "sql": "select * from orders"}, "value_col": "revenue",
+                       "entity_col": "customer_id"}),
+    ("detect_changepoints", {"data": DAILY, "date_col": "order_date", "value_col": "revenue"}),
+    ("bootstrap_ci", {"data": {"source": "files", "sql": "select * from orders"}, "column": "revenue",
+                      "statistic": "median", "group_col": "channel", "groups": ["web", "app"]}),
+    ("plan_experiment", {"baseline": 0.1, "mde_rel": 0.1, "variants": 3}),
+    ("plan_experiment", {"data": EXPERIMENT, "metric_col": "converted", "mde_rel": 0.05, "daily_traffic": 5000}),
+    ("funnel", {"data": {"source": "files", "sql": "select customer_id, 1 as visited, units > 1 as multi, "
+                         "units > 2 as bulk from orders"}, "steps": ["visited", "multi", "bulk"]}),
+])
+async def test_advanced_tools(ctx, name, args):
+    out = await _run(ctx, name, args)
+    assert out.summary and out.ui and out.code
+    import json
+
+    json.dumps(out.data)  # grounding data must serialize

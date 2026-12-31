@@ -36,45 +36,66 @@ class ABTestInput(BaseModel):
     metric_col: str = Field(description="Outcome column: 0/1 for conversion, or numeric.")
     control: str | None = Field(default=None, description="Control level; guessed from the names/sizes when omitted.")
     alpha: float = 0.05
+    covariate_col: str | None = Field(
+        default=None,
+        description="Optional pre-experiment numeric covariate (e.g. the same metric before assignment) for CUPED "
+        "variance reduction. Never use a column measured after assignment.",
+    )
+    expected_split: dict[str, float] | None = Field(
+        default=None, description='Planned traffic share per variant for the sample-ratio check, e.g. {"A": 0.9, "B": 0.1}; default equal.'
+    )
 
 
 class ABTestTool(Tool):
     name = "ab_test"
     description = (
-        "A/B test readout: per-variant rate/mean with CI, absolute and relative lift with CI, Holm-adjusted p-values, "
-        "a sample-ratio-mismatch check, power and the minimum detectable effect. Use it for any experiment question."
+        "A/B test readout: per-variant rate/mean with CI, absolute and relative lift with CIs, Holm-adjusted p-values, "
+        "a sample-ratio-mismatch check against the planned split, the minimum detectable effect, and optional CUPED "
+        "variance reduction with a pre-experiment covariate. Use it for any experiment question."
     )
     Input = ABTestInput
 
     async def run(self, args: ABTestInput, ctx: ToolContext) -> ToolOutput:
         df, warns = await ctx.load(args.data)
-        r = await asyncio.to_thread(ab_test, df, args.variant_col, args.metric_col, args.control, args.alpha)
+        r = await asyncio.to_thread(ab_test, df, args.variant_col, args.metric_col, args.control, args.alpha,
+                                    args.covariate_col, args.expected_split)
         call = f"ab_test(df, variant_col={args.variant_col!r}, metric_col={args.metric_col!r}"
-        call += (f", control={args.control!r}" if args.control else "") + (
-            f", alpha={args.alpha!r})" if args.alpha != 0.05 else ")")
+        call += (f", control={args.control!r}" if args.control else "")
+        call += (f", alpha={args.alpha!r}" if args.alpha != 0.05 else "")
+        call += (f", covariate_col={args.covariate_col!r}" if args.covariate_col else "")
+        call += (f", expected_split={args.expected_split!r}" if args.expected_split else "") + ")"
         pct = r.metric_kind == "binary"
         fmt = (lambda v: f"{v:.2%}") if pct else (lambda v: f"{v:.4g}")
         best = min(r.variants, key=lambda v: v.p_adjusted)
         ui: list = [MetricsBlock(items=[
             Metric(label="Control", value=fmt(r.control_mean), detail=f"{r.control} (n={r.control_n:,})"),
             Metric(label=f"Lift ({best.variant})", value=fmt(best.abs_lift),
-                   detail="n/a" if best.rel_lift is None else f"{best.rel_lift:+.1%} relative"),
+                   detail="n/a" if best.rel_lift is None else (
+                       f"{best.rel_lift:+.1%} relative" + (
+                           f" [{best.rel_lift_ci[0]:+.1%}, {best.rel_lift_ci[1]:+.1%}]" if best.rel_lift_ci else ""))),
             Metric(label="p (Holm)", value=_p(best.p_adjusted), detail="significant" if best.significant else "not significant"),
-            Metric(label="MDE", value=fmt(r.mde_abs), detail=f"power {r.power:.0%}"),
+            Metric(label="MDE (80% power)", value=fmt(r.mde_abs),
+                   detail="n/a" if r.mde_rel is None else f"{r.mde_rel:.1%} relative"),
         ])]
         ui.append(TableBlock(
-            columns=["variant", "n", "mean", "ci_low", "ci_high", "abs_lift", "lift_ci_low", "lift_ci_high", "p_adjusted"],
-            rows=[[r.control, r.control_n, round(r.control_mean, 5), None, None, None, None, None, None]] + [
+            columns=["variant", "n", "mean", "ci_low", "ci_high", "abs_lift", "lift_ci_low", "lift_ci_high",
+                     "rel_lift", "rel_lift_ci_low", "rel_lift_ci_high", "p_adjusted"],
+            rows=[[r.control, r.control_n, round(r.control_mean, 5),
+                   *([round(r.control_ci[0], 5), round(r.control_ci[1], 5)] if r.control_ci else [None, None]),
+                   None, None, None, None, None, None, None]] + [
                 [v.variant, v.n, round(v.mean, 5), round(v.ci_low, 5), round(v.ci_high, 5), round(v.abs_lift, 5),
-                 round(v.abs_lift_ci[0], 5), round(v.abs_lift_ci[1], 5), round(v.p_adjusted, 5)]
+                 round(v.abs_lift_ci[0], 5), round(v.abs_lift_ci[1], 5),
+                 None if v.rel_lift is None else round(v.rel_lift, 5),
+                 *([round(v.rel_lift_ci[0], 5), round(v.rel_lift_ci[1], 5)] if v.rel_lift_ci else [None, None]),
+                 round(v.p_adjusted, 5)]
                 for v in r.variants],
             total_rows=len(r.variants) + 1,
         ))
         names = [r.control] + [v.variant for v in r.variants]
         means = [r.control_mean] + [v.mean for v in r.variants]
-        # The control's own CI is not in the result; error bars are drawn for the treatments only.
-        lows = [0.0] + [v.mean - v.ci_low for v in r.variants]
-        highs = [0.0] + [v.ci_high - v.mean for v in r.variants]
+        c_lo, c_hi = r.control_ci or (r.control_mean, r.control_mean)
+        lows = [r.control_mean - c_lo] + [v.mean - v.ci_low for v in r.variants]
+        highs = [c_hi - r.control_mean] + [v.ci_high - v.mean for v in r.variants]
         fig = go.Figure(go.Bar(x=names, y=means, error_y=dict(type="data", symmetric=False, array=highs, arrayminus=lows)))
         title = f"{args.metric_col} by {args.variant_col}"
         fig.update_layout(title=title, yaxis_title=args.metric_col)
@@ -88,12 +109,18 @@ class ABTestTool(Tool):
         lines = [f"{args.metric_col} ({r.metric_kind}) by {args.variant_col}; control={r.control} n={r.control_n} mean={r.control_mean:.6g}"]
         for v in r.variants:
             rel = "n/a" if v.rel_lift is None else f"{v.rel_lift:.4g}"
+            if v.rel_lift_ci:
+                rel += f" CI=[{v.rel_lift_ci[0]:.4g}, {v.rel_lift_ci[1]:.4g}]"
             lines.append(
                 f"{v.variant}: n={v.n} mean={v.mean:.6g} CI=[{v.ci_low:.6g}, {v.ci_high:.6g}] abs_lift={v.abs_lift:.6g} "
                 f"CI=[{v.abs_lift_ci[0]:.6g}, {v.abs_lift_ci[1]:.6g}] rel_lift={rel} p={v.p_value:.4g} "
                 f"p_holm={v.p_adjusted:.4g} significant={v.significant}"
             )
-        lines.append(f"SRM p={r.srm_p_value:.4g} detected={r.srm_detected}; power={r.power:.3g}; MDE={r.mde_abs:.6g}")
+        mde_rel = "n/a" if r.mde_rel is None else f"{r.mde_rel:.4g}"
+        lines.append(f"SRM p={r.srm_p_value:.4g} detected={r.srm_detected} (expected split {r.expected_split}); "
+                     f"MDE at 80% power: abs={r.mde_abs:.6g} rel={mde_rel}")
+        if r.cuped:
+            lines.append(f"CUPED covariate={r.cuped_covariate} variance_reduction={r.variance_reduction:.4g}")
         lines += [f"NOTE: {n}" for n in notes]
         return ToolOutput(
             summary="\n".join(lines)[: ctx.settings.model_summary_chars],

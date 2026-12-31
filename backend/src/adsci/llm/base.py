@@ -12,6 +12,7 @@ UserAction = Literal["update_credentials", "switch_model", "retry", "none"]
 
 class ProviderError(Exception):
     user_action: UserAction = "none"
+    # Transient: the same request may succeed if sent again in a few seconds (the agent loop retries these).
     retryable: bool = False
 
     def __init__(self, message: str, provider: str, *, user_action: UserAction | None = None,
@@ -36,10 +37,13 @@ class AccessDenied(ProviderError):
 
 
 class RateLimitError(ProviderError):
-    """Rate limit or subscription usage limit reached."""
+    """Rate limit or subscription usage limit reached.
+
+    Not retryable here: the SDKs already retry 429s honouring retry-after, and a usage limit does not clear in
+    seconds.
+    """
 
     user_action = "switch_model"
-    retryable = True
 
 
 class ProviderUnavailable(ProviderError):
