@@ -26,6 +26,7 @@ from adsci.app.routes import (
     auth,
     briefing,
     chat,
+    context,
     dashboard,
     data,
     datasets,
@@ -203,6 +204,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(chat.router)
     app.include_router(insights.router)
+    app.include_router(context.router)
     app.include_router(briefing.router)
     app.include_router(dashboard.router)
     app.include_router(preferences.router)

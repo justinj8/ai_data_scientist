@@ -3,7 +3,9 @@ import { streamAsk } from "./sse";
 import type {
   BriefingStatus,
   ColType,
+  ColumnDraft,
   ConnectionConfig,
+  ContextEdit,
   Dashboard,
   DashboardQuery,
   DataMap,
@@ -25,6 +27,7 @@ import type {
   TableInfo,
   UIBlock,
   Workspace,
+  WorkspaceContext,
 } from "./types";
 
 export class ApiError extends Error {
@@ -202,6 +205,17 @@ export const api = {
   deleteInsight: (wid: string, id: string) => request<void>(`${w(wid)}/insights/${id}`, { method: "DELETE" }),
   reorderInsights: (wid: string, ids: string[]) =>
     request<void>(`${w(wid)}/insights/order`, { method: "PUT", ...json({ ids }) }),
+
+  // business context
+  getContext: (wid: string) => request<WorkspaceContext>(`${w(wid)}/context`),
+  saveContext: (wid: string, edit: ContextEdit) =>
+    request<WorkspaceContext>(`${w(wid)}/context`, { method: "PUT", ...json(edit) }),
+  verifyAnswer: (wid: string, questionId: string) =>
+    request<WorkspaceContext>(`${w(wid)}/context/verified`, { method: "POST", ...json({ question_id: questionId }) }),
+  removeVerified: (wid: string, id: string) =>
+    request<WorkspaceContext>(`${w(wid)}/context/verified/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  draftColumns: (wid: string, source: string, table: string) =>
+    request<ColumnDraft>(`${w(wid)}/context/draft`, { method: "POST", ...json({ source, table }) }),
 
   // exports
   exportUrl: (wid: string, kind: ExportKind) => `${w(wid)}/export/${EXPORT_PATH[kind]}`,

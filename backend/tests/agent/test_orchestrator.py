@@ -300,3 +300,40 @@ async def test_follow_up_reusing_earlier_numbers_is_grounded(orch, session):
     second = FakeAdapter([[text("As found earlier, 4,242 orders; 4,242 was the total."), end()]])
     events = await collect(orch, session, "Remind me?", second)
     assert next(e for e in events if e.type == "verification").status == "verified"
+
+
+async def test_business_context_reaches_the_prompt_and_the_reviewer(orch, session):
+    from adsci.context.models import MetricDef, VerifiedAnswer, WorkspaceContext
+
+    session.context = WorkspaceContext(
+        rules=["Exclude cancelled orders."],
+        metrics=[MetricDef(name="Net revenue", definition="Revenue minus refunds.")],
+        verified=[VerifiedAnswer(question="Revenue by region?", answer="West had 98765 in revenue.")],
+    )
+    fake = FakeAdapter([
+        [text("Plan: look up the definition."), call("c1", "search_context", {"query": "revenue region"}),
+         end("tool_use")],
+        [text("West had 98765 in revenue."), end()],
+        [text("West led on revenue."), end()],  # the revision
+    ], json_responses=[{"issues": []}, {"issues": []}])
+    events = await collect(orch, session, "Revenue by region?", fake)
+    system = fake.calls[0]["system"]
+    assert "Business context (from the user)" in system and "Net revenue: Revenue minus refunds." in system
+    assert "search_context" in {t.name for t in fake.calls[0]["tools"]}
+    step = next(e for e in events if e.type == "step_output")
+    assert not step.is_error
+    # The number came only from a stored verified answer, so it is not grounded by today's results: a revision
+    # is requested for it.
+    streams = [c for c in fake.calls if "messages" in c]
+    revision_request = streams[2]["messages"][-1].parts[0].text
+    assert "The number 98765 does not appear" in revision_request
+    assert next(e for e in events if e.type == "verification").status == "verified"
+    critic = next(c for c in fake.calls if "prompt" in c)
+    assert "Business definitions and rules the user set" in critic["prompt"]
+    assert "Metric Net revenue" in critic["prompt"]
+
+
+async def test_no_context_keeps_the_prompt_unchanged(orch, session):
+    fake = FakeAdapter([[text("ok"), end()]])
+    await collect(orch, session, "q", fake)
+    assert "Business context" not in fake.calls[0]["system"]

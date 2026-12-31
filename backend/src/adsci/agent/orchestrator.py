@@ -26,7 +26,7 @@ from adsci.agent.events import (
     VerificationEvent,
 )
 from adsci.agent.history import compact_history
-from adsci.agent.prompts import build_system_prompt
+from adsci.agent.prompts import build_system_prompt, definitions_text
 from adsci.agent.verifier import VerificationResult, Verifier
 from adsci.config import Settings
 from adsci.kernel.pool import BUSY_MESSAGE, PoolExhausted
@@ -58,7 +58,9 @@ TRUNCATED_NOTE = (
 RETRY_DELAYS: tuple[float, ...] = (1.0, 4.0)
 # Tools that only read data and share no mutable state, so calls to them in one model turn can run together.
 # Anything that touches the kernel (run_python, charts, models) stays sequential: those calls build on each other.
-PARALLEL_SAFE_TOOLS = frozenset({"run_sql", "profile_dataset"})
+PARALLEL_SAFE_TOOLS = frozenset({"run_sql", "profile_dataset", "search_context"})
+# Tools whose results are stored context, not fresh results: their numbers never ground a later answer.
+NON_GROUNDING_TOOLS = frozenset({"search_context"})
 REPEATED_ERROR_NOTE = (
     "The {tool} call failed with the same error as before: {error}. Do not retry the same call. Change approach: "
     "check the table and column names in the schema, simplify the query or code, or use a different tool."
@@ -151,6 +153,7 @@ class Orchestrator:
         run = _Run(messages=history + [Message(role="user", parts=[TextPart(text=question)])])
         run.record = QuestionRecord(id=qid, question=question, model_id=model.id)
         run.prior_evidence = self._prior_evidence(session.history)
+        definitions = definitions_text(getattr(session, "context", None))
         ctx = ToolContext(session=session, settings=self.settings)
         ctx.prestart_kernel()  # ready by the first Python step, which usually comes after a model turn or two
         tools = (await self.load_registry()).specs()
@@ -162,9 +165,10 @@ class Orchestrator:
                 return
             yield AnswerEvent(text=run.answer)
             result = await self.verifier.verify(question, run.answer, run.outputs, adapter, model,
-                                                prior_evidence=run.prior_evidence)
+                                                prior_evidence=run.prior_evidence, definitions=definitions)
             if result.status == "warnings":
-                async for event in self._revise(run, result, question, ctx, adapter, model, system, tools):
+                async for event in self._revise(run, result, question, ctx, adapter, model, system, tools,
+                                                definitions):
                     if isinstance(event, VerificationResult):
                         result = event
                     else:
@@ -190,7 +194,8 @@ class Orchestrator:
         yield DoneEvent(question_id=qid, answer=run.answer, steps=run.steps)
 
     async def _revise(self, run: _Run, first: VerificationResult, question: str, ctx: ToolContext,
-                      adapter: LLMAdapter, model: ModelInfo, system: str, tools) -> AsyncIterator:
+                      adapter: LLMAdapter, model: ModelInfo, system: str, tools,
+                      definitions: str = "") -> AsyncIterator:
         """One revision pass. Yields stream events, then the final ``VerificationResult``.
 
         The user has already seen the first answer, so a revision that fails (provider error, busy kernels, an
@@ -209,7 +214,7 @@ class Orchestrator:
             if failure is None and run.answer is not None:
                 yield AnswerEvent(text=run.answer, revised=True)
                 yield await self.verifier.verify(question, run.answer, run.outputs, adapter, model,
-                                                 prior_evidence=run.prior_evidence)
+                                                 prior_evidence=run.prior_evidence, definitions=definitions)
                 return
             failure = failure or "no revised answer was returned"
         except ProviderError as e:
@@ -224,9 +229,12 @@ class Orchestrator:
     def _prior_evidence(history: list[Message]) -> list[str]:
         """Earlier tool results and final answers, which ground the numbers a follow-up reuses."""
         out: list[str] = []
+        stored = {p.id for m in history for p in m.parts
+                  if isinstance(p, ToolCallPart) and p.name in NON_GROUNDING_TOOLS}
         for m in history:
             if m.role == "user":
-                out += [p.content for p in m.parts if isinstance(p, ToolResultPart) and not p.is_error]
+                out += [p.content for p in m.parts
+                        if isinstance(p, ToolResultPart) and not p.is_error and p.tool_call_id not in stored]
             elif not any(isinstance(p, ToolCallPart) for p in m.parts):  # an answer, not a step's preamble
                 out += [p.text for p in m.parts if isinstance(p, TextPart)]
         return out

@@ -1,7 +1,7 @@
 """SQLite persistence for saved workspaces.
 
 Holds workspace metadata, database-source configs (Fernet-encrypted), conversation history, question records,
-insights, briefings, combined-dataset recipes, snapshot metadata and app preferences. One connection is shared across threads behind a lock.
+insights, briefings, combined-dataset recipes, snapshot metadata, business context and app preferences. One connection is shared across threads behind a lock.
 """
 
 from __future__ import annotations
@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS datasets(
     id TEXT NOT NULL, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     name TEXT NOT NULL, json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
     PRIMARY KEY (workspace_id, id));
+CREATE TABLE IF NOT EXISTS contexts(
+    workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    json TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS snapshots(
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     key TEXT NOT NULL, json TEXT NOT NULL, taken_at TEXT NOT NULL, PRIMARY KEY (workspace_id, key));
@@ -155,7 +158,8 @@ class WorkspaceStore:
         self._run("DELETE FROM workspaces WHERE id = ?", (wid,))
 
     def copy_rows(self, src_wid: str, dst_wid: str) -> None:
-        """Copy sources, messages, questions, insights, the briefing, datasets and snapshot metadata; the destination
+        """Copy sources, messages, questions, insights, the briefing, datasets, snapshot metadata and the business
+        context; the destination
         must already exist."""
         with self._lock, self._conn:
             for table, cols in (
@@ -166,6 +170,7 @@ class WorkspaceStore:
                 ("briefings", "fingerprint, created_at, json"),
                 ("datasets", "id, name, json, created_at, updated_at"),
                 ("snapshots", "key, json, taken_at"),
+                ("contexts", "json, updated_at"),
             ):
                 self._conn.execute(
                     f"INSERT INTO {table} (workspace_id, {cols}) SELECT ?, {cols} FROM {table} "
@@ -295,6 +300,19 @@ class WorkspaceStore:
 
     def delete_snapshot(self, wid: str, key: str) -> None:
         self._run("DELETE FROM snapshots WHERE workspace_id = ? AND key = ?", (wid, key))
+
+    # -- business context ------------------------------------------------------------------------
+
+    def put_context(self, wid: str, data: dict) -> None:
+        self._run(
+            "INSERT INTO contexts VALUES (?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET "
+            "json = excluded.json, updated_at = excluded.updated_at",
+            (wid, json.dumps(data), _now()),
+        )
+
+    def context(self, wid: str) -> dict | None:
+        r = self._one("SELECT json FROM contexts WHERE workspace_id = ?", (wid,))
+        return json.loads(r[0]) if r else None
 
     # -- prefs -----------------------------------------------------------------------------------
 
