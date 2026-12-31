@@ -1,8 +1,16 @@
-"""A/B test readout: lift with CI, Holm-adjusted p-values, sample-ratio check, power and minimum detectable effect.
+"""A/B test readout: lift with CI, Holm-adjusted p-values, sample-ratio check and minimum detectable effect.
 
 - Binary metrics (values in {0, 1}): two-proportion z-test (pooled SE for the p-value, unpooled Wald CI for the lift).
 - Continuous metrics: Welch t-test and Welch CI.
+- Relative lift gets its own CI by the delta method on the ratio of means (not the absolute CI divided by the
+  control mean, which ignores the control's own noise).
+- CUPED: with a pre-experiment covariate (the same metric before assignment, say), the metric is adjusted by
+  theta * (x - mean x), with theta pooled across arms. Lift stays unbiased under randomization and the variance
+  shrinks by about the squared correlation.
+- The sample-ratio check compares arm sizes with the planned split (equal unless given).
 - Several treatments are compared with the control and Holm-adjusted.
+- No "observed power": it is a function of the p-value and adds nothing. The minimum detectable effect at 80% power
+  says what the test could have found.
 """
 
 from __future__ import annotations
@@ -33,6 +41,7 @@ class VariantResult(BaseModel):
     abs_lift: float
     abs_lift_ci: tuple[float, float]
     rel_lift: float | None
+    rel_lift_ci: tuple[float, float] | None = None
     p_value: float
     p_adjusted: float
     significant: bool
@@ -43,12 +52,17 @@ class ABTestResult(BaseModel):
     control: str
     control_n: int
     control_mean: float
+    control_ci: tuple[float, float] | None = None
     variants: list[VariantResult]
     srm_p_value: float
     srm_detected: bool
-    power: float
+    expected_split: dict[str, float] = {}
     mde_abs: float
+    mde_rel: float | None = None
     alpha: float
+    cuped: bool = False
+    cuped_covariate: str | None = None
+    variance_reduction: float | None = None
     notes: list[str] = []
 
 
@@ -65,18 +79,49 @@ def _pick_control(levels: list[str], counts: pd.Series, control: str | None) -> 
     return named[0] if named else str(counts.idxmax())
 
 
-def _power(effect: float, se: float, alpha: float) -> float:
-    if se <= 0:
-        return 1.0 if effect != 0 else alpha
-    z, shift = stats.norm.ppf(1 - alpha / 2), abs(effect) / se
-    return float(stats.norm.cdf(shift - z) + stats.norm.cdf(-shift - z))
+def _rel_ci(t: np.ndarray, c: np.ndarray, z_crit: float) -> tuple[float, float] | None:
+    """Delta-method CI for mean(t) / mean(c) - 1 with independent arms."""
+    mt, mc = float(t.mean()), float(c.mean())
+    if mc == 0:
+        return None
+    ratio = mt / mc
+    var = (t.var(ddof=1) / len(t)) / mc**2 + mt**2 * (c.var(ddof=1) / len(c)) / mc**4
+    half = z_crit * float(np.sqrt(var))
+    return (ratio - 1 - half, ratio - 1 + half)
+
+
+def _normalize_split(levels: list[str], expected_split: dict[str, float] | None) -> dict[str, float]:
+    if not expected_split:
+        return {lv: 1 / len(levels) for lv in levels}
+    split = {str(k): float(v) for k, v in expected_split.items()}
+    missing = [lv for lv in levels if lv not in split]
+    extra = [k for k in split if k not in levels]
+    if missing or extra:
+        raise ValueError(f"expected_split must give a share for every variant {levels}; "
+                         f"missing {missing or 'none'}, unknown {extra or 'none'}.")
+    if any(v <= 0 for v in split.values()):
+        raise ValueError("expected_split shares must be positive.")
+    total = sum(split.values())
+    return {lv: split[lv] / total for lv in levels}
 
 
 def ab_test(
-    df: pd.DataFrame, variant_col: str, metric_col: str, control: str | None = None, alpha: float = 0.05
+    df: pd.DataFrame,
+    variant_col: str,
+    metric_col: str,
+    control: str | None = None,
+    alpha: float = 0.05,
+    covariate_col: str | None = None,
+    expected_split: dict[str, float] | None = None,
 ) -> ABTestResult:
-    """Read out an experiment: each treatment variant against the control on ``metric_col``."""
-    data = df[[variant_col, metric_col]].dropna().copy()
+    """Read out an experiment: each treatment variant against the control on ``metric_col``.
+
+    ``covariate_col``: a pre-experiment covariate for CUPED variance reduction (it must not be affected by the
+    treatment). ``expected_split``: the planned share of traffic per variant, for the sample-ratio check."""
+    cols = [variant_col, metric_col] + ([covariate_col] if covariate_col else [])
+    assigned = df[variant_col].dropna().astype(str)  # every assigned row counts for the sample-ratio check
+    data = df[cols].dropna().copy()
+    dropped_rows = int(len(assigned) - len(data))
     data[variant_col] = data[variant_col].astype(str)
     levels = sorted(data[variant_col].unique())
     if not MIN_VARIANTS <= len(levels) <= MAX_VARIANTS:
@@ -84,16 +129,39 @@ def ab_test(
     counts = data[variant_col].value_counts()
     ctrl = _pick_control(levels, counts, control)
 
-    binary = _is_binary(data[metric_col])
+    binary = kind_binary = _is_binary(data[metric_col])
     y = data[metric_col].astype(float)
+    notes: list[str] = []
+    if dropped_rows:
+        what = f"{metric_col} or {covariate_col}" if covariate_col else metric_col
+        notes.append(f"{dropped_rows:,} assigned rows have no {what} and are left out of the lift.")
+    variance_reduction = None
+    if covariate_col:
+        x = pd.to_numeric(data[covariate_col], errors="coerce").astype(float)
+        if x.isna().any() or x.nunique() < 2:
+            raise ValueError(f"CUPED covariate '{covariate_col}' must be numeric and vary across rows.")
+        # theta from within-arm covariances, so a real treatment effect on y can't leak into it.
+        arm = data[variant_col]
+        xc = x - x.groupby(arm).transform("mean")
+        yc = y - y.groupby(arm).transform("mean")
+        var_x = float((xc**2).sum())
+        theta = float((xc * yc).sum()) / var_x if var_x > 0 else 0.0
+        before = float((yc**2).sum())
+        y = y - theta * (x - x.mean())
+        after = float(((y - y.groupby(arm).transform("mean")) ** 2).sum())
+        variance_reduction = 1 - after / before if before > 0 else 0.0
+        binary = False  # adjusted values are no longer 0/1; the Welch test on them is the CUPED test
+        notes.append(
+            f"CUPED on {covariate_col} (theta = {theta:.4g}) cut the metric's variance by {variance_reduction:.0%}. "
+            "Means shown are covariate-adjusted; the covariate must be measured before assignment."
+        )
     groups = {lv: y[data[variant_col] == lv].to_numpy() for lv in levels}
     if min(len(v) for v in groups.values()) < 2:
         raise ValueError("Each variant needs at least 2 rows with a non-null metric.")
     c = groups[ctrl]
     z_crit = stats.norm.ppf(1 - alpha / 2)
-    notes: list[str] = []
 
-    rows, raw_p, powers, ses = [], [], [], []
+    rows, raw_p, ses = [], [], []
     for lv in levels:
         if lv == ctrl:
             continue
@@ -108,22 +176,21 @@ def ab_test(
             p = float(2 * stats.norm.sf(abs(z)))
             ci = (diff - z_crit * se_unpool, diff + z_crit * se_unpool)
             lo, hi = proportion_confint(int(t.sum()), len(t), alpha=alpha, method="wilson")
-            se_eff = se_unpool
         else:
             res = stats.ttest_ind(t, c, equal_var=False)
             p = float(res.pvalue)
             ci = _welch_ci(t, c, level=1 - alpha)
-            se_pool = se_eff = float(np.sqrt(t.var(ddof=1) / len(t) + c.var(ddof=1) / len(c)))
+            se_pool = float(np.sqrt(t.var(ddof=1) / len(t) + c.var(ddof=1) / len(c)))
             tcrit = stats.t.ppf(1 - alpha / 2, len(t) - 1)
             half = tcrit * t.std(ddof=1) / np.sqrt(len(t))
             lo, hi = t.mean() - half, t.mean() + half
         raw_p.append(p)
-        powers.append(_power(diff, se_eff, alpha))
         ses.append(se_pool)
         rel = diff / float(c.mean()) if c.mean() != 0 else None
         rows.append(VariantResult(
             variant=lv, n=len(t), mean=float(t.mean()), ci_low=float(lo), ci_high=float(hi), abs_lift=diff,
-            abs_lift_ci=(float(ci[0]), float(ci[1])), rel_lift=rel, p_value=p, p_adjusted=p, significant=p < alpha,
+            abs_lift_ci=(float(ci[0]), float(ci[1])), rel_lift=rel, rel_lift_ci=_rel_ci(t, c, z_crit),
+            p_value=p, p_adjusted=p, significant=p < alpha,
         ))
 
     if len(rows) > 1:
@@ -133,24 +200,35 @@ def ab_test(
             r.significant = bool(pa < alpha)
         notes.append("p-values are Holm-adjusted for comparing several variants with the control.")
 
-    observed = np.array([len(groups[lv]) for lv in levels])
-    srm_p = float(stats.chisquare(observed).pvalue)
+    split = _normalize_split(levels, expected_split)
+    observed = np.array([int((assigned == lv).sum()) for lv in levels])
+    expected = np.array([split[lv] for lv in levels]) * observed.sum()
+    srm_p = float(stats.chisquare(observed, expected).pvalue)
     srm = srm_p < SRM_ALPHA
     if srm:
+        plan = "an equal split" if not expected_split else f"the planned split {split}"
         notes.append(
             f"Sample ratio mismatch ({_fmt_p(srm_p)}): variant sizes {dict(zip(levels, observed.tolist(), strict=True))} "
-            "differ from an equal split more than chance allows. Assignment or logging may be broken; "
+            f"differ from {plan} more than chance allows. Assignment or logging may be broken; "
             "do not trust the lift until this is explained."
         )
     mde = float((z_crit + stats.norm.ppf(TARGET_POWER)) * max(ses))
-    power = float(min(powers))
+    mde_rel = mde / abs(float(c.mean())) if c.mean() != 0 else None
     if not any(r.significant for r in rows):
+        rel_txt = f" ({mde_rel:.1%} relative)" if mde_rel is not None else ""
         notes.append(
-            f"No significant difference. At this sample size the test is powered ({power:.0%}) for the observed lift "
-            f"and reliably detects an absolute lift of about {mde:.4g} at 80% power."
+            f"No significant difference. With these sample sizes the test detects an absolute lift of about {mde:.4g}"
+            f"{rel_txt} 80% of the time; a smaller true effect could easily go unseen, so this is not evidence of no effect."
         )
+    if binary:
+        c_lo, c_hi = proportion_confint(int(c.sum()), len(c), alpha=alpha, method="wilson")
+    else:
+        half = stats.t.ppf(1 - alpha / 2, len(c) - 1) * c.std(ddof=1) / np.sqrt(len(c))
+        c_lo, c_hi = c.mean() - half, c.mean() + half
     return ABTestResult(
-        metric_kind="binary" if binary else "continuous", control=ctrl, control_n=len(c),
-        control_mean=float(c.mean()), variants=rows, srm_p_value=srm_p, srm_detected=srm, power=power,
-        mde_abs=mde, alpha=alpha, notes=notes,
+        metric_kind="binary" if kind_binary else "continuous", control=ctrl, control_n=len(c),
+        control_mean=float(c.mean()), control_ci=(float(c_lo), float(c_hi)), variants=rows, srm_p_value=srm_p,
+        srm_detected=srm, expected_split=split, mde_abs=mde, mde_rel=mde_rel, alpha=alpha,
+        cuped=covariate_col is not None, cuped_covariate=covariate_col, variance_reduction=variance_reduction,
+        notes=notes,
     )

@@ -77,3 +77,46 @@ def test_float_zero_one_target_is_classification():
     assert _infer_task(pd.Series([0.0, 1.0, 1.0, 0.0, None])) == "classification"
     assert _infer_task(pd.Series([0.5, 1.25, 3.0, 2.0])) == "regression"
     assert _infer_task(pd.Series(np.arange(100, dtype=float))) == "regression"
+
+
+def _dated_frame(n=1500, seed=12):
+    rng = np.random.default_rng(seed)
+    when = pd.Timestamp("2022-01-01") + pd.to_timedelta(rng.integers(0, 3 * 365, n), unit="D")
+    x = rng.normal(size=n)
+    # y depends on x and rises with the month (a seasonal pattern only date features can capture)
+    y = 2 * x + 3 * (when.month.to_numpy() >= 7) + rng.normal(0, 0.5, n)
+    return pd.DataFrame({"when": when, "x": x, "y": y})
+
+
+def test_dates_become_features():
+    r = train_and_evaluate(_dated_frame(), "y", perm_repeats=3)
+    assert {"when__month", "when__days"} <= set(r.features_used)
+    assert ("when", "datetime; expanded into date features") in r.dropped_features
+    assert r.importances[0].feature in {"x", "when__month"}
+    assert any("pass time_col" in w for w in r.warnings)
+
+
+def test_time_split_tests_on_the_latest_rows():
+    df = _dated_frame()
+    r = train_and_evaluate(df, "y", time_col="when", perm_repeats=3)
+    assert r.split == "time" and r.n_test == 300
+    assert any(w.startswith("Time-based split") for w in r.warnings)
+    with pytest.raises(ValueError, match="time_col"):
+        train_and_evaluate(df.assign(when="x"), "y", time_col="when")
+
+
+def test_effects_give_the_direction_of_top_features():
+    rng = np.random.default_rng(13)
+    n = 2000
+    df = pd.DataFrame({"up": rng.normal(size=n), "down": rng.normal(size=n), "noise": rng.normal(size=n)})
+    df["y"] = 3 * df["up"] - 2 * df["down"] + rng.normal(0, 0.3, n)
+    r = train_and_evaluate(df, "y", perm_repeats=3)
+    fx = {e.feature: e.direction for e in r.effects}
+    assert fx["up"] == "increases" and fx["down"] == "decreases"
+
+
+def test_classification_reports_confusion_and_diagnostics(customers):
+    r = train_and_evaluate(customers, "churned", perm_repeats=2)
+    cm = r.confusion
+    assert len(cm["labels"]) == 2 and sum(map(sum, cm["matrix"])) == r.n_test
+    assert {"precision", "recall", "brier"} <= set(r.diagnostics) and 0 <= r.diagnostics["brier"] <= 0.25

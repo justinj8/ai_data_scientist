@@ -434,7 +434,7 @@ def _drivers(t: TableFrame, df: pd.DataFrame, r: Roles, skip: set[str]) -> list[
         data = data.sample(DRIVER_SAMPLE, random_state=0)
     features = [c for c in data.columns if c != target and c not in r.ids]
     rep = train_and_evaluate(data, target, features=features, cv_folds=DRIVER_CV_FOLDS,
-                             perm_repeats=DRIVER_PERM_REPEATS)
+                             perm_repeats=DRIVER_PERM_REPEATS, date_features=False, effects=False)
     best = next(m for m in rep.models if m.name == rep.best_model)
     auc, base_auc = float(best.test.get("roc_auc", 0.5)), float(rep.baseline.get("roc_auc", 0.5))
     if auc < base_auc + 0.02:
