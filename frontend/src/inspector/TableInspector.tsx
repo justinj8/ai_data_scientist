@@ -1,3 +1,4 @@
+import { ColumnProfiles } from "./ColumnProfiles";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -251,6 +252,12 @@ function OverviewSections({ table, data }: { table: string; data: Overview }) {
         )}
       </Section>
 
+      {data.columns.length > 0 && (
+        <Section title="Columns" aside={`${data.columns.length}`}>
+          <ColumnProfiles columns={data.columns} />
+        </Section>
+      )}
+
       {data.distributions.length > 0 && (
         <Section title="Distributions">
           <div className="space-y-2">
@@ -292,7 +299,7 @@ function Section({ title, aside, children }: { title: string; aside?: string; ch
 
 function Chart({ figure, height }: { figure: PlotlyFigure; height: number }) {
   return (
-    <div className="overflow-hidden rounded-card bg-surface hairline">
+    <div className="overflow-hidden rounded-card bg-surface px-3 py-2 hairline">
       <Suspense fallback={<Shimmer className="w-full rounded-none" style={{ height }} />}>
         <PlotlyChart figure={figure} height={height} />
       </Suspense>

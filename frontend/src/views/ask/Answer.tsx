@@ -1,6 +1,9 @@
-import { lazy, Suspense } from "react";
+import { ImageDown } from "lucide-react";
+import { lazy, Suspense, useRef } from "react";
 import type { ChartBlock } from "../../api/types";
 import { Markdown } from "../../components/Markdown";
+import { fileStem } from "../../components/csv";
+import { IconButton } from "../../ui/IconButton";
 import { Shimmer } from "../../ui/Shimmer";
 import { FollowUps } from "./FollowUps";
 import { splitFollowUps, splitHeadline } from "./headline";
@@ -46,6 +49,12 @@ export function Answer({
   const { body: main, followUps } = splitFollowUps(body);
   const chart = firstChart(turn.steps);
   const settled = turn.status !== "running";
+  const figureRef = useRef<HTMLElement>(null);
+  const saveChart = async () => {
+    if (!figureRef.current) return;
+    const { downloadChartPng } = await import("../../components/PlotlyChart");
+    await downloadChartPng(figureRef.current, fileStem(chart?.title ?? headline, "chart"));
+  };
 
   return (
     <div>
@@ -60,7 +69,17 @@ export function Answer({
         </div>
       )}
       {chart && (
-        <figure className="hairline mt-[14px] rounded-card bg-surface px-[14px] py-3">
+        <figure ref={figureRef} className="group/chart hairline relative mt-[14px] rounded-card bg-surface px-[14px] py-3">
+          {settled && (
+            <IconButton
+              label="Save chart as image"
+              title="Save as image"
+              onClick={() => void saveChart()}
+              className="absolute top-2 right-2 z-10 h-7 w-7 opacity-0 group-hover/chart:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+            >
+              <ImageDown size={14} strokeWidth={1.75} aria-hidden="true" />
+            </IconButton>
+          )}
           <Suspense fallback={<Shimmer className="w-full rounded-control" style={{ height: CHART_HEIGHT }} />}>
             <PlotlyChart figure={chart.figure} height={CHART_HEIGHT} />
           </Suspense>

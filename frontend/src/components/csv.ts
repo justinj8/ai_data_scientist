@@ -10,6 +10,13 @@ export function toCsv(columns: string[], rows: unknown[][]): string {
   return [columns, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
 }
 
+/** Tab-separated rows, the format a spreadsheet takes on paste: tabs and line breaks inside a value become
+ *  spaces so each value stays in its own cell. */
+export function toTsv(columns: string[], rows: unknown[][]): string {
+  const cell = (v: unknown) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v)).replace(/[\t\r\n]+/g, " ");
+  return [columns, ...rows].map((r) => r.map(cell).join("\t")).join("\n");
+}
+
 /** A file-name-safe version of a title, for downloads. */
 export function fileStem(title: string | null | undefined, fallback = "table"): string {
   const stem = (title ?? "").trim().replace(/[^\w\- ]+/g, "").replace(/\s+/g, "-").slice(0, 60);

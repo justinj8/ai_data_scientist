@@ -47,6 +47,9 @@ def build_overview(df: pd.DataFrame) -> dict:
         else:
             continue
         fig.update_layout(showlegend=False, margin={"r": 10, "t": 40, "b": 30}, height=260)
+        # The title names the column; axis titles of "value", "count" or the column again only crowd a small chart.
+        fig.update_xaxes(title=None)
+        fig.update_yaxes(title=None)
         charts.append(ChartBlock(figure=figure_to_plain(fig), title=c.name))
     correlation = None
     if p.correlations:

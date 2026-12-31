@@ -3,6 +3,7 @@
  * ("var(--accent)", "var(--accent)@0.15") that PlotlyChart resolves when it draws, so light and dark mode both work.
  * Tooltips read pre-formatted text from customdata, so they match the numbers on the cards exactly.
  */
+import { rollingAverage } from "./insights";
 import type {
   DashAgg,
   DashBreakdown,
@@ -33,7 +34,15 @@ export function barHeight(n: number): number {
 
 export function trendFigure(
   trend: DashTrend,
-  opts: { format: DashFormat; measure: string | null; agg: DashAgg; from: string | null; to: string | null },
+  opts: {
+    format: DashFormat;
+    measure: string | null;
+    agg: DashAgg;
+    from: string | null;
+    to: string | null;
+    /** Overlay a trailing average over this many periods (one series only). */
+    smooth?: number;
+  },
 ): PlotlyFigure {
   const single = trend.series.length === 1;
   const label = measureLabel(opts.measure, opts.agg);
@@ -72,6 +81,22 @@ export function trendFigure(
       });
     }
   });
+  if (single && opts.smooth && opts.smooth > 1) {
+    const s = trend.series[0];
+    const full = trend.partial_last && s.points.length > 2 ? s.points.slice(0, -1) : s.points;
+    const avg = rollingAverage(full.map((p) => p[1]), opts.smooth);
+    data.push({
+      type: "scatter",
+      mode: "lines",
+      name: `${opts.smooth}-period average`,
+      x: full.map((p) => p[0]),
+      y: avg,
+      customdata: full.map((p, i) => [formatPeriod(p[0], trend.grain), formatExact(avg[i], opts.format)]),
+      line: { color: "var(--label)@0.55", width: 1.6, dash: "dash", shape: "spline" },
+      hovertemplate: `${opts.smooth}-period average: <b>%{customdata[1]}</b><extra></extra>`,
+      showlegend: false,
+    });
+  }
   const shapes =
     opts.from || opts.to
       ? [

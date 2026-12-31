@@ -1,3 +1,4 @@
+import { boardSpan, boardSummary } from "./boardSummary";
 import {
   closestCenter,
   DndContext,
@@ -181,8 +182,8 @@ export default function BoardView({ wid }: ViewProps) {
           Board
         </h1>
         {items.length > 0 && (
-          <span className="text-[13px] leading-[18px] text-tertiary tabular-nums">
-            {items.length === 1 ? "1 item" : `${items.length} items`}
+          <span className="min-w-0 truncate text-[13px] leading-[18px] text-tertiary tabular-nums" title={spanText(items)}>
+            {boardSummary(items)}
           </span>
         )}
         <div className="ml-auto">
@@ -235,6 +236,16 @@ export default function BoardView({ wid }: ViewProps) {
       )}
     </div>
   );
+}
+
+const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+
+function spanText(items: Insight[]): string | undefined {
+  const span = boardSpan(items);
+  if (!span) return undefined;
+  const a = DAY.format(span.first);
+  const b = DAY.format(span.last);
+  return a === b ? `Pinned ${a}` : `Pinned between ${a} and ${b}`;
 }
 
 function Empty({ wid }: { wid: string }) {

@@ -159,7 +159,8 @@ function Bars({
   const slot = (horizontal ? height : width) / n;
   // A few wide bars get their names underneath; a crowded row relies on the readout instead.
   const labelled = !horizontal && n <= 6 && slot >= 36;
-  const chars = Math.max(3, Math.floor(slot / 6.5));
+  // About 5.6 px a character at 10.5 px, so "Apparel" fits whole under a bar and only longer names shorten.
+  const chars = Math.max(3, Math.floor(slot / 5.6));
   const plotH = labelled ? height - LABEL_H : height;
   const thick = Math.max(3, Math.min(horizontal ? 7 : 26, slot * 0.62));
 

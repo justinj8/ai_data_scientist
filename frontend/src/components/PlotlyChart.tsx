@@ -4,7 +4,7 @@ import type { PlotlyFigure } from "../api/types";
 import { Button } from "../ui/Button";
 import { useReducedMotionSafe } from "../ui/motion";
 import { Shimmer } from "../ui/Shimmer";
-import { layer, styleLayout, styleTraces } from "./chartStyle";
+import { donutTotal, hasLegend, layer, styleLayout, styleTraces, themeColorAxis, tidyLayout } from "./chartStyle";
 import { colorway, cssVar, recolor } from "./chartTheme";
 import { loadPlotly, type PlotlyApi } from "./chartLibrary";
 
@@ -176,10 +176,24 @@ export function PlotlyChart({
       // a gradient fill (it throws mid-draw and the chart is lost), so charts with one update in place instead.
       const drawn = ((el as GraphDiv & { data?: unknown[] }).data?.length ?? 0) > 0;
       const gradient = data.some((t) => typeof t === "object" && t !== null && "fillgradient" in t);
+      const own = themeColorAxis(tidyLayout(figure.layout ?? {}, data), {
+        positive: colors[0],
+        negative: cssVar("--chart-4") || "#e98400",
+        // Opaque, so Plotly picks readable text for the cells near zero in both themes.
+        middle: cssVar("--glass-solid") || "#f3f6fa",
+        muted,
+      });
+      const total = own.annotations === undefined ? donutTotal(data, cssVar("--label"), muted) : undefined;
+      const titled = Boolean(own.title);
+      // A title and a legend share the top: the title sits at the top edge and the legend in a row beneath
+      // it, instead of both drawing on the same line.
+      const legend = hasLegend(data, own);
+      const top = titled ? (legend ? 62 : 40) : legend ? 30 : 16;
       const layout = {
         bargap: styled.bargap,
         ...(styled.hovermode ? { hovermode: styled.hovermode } : {}),
-        ...(figure.layout ?? {}),
+        ...own,
+        ...(total ? { annotations: total.map((a) => ({ ...a, font: { family: DISPLAY_FONT, ...(a.font as object) } })) } : {}),
         template: undefined,
         height,
         autosize: true,
@@ -194,21 +208,32 @@ export function PlotlyChart({
           ...((figure.layout?.hoverlabel as object) ?? {}),
         },
         colorway: colors,
-        margin: { l: 48, r: 12, t: figure.layout?.title ? 40 : 16, b: 36, ...((figure.layout?.margin as object) ?? {}) },
+        margin: { l: 48, r: 12, t: top, b: 36, ...((own.margin as object) ?? {}) },
         // automargin grows the margins to fit tick and axis labels, so category names are never clipped.
-        xaxis: { ...layer(styled.xaxis as Record<string, unknown>, figure.layout?.xaxis), automargin: true },
-        yaxis: { ...layer(styled.yaxis as Record<string, unknown>, figure.layout?.yaxis), automargin: true },
+        xaxis: { ...layer(styled.xaxis as Record<string, unknown>, own.xaxis), automargin: true },
+        yaxis: { ...layer(styled.yaxis as Record<string, unknown>, own.yaxis), automargin: true },
         legend: {
           orientation: "h",
           x: 0,
-          y: 1.02,
+          y: 1,
           yanchor: "bottom",
           font: { size: 11, color: secondary },
           itemsizing: "constant",
-          ...((figure.layout?.legend as object) ?? {}),
+          ...((own.legend as object) ?? {}),
+          title: { font: { size: 11, color: muted }, ...(((own.legend as { title?: object } | undefined)?.title) ?? {}) },
         },
-        title: figure.layout?.title
-          ? { ...(figure.layout.title as object), font: { family: DISPLAY_FONT, size: 14, color: cssVar("--label") }, x: 0, xanchor: "left" }
+        title: titled
+          ? {
+              ...(typeof own.title === "string" ? { text: own.title } : (own.title as object)),
+              font: { family: DISPLAY_FONT, size: 14, color: cssVar("--label") },
+              x: 0,
+              xanchor: "left",
+              xref: "container",
+              y: 1,
+              yref: "container",
+              yanchor: "top",
+              pad: { t: 6 },
+            }
           : undefined,
         transition: animate && drawn && !reduced && !gradient ? { duration: TRANSITION_MS, easing: "cubic-in-out" } : undefined,
       };
@@ -274,9 +299,31 @@ export function PlotlyChart({
   );
 }
 
+/** Saves a drawn chart as a PNG. On screen a chart is see-through over the glass; the file gets the pane's
+ *  solid color behind it instead, so light text in dark mode doesn't vanish on a white page. */
 export async function downloadChartPng(el: HTMLElement, name: string) {
-  const plot = el.querySelector(".js-plotly-plot") as HTMLElement | null;
-  if (plot) await (await loadPlotly()).downloadImage(plot, { format: "png", filename: name, width: 1200, height: 700 });
+  const plot = el.querySelector(".js-plotly-plot") as (HTMLElement & { data?: unknown[]; layout?: Record<string, unknown> }) | null;
+  if (!plot) return;
+  const api = await loadPlotly();
+  const options = { format: "png" as const, filename: name, width: 1200, height: 700 };
+  const solid = cssVar("--glass-solid") || "#ffffff";
+  if (plot.data && plot.layout) {
+    // A file needs a border the pane gave it on screen: room around the plot and the title off the edge.
+    const margin = { ...((plot.layout.margin as object) ?? {}) } as Record<string, number>;
+    const title = plot.layout.title as Record<string, unknown> | undefined;
+    const layout = {
+      ...plot.layout,
+      paper_bgcolor: solid,
+      plot_bgcolor: solid,
+      width: undefined,
+      height: undefined,
+      margin: { ...margin, l: (margin.l ?? 48) + 24, r: (margin.r ?? 12) + 24, t: (margin.t ?? 16) + 20, b: (margin.b ?? 36) + 16 },
+      ...(title ? { title: { ...title, pad: { t: 20, l: 24 } } } : {}),
+    };
+    await api.downloadImage({ data: plot.data, layout } as unknown as HTMLElement, options);
+  } else {
+    await api.downloadImage(plot, options);
+  }
 }
 
 export default PlotlyChart;

@@ -1,6 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { DataTable } from "./DataTable";
+import { sortOrder } from "./tableSort";
 
 test("DataTable renders only visible rows", () => {
   render(<DataTable columns={["a"]} rows={Array.from({ length: 1000 }, (_, i) => [i])} height={320} />);
@@ -29,4 +31,24 @@ test("block callers keep working, with the total-rows note", () => {
 test("missing values render empty, not as text", () => {
   render(<DataTable columns={["a"]} rows={[[null]]} height={200} />);
   expect(screen.getAllByRole("cell")[0]).toHaveTextContent("");
+});
+
+test("a header sorts its column: ascending, descending, then the original order", async () => {
+  const user = userEvent.setup();
+  render(<DataTable columns={["name", "n"]} rows={[["b", 2], ["a", null], ["c", 10]]} height={300} />);
+  const firstColumn = () => screen.getAllByRole("row").slice(1).map((r) => r.querySelector("td")?.textContent);
+  const header = screen.getByRole("columnheader", { name: "n" });
+  await user.click(screen.getByRole("button", { name: "n" }));
+  expect(header).toHaveAttribute("aria-sort", "ascending");
+  expect(firstColumn()).toEqual(["b", "c", "a"]); // 2, 10, then the blank
+  await user.click(screen.getByRole("button", { name: "n" }));
+  expect(header).toHaveAttribute("aria-sort", "descending");
+  expect(firstColumn()).toEqual(["c", "b", "a"]); // blanks stay last
+  await user.click(screen.getByRole("button", { name: "n" }));
+  expect(header).not.toHaveAttribute("aria-sort");
+  expect(firstColumn()).toEqual(["b", "a", "c"]);
+});
+
+test("text sorts the way people count", () => {
+  expect(sortOrder([["item 10"], ["item 9"], ["Item 1"]], { col: 0, desc: false })).toEqual([2, 1, 0]);
 });

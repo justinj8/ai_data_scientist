@@ -8,6 +8,7 @@ import { useWorkspaceStoreApi } from "../../state/workspaces";
 import { Button } from "../../ui/Button";
 import { Shimmer } from "../../ui/Shimmer";
 import { insightBlock, metricRows } from "./briefingState";
+import { evidenceStrength, STRENGTH_TONE } from "./evidence";
 
 // Plotly is large; load it only when a finding opens.
 const PlotlyChart = lazy(() => import("../../components/PlotlyChart").then((m) => ({ default: m.PlotlyChart })));
@@ -30,6 +31,7 @@ export function FindingDetail({
 }) {
   const qc = useQueryClient();
   const store = useWorkspaceStoreApi();
+  const strength = evidenceStrength(finding);
 
   const pin = useMutation({
     mutationFn: (f: Finding) => api.createInsight(wid, { title: f.title, block: insightBlock(f), note: f.text }),
@@ -76,6 +78,15 @@ export function FindingDetail({
             </div>
           ))}
         </dl>
+      )}
+
+      {strength && (
+        <p className="mt-3 mb-0 flex max-w-[640px] items-baseline gap-2 text-[13px] leading-[18px] text-secondary">
+          <span className={`shrink-0 rounded-[5px] px-1.5 text-[11px] leading-[17px] font-semibold ${STRENGTH_TONE[strength.level]}`}>
+            {strength.label}
+          </span>
+          <span>{strength.reason}</span>
+        </p>
       )}
 
       <p className="mt-3 text-[12px] leading-4 text-tertiary">
