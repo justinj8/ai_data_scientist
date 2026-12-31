@@ -2,7 +2,7 @@ import { ColumnProfiles } from "./ColumnProfiles";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { lazy, Suspense, useCallback, useEffect, useRef, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useRef, type ReactNode } from "react";
 import { api } from "../api/client";
 import type { ChartBlock, DatasetOut, Overview, PlotlyFigure, Ref } from "../api/types";
 import { DataTable } from "../components/DataTable";
@@ -15,9 +15,9 @@ import { Shimmer } from "../ui/Shimmer";
 import { COMBINED_SOURCE } from "../views/combine/catalog";
 import { refreshFailure, snapshotLabel } from "../views/combine/describe";
 import { recipeSummary, refLabel } from "../views/combine/recipe";
+import { Chart as PlotlyChart, preloadCharts } from "../components/lazyChart";
 
 // Plotly is large; load it only once a table is inspected.
-const PlotlyChart = lazy(() => import("../components/PlotlyChart").then((m) => ({ default: m.PlotlyChart })));
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 const WIDTH = 420;
@@ -38,6 +38,8 @@ function ownedElsewhere(target: EventTarget | null): boolean {
  * sidebar's tables, the palette); Escape and the close button dispatch `inspect` with null.
  */
 export function TableInspector({ wid }: { wid: string }) {
+  // The overview is all charts: load the chart code alongside it rather than after it arrives.
+  useEffect(() => preloadCharts(), []);
   const store = useWorkspaceStoreApi();
   const target = useWorkspaceStore((s) => s.workspaces[wid]?.inspector ?? null);
   const { reduced, transition } = useReducedMotionSafe();

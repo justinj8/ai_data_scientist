@@ -14,11 +14,13 @@ import { LiveSteps } from "./LiveSteps";
 import { PILL } from "./pill";
 import { emptyThread, type Turn } from "./reducer";
 import { loadHistory, runAsk, stopAsk } from "./stream";
+import { preloadChartsWhenIdle } from "../../components/lazyChart";
 
 const LIVE_TAIL = 1200;
 
 /** Ask: a calm conversation. Questions as blue bubbles, answers that stream in, a floating composer. */
 export default function AskView({ wid, openSettings }: ViewProps) {
+  useEffect(() => preloadChartsWhenIdle(), []); // its charts then draw without waiting for Plotly
   const store = useWorkspaceStoreApi();
   const qc = useQueryClient();
   const thread = useWorkspaceStore((s) => s.workspaces[wid]?.thread ?? emptyThread);

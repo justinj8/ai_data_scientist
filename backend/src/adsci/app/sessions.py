@@ -106,6 +106,7 @@ class Session:
     model_id: str | None = None
     notebook: Any = None
     kernel: Any = None
+    kernel_starting: Any = None  # the asyncio.Task starting ``kernel``, while it starts
     kernel_user: str | None = None
     kernel_pool: KernelUserPool | None = None
     combine: Any = None  # CombineService: the workspace's combined datasets (set when the session is built)
@@ -144,6 +145,10 @@ class Session:
 
     def stop_kernel(self) -> bool:
         """Free the kernel's memory; it restarts on the next Python step (variables are lost)."""
+        starting, self.kernel_starting = self.kernel_starting, None
+        if starting is not None and not starting.done():
+            # Called from worker threads too: cancel on the task's own loop. Its cleanup stops what it had started.
+            starting.get_loop().call_soon_threadsafe(starting.cancel)
         if self.kernel is None:
             return False
         workdir = getattr(self.kernel, "workdir", None)

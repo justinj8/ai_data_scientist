@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     # After startup, import the slow libraries (models, plotting, provider SDKs) in a background thread, so the
     # port opens at once and the first question rarely waits for them. The test suite turns it off.
     warm_imports: bool = True
+    # Start the analysis kernel (about 2 s) as soon as a question comes in, while the model plans its first step,
+    # instead of when the first Python step needs it. Off where kernels come from a small sandbox pool, which a
+    # question that never runs Python mustn't hold. The test suite turns it off.
+    prestart_kernel: bool = True
     port: int = 8000  # set in Docker; otherwise the OS keychain holds the key
 
 

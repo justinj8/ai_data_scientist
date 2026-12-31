@@ -15,6 +15,7 @@ def _no_ambient_provider_keys(monkeypatch):
     monkeypatch.setenv("ADSCI_ALLOWED_HOSTS", '["127.0.0.1", "localhost", "testserver"]')
     # The startup warm-up imports plotly, sklearn and the SDKs in a thread; tests that want it turn it back on.
     monkeypatch.setenv("ADSCI_WARM_IMPORTS", "false")
+    monkeypatch.setenv("ADSCI_PRESTART_KERNEL", "false")  # questions in tests start no kernels they don't use
     for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY"):
         monkeypatch.delenv(k, raising=False)
 

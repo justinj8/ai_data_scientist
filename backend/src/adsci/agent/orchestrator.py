@@ -152,6 +152,7 @@ class Orchestrator:
         run.record = QuestionRecord(id=qid, question=question, model_id=model.id)
         run.prior_evidence = self._prior_evidence(session.history)
         ctx = ToolContext(session=session, settings=self.settings)
+        ctx.prestart_kernel()  # ready by the first Python step, which usually comes after a model turn or two
         tools = (await self.load_registry()).specs()
         system = await asyncio.to_thread(build_system_prompt, session, tools)  # reads schemas: blocking
         try:

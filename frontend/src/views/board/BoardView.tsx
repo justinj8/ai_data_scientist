@@ -26,6 +26,7 @@ import { BoardCard } from "./BoardCard";
 import { ExportMenu } from "./ExportMenu";
 import { CARD_GAP, cardDomId } from "./layout";
 import { boardKeyboardCoordinates, reorder } from "./reorder";
+import { preloadChartsWhenIdle } from "../../components/lazyChart";
 
 type Board = { insights: Insight[] };
 
@@ -44,6 +45,7 @@ const INSTRUCTIONS = {
 
 /** The pinned charts, tables, answers and findings, in a masonry grid you can reorder, annotate and export. */
 export default function BoardView({ wid }: ViewProps) {
+  useEffect(() => preloadChartsWhenIdle(), []); // its charts then draw without waiting for Plotly
   const qc = useQueryClient();
   const store = useWorkspaceStoreApi();
   const { reduced } = useReducedMotionSafe();

@@ -25,6 +25,7 @@ import {
   visibleFindings,
 } from "./briefingState";
 import { Welcome } from "./Welcome";
+import { preloadChartsWhenIdle } from "../../components/lazyChart";
 
 const GRID = "mx-auto mt-[30px] grid w-[min(860px,94%)] grid-cols-1 gap-[14px] min-[700px]:grid-cols-3";
 
@@ -35,6 +36,8 @@ export default function BriefingView({ wid }: ViewProps) {
   const schema = useQuery({ queryKey: ["schema", wid], queryFn: () => api.getSchema(wid) });
   const sources = schema.data?.sources;
   const withData = sources ? hasData(sources) : false;
+  // With data there will be charts here and on the Dashboard: have Plotly ready before the first one opens.
+  useEffect(() => (withData ? preloadChartsWhenIdle() : undefined), [withData]);
 
   // "empty" with data means a build should be starting; if it stays empty past the limit, stop polling.
   const [stalled, setStalled] = useState(false);

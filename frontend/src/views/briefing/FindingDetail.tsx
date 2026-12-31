@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, MessageCircle, Pin } from "lucide-react";
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import { toast } from "sonner";
 import { api } from "../../api/client";
 import type { Finding } from "../../api/types";
@@ -9,9 +9,9 @@ import { Button } from "../../ui/Button";
 import { Shimmer } from "../../ui/Shimmer";
 import { insightBlock, metricRows } from "./briefingState";
 import { evidenceStrength, STRENGTH_TONE } from "./evidence";
+import { Chart as PlotlyChart } from "../../components/lazyChart";
 
 // Plotly is large; load it only when a finding opens.
-const PlotlyChart = lazy(() => import("../../components/PlotlyChart").then((m) => ({ default: m.PlotlyChart })));
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const CHART_HEIGHT = 300;

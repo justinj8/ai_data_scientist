@@ -6,14 +6,22 @@ const react = vi.fn();
 const purge = vi.fn();
 const downloadImage = vi.fn();
 const spy = vi.fn();
+const spyFull = vi.fn();
+const reactFull = vi.fn();
+const purgeFull = vi.fn();
 
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
   document.documentElement.removeAttribute("data-theme");
-  vi.doMock("plotly.js-dist-min", () => {
+  // Charts of the common trace types draw with the cartesian bundle; the full one is a separate instance.
+  vi.doMock("plotly.js-cartesian-dist-min", () => {
     spy();
     return { default: { react, purge, downloadImage } };
+  });
+  vi.doMock("plotly.js-dist-min", () => {
+    spyFull();
+    return { default: { react: reactFull, purge: purgeFull, downloadImage } };
   });
 });
 afterEach(() => {
@@ -160,7 +168,7 @@ test("downloadChartPng goes through the same cached loader", async () => {
 test("a failed load shows a message and Retry loads the chart", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   let fail = true;
-  vi.doMock("plotly.js-dist-min", () => {
+  vi.doMock("plotly.js-cartesian-dist-min", () => {
     if (fail) throw new Error("chunk gone");
     return { default: { react, purge, downloadImage } };
   });
@@ -305,4 +313,38 @@ test("unmounting a chart takes its queued draw back", async () => {
   flush();
   await tick();
   expect(react).toHaveBeenCalledTimes(1);
+});
+
+
+test("common trace types draw with the cartesian bundle, without loading the full one", async () => {
+  const { PlotlyChart } = await import("./PlotlyChart");
+  render(<PlotlyChart figure={{ data: [{ type: "bar" }, { type: "histogram" }, { y: [1, 2] }, { type: "heatmap" }] }} />);
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(1));
+  expect(spyFull).not.toHaveBeenCalled();
+});
+
+test("a trace type the cartesian bundle lacks loads the full bundle", async () => {
+  const { PlotlyChart } = await import("./PlotlyChart");
+  render(<PlotlyChart figure={{ data: [{ type: "funnel", x: [3, 2], y: ["a", "b"] }] }} />);
+  await waitFor(() => expect(reactFull).toHaveBeenCalledTimes(1));
+  expect(react).not.toHaveBeenCalled();
+});
+
+test("a chart whose new figure needs the full bundle is cleared and redrawn with it", async () => {
+  const { PlotlyChart } = await import("./PlotlyChart");
+  const view = render(<PlotlyChart figure={{ data: [{ type: "bar" }] }} />);
+  await waitFor(() => expect(react).toHaveBeenCalledTimes(1));
+  view.rerender(<PlotlyChart figure={{ data: [{ type: "waterfall" }] }} />);
+  await waitFor(() => expect(reactFull).toHaveBeenCalledTimes(1));
+  expect(purge).toHaveBeenCalledTimes(1); // the cartesian instance let go of the plot first
+  expect(react).toHaveBeenCalledTimes(1);
+});
+
+test("once the full bundle is in, every chart uses it", async () => {
+  const { PlotlyChart } = await import("./PlotlyChart");
+  render(<PlotlyChart figure={{ data: [{ type: "scattergl" }] }} />);
+  await waitFor(() => expect(reactFull).toHaveBeenCalledTimes(1));
+  render(<PlotlyChart figure={{ data: [{ type: "bar" }] }} />);
+  await waitFor(() => expect(reactFull).toHaveBeenCalledTimes(2));
+  expect(spy).not.toHaveBeenCalled();
 });

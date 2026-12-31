@@ -26,6 +26,7 @@
     "cmdk": "^1.1.1",
     "lucide-react": "^1.74.0",
     "motion": "^14.14.0",
+    "plotly.js-cartesian-dist-min": "^4.3.0",
     "plotly.js-dist-min": "^4.3.0",
     "prism-react-renderer": "^2.4.1",
     "react": "^19.3.1",
