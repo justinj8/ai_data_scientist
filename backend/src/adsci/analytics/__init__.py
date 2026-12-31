@@ -27,6 +27,9 @@ _EXPORTS: dict[str, str] = {
     "survival_analysis": "survival",
     "explain_change": "drivers",
     "regression_analysis": "regression",
+    "diff_in_diff": "causal",
+    "propensity_weighting": "causal",
+    "interrupted_time_series": "causal",
     "association_test": "stats",
     "cohort_retention": "cohorts",
     "compare_groups": "stats",
@@ -39,6 +42,9 @@ _EXPORTS: dict[str, str] = {
 }
 
 __all__ = [
+    "diff_in_diff",
+    "propensity_weighting",
+    "interrupted_time_series",
     "bootstrap_ci",
     "plan_experiment",
     "concentration",
@@ -67,6 +73,7 @@ assert sorted(__all__) == sorted(_EXPORTS)
 
 if TYPE_CHECKING:
     from adsci.analytics.anomalies import detect_anomalies
+    from adsci.analytics.causal import diff_in_diff, interrupted_time_series, propensity_weighting
     from adsci.analytics.changepoints import detect_changepoints
     from adsci.analytics.cohorts import CohortResult, cohort_retention
     from adsci.analytics.customers import concentration, rfm_analysis

@@ -186,3 +186,44 @@ async def test_advanced_tools(ctx, name, args):
     import json
 
     json.dumps(out.data)  # grounding data must serialize
+
+
+ORDERS_MONTHLY_BY_REGION = {
+    "source": "files",
+    "sql": "select region, date_trunc('month', order_date) as month, sum(revenue) as revenue "
+           "from orders group by 1, 2",
+}
+
+
+async def test_diff_in_diff_tool(ctx):
+    out = await _run(ctx, "diff_in_diff", {
+        "data": ORDERS_MONTHLY_BY_REGION, "outcome": "revenue", "group_col": "region", "treated_value": "West",
+        "time_col": "month", "post_start": "2025-01-01", "unit_col": "region"})
+    assert [b.type for b in out.ui][:2] == ["metrics", "chart"]
+    assert "pre-trend test" in out.summary and "treated before" in out.summary
+    assert "diff_in_diff(df, outcome='revenue'" in out.code
+    assert "effect" in out.data and out.data["pre_periods"] == 24
+
+
+async def test_propensity_tool(ctx):
+    out = await _run(ctx, "propensity_weighting", {
+        "data": {"source": "files", "sql": "select revenue, promo, region, category, channel from orders"},
+        "outcome": "revenue", "treatment": "promo", "covariates": ["region", "category", "channel"]})
+    assert out.data["n_treated"] > 0 and out.data["ci_low"] < out.data["effect"] < out.data["ci_high"]
+    assert sum(b.type == "chart" for b in out.ui) == 2
+    assert "balance" in out.summary and "propensity_weighting(df" in out.code
+
+
+async def test_interrupted_time_series_tool(ctx):
+    out = await _run(ctx, "interrupted_time_series", {
+        "data": DAILY, "date_col": "order_date", "value_col": "revenue", "intervention": "2025-01-01"})
+    assert "level_change=" in out.summary and "placebo_level_p=" in out.summary
+    assert "series" not in out.data and out.data["pre_periods"] > 300
+    assert "interrupted_time_series(df" in out.code
+
+
+async def test_causal_tool_errors_go_back_to_the_model(ctx):
+    out = await default_registry().execute("propensity_weighting", {
+        "data": {"source": "files", "sql": "select revenue, promo, region from orders"},
+        "outcome": "revenue", "treatment": "promo", "covariates": ["promo"]}, ctx)
+    assert out.is_error and "can't also be covariates" in out.summary

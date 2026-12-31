@@ -32,7 +32,10 @@ code so you can verify it.
   | `detect_changepoints` | When a level shifted for good | Penalized binary segmentation on a regular series, before/after means with Welch tests, seasonality warning |
   | `bootstrap_ci` | CIs without a formula | BCa bootstrap for medians, percentiles, trimmed means, ratio metrics, one group or a difference |
   | `plan_experiment` | Sizing a test before it runs | Sample size per variant and run time for a target lift, power and alpha, Bonferroni for several arms |
-  | `cohort_retention` | Retention by signup cohort | Cohort matrix and retention curves |
+  | `diff_in_diff` | Effect of a change that reached one group | Two-way regression with errors clustered by unit (or HC3), the 2×2 table of means, the treated-minus-comparison gap per period, and a pre-period test for parallel trends |
+| `propensity_weighting` | Effect of a treatment that wasn't randomized | Logistic propensity scores, inverse propensity weighting and a doubly robust (AIPW) estimate with its CI; ATE or ATT; trims propensities outside [0.01, 0.99], reports overlap, covariate balance (SMD) before and after weighting, and effective sample sizes |
+| `interrupted_time_series` | Effect of an intervention on one series | Segmented regression on a regular series with the pre-period trend and weekday or month effects, Newey-West errors, level and slope change, cumulative effect against the counterfactual with a CI, and a placebo check halfway through the pre-period |
+| `cohort_retention` | Retention by signup cohort | Cohort matrix and retention curves |
   | `what_if` | Scenario on a fitted model | Reports a model prediction, not a causal estimate |
   | `run_sql`, `run_python`, `create_chart` | Anything else | Read-only SQL guard; a stateful Jupyter kernel |
 
@@ -56,6 +59,12 @@ code so you can verify it.
   in dark mode) with the interface on frosted-glass panes. Light and dark follow your system or a choice in
   Settings, and the panes turn solid when your system asks for reduced transparency. Also a ⌘K command palette, a
   table inspector with virtualized tables, and toasts.
+- **Causal estimates, with their assumptions checked:** "did the launch raise sales?" gets difference in
+  differences (with a parallel-trends check), propensity weighting (doubly robust, with overlap and balance
+  checks) or an interrupted time series (with a placebo check), depending on the data. Each result names the
+  assumption it rests on, and the reviewer flags causal language that isn't backed by one of these designs or
+  that ignores a failed check. On the sample data, propensity weighting puts the promo uplift on order revenue at
+  7.0% (95% CI 5.6% to 8.5%, after adjusting for region, category and channel), close to the 7.6% planted in it.
 - **Verified answers:** every number in an answer must appear in a tool result (at the precision shown), and a
   reviewer pass checks for causal over-reach, ignored assumptions and small samples. Problems trigger one revision;
   the answer is stamped *Verified* or *Needs review*.
