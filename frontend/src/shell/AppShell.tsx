@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { motion } from "motion/react";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState, type ComponentType } from "react";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { isMac, isPaletteShortcut, openPalette } from "../palette/openPalette";
 import { PaletteHost } from "../palette/PaletteHost";
@@ -13,7 +13,7 @@ import { isShortcutsKey, onOpenShortcuts } from "./shortcuts";
 import { ShortcutsSheet } from "./ShortcutsSheet";
 import { Sidebar } from "./Sidebar";
 import { Toolbar } from "./Toolbar";
-import { DEFAULT_VIEWS, PANEL_ID, tabId, VIEW_ORDER, type ViewComponents } from "./views";
+import { DEFAULT_VIEWS, PANEL_ID, tabId, VIEW_ORDER, type ViewComponents, type ViewProps } from "./views";
 import { useRecoverMissingWorkspace } from "./workspaceQueries";
 
 // Overlays load the first time they are needed, then stay mounted so their open/close animations and focus
@@ -75,6 +75,23 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
 
   useEffect(() => onOpenShortcuts(() => setShortcutsOpen(true)), []);
 
+  // Once the first view is up, fetch the other views and the inspector while the browser is idle. A view whose
+  // code is already in shows at once: one that has to load shows a placeholder, and React then keeps the view
+  // back until 300 ms after the placeholder appeared, however quickly the code arrived.
+  useEffect(() => {
+    const preload = () => {
+      for (const v of VIEW_ORDER) (views[v] as { preload?: () => void }).preload?.();
+      TableInspector.preload();
+    };
+    if (typeof requestIdleCallback !== "function") {
+      const t = setTimeout(preload, 500);
+      return () => clearTimeout(t);
+    }
+    const cancel = cancelIdleCallback;
+    const id = requestIdleCallback(preload, { timeout: 2000 });
+    return () => cancel(id);
+  }, [views]);
+
   // ⌘1–⌘5 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field;
   // ? shows the shortcuts, except while typing.
   useEffect(() => {
@@ -113,6 +130,23 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
   if (inspecting && !inspectorLoaded) setInspectorLoaded(true);
 
   const Current = views[view];
+  // A view whose code isn't in yet shows the placeholder here, outside Suspense, and swaps in once the code
+  // arrives. Through Suspense, React would hold the view back until 300 ms after the placeholder appeared.
+  const chunk = Current as Partial<{ isLoaded: () => boolean; load: () => Promise<void> }>;
+  const [, setArrived] = useState(0);
+  const [chunkFailed, setChunkFailed] = useState<{ view: ComponentType<ViewProps> } | null>(null);
+  const waiting = chunk.isLoaded !== undefined && !chunk.isLoaded() && chunkFailed?.view !== Current;
+  useEffect(() => {
+    if (!waiting || !chunk.load) return;
+    let live = true;
+    chunk.load().then(
+      () => live && setArrived((n) => n + 1),
+      () => live && setChunkFailed({ view: Current }), // render it anyway: its boundary shows the error and a retry
+    );
+    return () => {
+      live = false;
+    };
+  }, [waiting, Current, chunk]);
   const ask = view === "ask";
   // The Data map is its own scrolling canvas, edge to edge.
   const map = view === "data";
@@ -164,7 +198,8 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
             }
           >
             <Suspense fallback={<ViewFallback />}>
-              {wid && (
+              {wid && waiting && <ViewFallback />}
+              {wid && !waiting && (
                 <motion.div
                   key={`${wid}:${view}`}
                   variants={fadeSlide}

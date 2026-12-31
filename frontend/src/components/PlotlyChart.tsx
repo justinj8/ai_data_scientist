@@ -1,12 +1,12 @@
 import type * as PlotlyTypes from "plotly.js-dist-min";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { PlotlyFigure } from "../api/types";
 import { Button } from "../ui/Button";
 import { useReducedMotionSafe } from "../ui/motion";
 import { Shimmer } from "../ui/Shimmer";
 import { donutTotal, hasLegend, layer, styleLayout, styleTraces, themeColorAxis, tidyLayout } from "./chartStyle";
 import { colorway, cssVar, recolor } from "./chartTheme";
-import { loadPlotly, type PlotlyApi } from "./chartLibrary";
+import { loadPlotly, needsFullPlotly, type PlotlyApi } from "./chartLibrary";
 
 const UI_FONT = "-apple-system, BlinkMacSystemFont, SF Pro Text, Inter, sans-serif";
 const DISPLAY_FONT = "Instrument Sans Variable, -apple-system, BlinkMacSystemFont, sans-serif";
@@ -103,6 +103,8 @@ export function PlotlyChart({
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [theme, setTheme] = useState(0); // bumped on a light/dark switch to redraw in the new colors
+  // Most charts draw with Plotly's smaller cartesian bundle; a trace type it lacks switches to the full one.
+  const full = useMemo(() => needsFullPlotly(figure.data), [figure.data]);
   // A chart draws only once it is near the scroll area: a dashboard of a dozen charts then draws the few on
   // screen first instead of all of them at once. Without IntersectionObserver (old browsers, tests) every
   // chart counts as visible.
@@ -129,7 +131,10 @@ export function PlotlyChart({
     const el = ref.current;
     if (!el) return;
     let cancelled = false;
-    void loadPlotly().then(
+    const previous = api.current;
+    api.current = undefined;
+    if (previous) setReady(false); // switching to the full bundle: draw again once it is in
+    void loadPlotly(full).then(
       (loaded) => {
         if (cancelled) return;
         api.current = loaded;
@@ -156,9 +161,9 @@ export function PlotlyChart({
       cancelled = true;
       observer.disconnect();
       scheme?.removeEventListener?.("change", onScheme);
-      api.current?.purge(el);
+      (api.current ?? previous)?.purge(el);
     };
-  }, [attempt]);
+  }, [attempt, full]);
 
   useEffect(() => {
     const el = ref.current;
@@ -304,7 +309,7 @@ export function PlotlyChart({
 export async function downloadChartPng(el: HTMLElement, name: string) {
   const plot = el.querySelector(".js-plotly-plot") as (HTMLElement & { data?: unknown[]; layout?: Record<string, unknown> }) | null;
   if (!plot) return;
-  const api = await loadPlotly();
+  const api = await loadPlotly(needsFullPlotly(plot.data));
   const options = { format: "png" as const, filename: name, width: 1200, height: 700 };
   const solid = cssVar("--glass-solid") || "#ffffff";
   if (plot.data && plot.layout) {

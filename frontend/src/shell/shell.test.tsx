@@ -6,6 +6,7 @@ import type { DatasetOut, Insight, SourceOut, Workspace } from "../api/types";
 import { createWorkspaceStore, WorkspaceStoreProvider, type View, type WorkspaceStore } from "../state/workspaces";
 import { OPEN_PALETTE_EVENT } from "../palette/openPalette";
 import { AppShell, type ViewComponents } from "./AppShell";
+import type { ViewProps } from "./views";
 import { openShortcuts } from "./shortcuts";
 
 vi.mock("../api/client", async (importActual) => ({
@@ -105,6 +106,7 @@ afterEach(() => {
 
 function renderShell(
   opts: {
+    views?: ViewComponents;
     schema?: SourceOut[];
     insights?: Insight[];
     workspaces?: Workspace[];
@@ -145,11 +147,44 @@ function renderShell(
   return render(
     <QueryClientProvider client={qc}>
       <WorkspaceStoreProvider store={store}>
-        <AppShell views={stubViews} />
+        <AppShell views={opts.views ?? stubViews} />
       </WorkspaceStoreProvider>
     </QueryClientProvider>,
   );
 }
+
+test("a view whose code is still loading shows a placeholder, then the view, without Suspense", RADIX, async () => {
+  let arrive!: () => void;
+  const factory = vi.fn(
+    () => new Promise<{ default: ViewComponents["board"] }>((resolve) => {
+      arrive = () => resolve({ default: () => <p>Slow board</p> });
+    }),
+  );
+  const { lazyRetry } = await import("../ui/lazyRetry");
+  const board = lazyRetry(factory, { message: "Couldn't load this view." });
+  vi.stubGlobal("requestIdleCallback", undefined); // keep the idle preload out of the way
+  renderShell({ views: { ...stubViews, board } });
+  await user.click(screen.getByRole("tab", { name: "Board" }));
+  await waitFor(() => expect(factory).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText("Slow board")).toBeNull();
+  await act(async () => arrive());
+  expect(await screen.findByText("Slow board")).toBeInTheDocument();
+});
+
+test("the other views load while the browser is idle", RADIX, async () => {
+  const idle: (() => void)[] = [];
+  vi.stubGlobal("requestIdleCallback", (fn: () => void) => idle.push(fn));
+  vi.stubGlobal("cancelIdleCallback", () => {});
+  const preload = vi.fn();
+  const views = Object.fromEntries(
+    Object.entries(stubViews).map(([k, V]) => [k, Object.assign((p: ViewProps) => <V {...p} />, { preload })]),
+  ) as unknown as ViewComponents;
+  renderShell({ views });
+  await screen.findByText("Briefing content");
+  expect(preload).not.toHaveBeenCalled();
+  act(() => idle.forEach((fn) => fn()));
+  expect(preload).toHaveBeenCalledTimes(5);
+});
 
 const view = (): View => store.getWorkspace(store.getState().activeId!).view;
 

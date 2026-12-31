@@ -1,32 +1,30 @@
-import { lazy, useState, type ComponentProps, type ComponentType } from "react";
+import { useState, type ComponentType } from "react";
 import { ChunkBoundary } from "./ChunkBoundary";
+import { preloadable } from "./preloadable";
 
 type Options = { message: string; reload?: boolean; className?: string; onError?: () => void; onRetry?: () => void };
 
 /**
- * `React.lazy` with a failure path. A rejected lazy component stays rejected for good, so retrying needs a
+ * `preloadable` with a failure path. A rejected lazy component stays rejected for good, so retrying needs a
  * fresh `lazy()`; this wraps one in a ChunkBoundary whose "Try again" makes it. Keep your own Suspense outside.
  * `reset()` swaps in a fresh lazy for callers that remount the component themselves.
  */
 export function lazyRetry<P extends object>(factory: () => Promise<{ default: ComponentType<P> }>, options: Options) {
-  let Inner = lazy(factory);
-  const reset = () => {
-    Inner = lazy(factory);
-  };
+  const Inner = preloadable(factory);
   function Wrapper(props: P) {
     const [, bump] = useState(0);
     return (
       <ChunkBoundary
         {...options}
         onRetry={() => {
-          reset();
+          Inner.reset();
           options.onRetry?.();
           bump((n) => n + 1);
         }}
       >
-        <Inner {...(props as ComponentProps<typeof Inner>)} />
+        <Inner {...props} />
       </ChunkBoundary>
     );
   }
-  return Object.assign(Wrapper, { reset });
+  return Object.assign(Wrapper, { reset: Inner.reset, preload: Inner.preload, load: Inner.load, isLoaded: Inner.isLoaded });
 }

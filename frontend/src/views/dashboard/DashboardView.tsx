@@ -1,12 +1,12 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownRight, ArrowUpRight, ChevronDown, Database, FlaskConical, Pin, RefreshCw, Upload, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, ApiError } from "../../api/client";
 import type { Dashboard, DashAgg, DashBreakdown, DashDistribution, DashFormat, DashGrain, DashKpi, PlotlyFigure } from "../../api/types";
 import { resolveFigure } from "../../components/chartTheme";
 import type { ChartPoint } from "../../components/PlotlyChart";
-import { loadPlotly } from "../../components/chartLibrary";
+import { Chart, preloadCharts } from "../../components/lazyChart";
 import type { ViewProps } from "../../shell/views";
 import { useDataActions } from "../../shell/useDataActions";
 import { useWorkspaceStoreApi } from "../../state/workspaces";
@@ -46,13 +46,12 @@ import { concentration, direction, trendSummary, type TrendSummary } from "./ins
 
 // Loaded on first use, as in the other views: a static import would list the chart chunk in the entry
 // bundle's preload map.
-const LazyChart = lazy(() => import("../../components/PlotlyChart").then((m) => ({ default: m.PlotlyChart })));
 
-function PlotlyChart(props: ComponentProps<typeof LazyChart>) {
+function PlotlyChart(props: ComponentProps<typeof Chart>) {
   return (
     <Suspense fallback={<Shimmer className="w-full" style={{ height: props.height }} />}>
       {/* Dashboard charts glide to their new values when a filter or setting changes. */}
-      <LazyChart animate {...props} />
+      <Chart animate {...props} />
     </Suspense>
   );
 }
@@ -96,10 +95,10 @@ export default function DashboardView({ wid }: ViewProps) {
     mutationFn: () => api.dashboard(wid, { ...query, reload: true }),
     onSuccess: (d) => qc.setQueryData(key, d),
   });
-  // There is data, so there will be charts: start fetching Plotly (~1.4 MB) now, while the dashboard is
-  // still being built, rather than after the first chart mounts. A failed load is retried by the charts.
+  // There is data, so there will be charts: start fetching the chart code now, while the dashboard is still
+  // being built, rather than after the first chart mounts.
   useEffect(() => {
-    if (withData) loadPlotly().catch(() => {});
+    if (withData) preloadCharts();
   }, [withData]);
 
   if (schema.isPending) return null;

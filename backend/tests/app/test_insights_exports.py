@@ -169,3 +169,25 @@ def test_html_report_neutralizes_script_links():
                      '<a href="#top">t</a><a href="mailto:a@b.c">m</a>')
     assert 'javascript' not in out.lower() and "data:" not in out
     assert 'href="https://ok.example/a:b"' in out and 'href="#top"' in out and 'href="mailto:a@b.c"' in out
+
+
+def test_overview_histograms_are_counted_on_the_server():
+    import numpy as np
+    import pandas as pd
+
+    from adsci.app.overview import build_overview
+
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({"units": rng.integers(1, 6, 60_000), "price": rng.gamma(2.0, 30.0, 60_000)})
+    df.loc[::7, "price"] = np.nan
+    o = build_overview(df)
+    hists = {d["title"]: d["figure"]["data"][0] for d in o["distributions"]}
+    units, price = hists["units"], hists["price"]
+    # Counts, not 60,000 raw values: the whole overview stays small.
+    assert len(json.dumps(o)) < 60_000
+    assert units["type"] == "histogram" and units["histfunc"] == "sum"
+    assert units["x"] == [1.0, 2.0, 3.0, 4.0, 5.0] and sum(units["y"]) == 60_000  # whole numbers, one bin each
+    assert units["xbins"]["size"] == 1.0 and units["xbins"]["start"] == 0.5
+    assert sum(price["y"]) == df["price"].notna().sum() and len(price["x"]) <= 40
+    bins = price["xbins"]
+    assert all(bins["start"] <= x <= bins["end"] for x in price["x"])

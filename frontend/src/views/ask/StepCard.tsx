@@ -1,18 +1,20 @@
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import { motion } from "motion/react";
-import { lazy, Suspense, useId, useState } from "react";
+import { Suspense, useEffect, useId, useState } from "react";
 import { CodeBlock } from "../../components/CodeBlock";
 import { Shimmer } from "../../ui/Shimmer";
 import { Spinner } from "../../ui/Spinner";
 import { fadeSlide, useReducedMotionSafe } from "../../ui/motion";
 import { TOOL_LABELS } from "./labels";
 import type { Step } from "./reducer";
+import { preloadable } from "../../ui/preloadable";
 
 // Outputs can hold Plotly charts; load the renderer only when a step is opened.
-const BlockView = lazy(() => import("../../components/BlockView").then((m) => ({ default: m.BlockView })));
+const BlockView = preloadable(() => import("../../components/BlockView").then((m) => ({ default: m.BlockView })));
 
 /** One step in "How I got this": a row that opens to its SQL or Python and its output. */
 export function StepCard({ step, index }: { step: Step; index: number }) {
+  useEffect(() => BlockView.preload(), []); // so opening a step shows its tables at once
   const [open, setOpen] = useState(false);
   const id = useId();
   const { transition } = useReducedMotionSafe();

@@ -1,5 +1,5 @@
 import { ImageDown } from "lucide-react";
-import { lazy, Suspense, useRef } from "react";
+import { Suspense, useRef } from "react";
 import type { ChartBlock } from "../../api/types";
 import { Markdown } from "../../components/Markdown";
 import { fileStem } from "../../components/csv";
@@ -10,9 +10,9 @@ import { splitFollowUps, splitHeadline } from "./headline";
 import { HowIGotThis } from "./HowIGotThis";
 import type { Step, Turn } from "./reducer";
 import { VerificationBadge } from "./VerificationBadge";
+import { Chart as PlotlyChart } from "../../components/lazyChart";
 
 // Plotly is large; load it only when an answer has a chart.
-const PlotlyChart = lazy(() => import("../../components/PlotlyChart").then((m) => ({ default: m.PlotlyChart })));
 
 const CHART_HEIGHT = 260;
 

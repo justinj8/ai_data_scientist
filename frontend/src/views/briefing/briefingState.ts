@@ -4,8 +4,9 @@ export type BriefingPhase = "nodata" | "reading" | "ready" | "error";
 
 /** Cards shown before "Show N more findings". */
 export const FIRST_FINDINGS = 3;
-/** How often to re-read the briefing status while a build runs. */
-export const POLL_MS = 1500;
+/** How often to re-read the briefing status while a build runs. A build takes 1 to 3 seconds and each check is
+ * a few milliseconds of server time, so a short interval shows the briefing up to a second sooner. */
+export const POLL_MS = 500;
 /** How long "empty" (a build that should be starting) is polled before it is shown as an error. */
 export const EMPTY_POLL_LIMIT_MS = 60_000;
 export const STALLED_MESSAGE = "The briefing didn't start. Try again, or ask a question about your data.";

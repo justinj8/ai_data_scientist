@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+
+import numpy as np
 import pandas as pd
 
 from adsci.analytics.profile import profile_frame
@@ -9,8 +12,44 @@ from adsci.kernel.plotly_json import figure_to_plain
 from adsci.tools.base import ChartBlock, Metric, frame_to_table
 
 MAX_DISTRIBUTIONS = 8
-SAMPLE_FOR_PLOTS = 50_000
 PREVIEW_ROWS = 200
+HIST_BINS = 40
+
+
+def _bins(values: np.ndarray) -> tuple[float, float, float]:
+    """Start, end and width of up to ``HIST_BINS`` round-numbered bins over ``values`` (Plotly's own choice of
+    1, 2, 2.5 or 5 times a power of ten; whole numbers keep bins at least 1 wide, so each value has its own)."""
+    lo, hi = float(values.min()), float(values.max())
+    raw = (hi - lo) / HIST_BINS or 1.0
+    power = 10.0 ** math.floor(math.log10(raw))
+    size = next(m * power for m in (1, 2, 2.5, 5, 10) if m * power >= raw)
+    whole = bool(np.all(np.mod(values, 1) == 0))
+    if whole:
+        size = max(size, 1.0)
+    start = math.floor(lo / size) * size - (0.5 if whole else 0)  # whole numbers sit inside a bin, not on an edge
+    end = start + size * (math.floor((hi - start) / size) + 1)
+    return round(start, 12), round(end, 12), round(size, 12)
+
+
+def _histogram(series: pd.Series, name: str):
+    """A histogram counted here rather than in the browser: Plotly would otherwise be sent every value (four
+    numeric columns of a 50,000-row sample came to over a megabyte) and bin them on the main thread."""
+    import plotly.graph_objects as go
+
+    values = pd.to_numeric(series, errors="coerce").to_numpy(dtype="float64", na_value=np.nan)
+    values = values[np.isfinite(values)]
+    if not len(values):
+        return go.Figure(layout={"title": name})
+    start, end, size = _bins(values)
+    counts, edges = np.histogram(values, bins=np.linspace(start, end, round((end - start) / size) + 1))
+    keep = counts > 0
+    centers = np.round((edges[:-1] + edges[1:]) / 2, 12)[keep]
+    # A histogram trace that sums the given counts into the same bins draws exactly as if it had binned the
+    # values itself, and keeps Plotly's bin-range hover labels and the app's histogram styling.
+    trace = go.Histogram(x=centers.tolist(), y=counts[keep].tolist(), histfunc="sum",
+                         xbins={"start": start, "end": end, "size": size},
+                         hovertemplate=f"{name}=%{{x}}<br>count=%{{y}}<extra></extra>")
+    return go.Figure(trace, layout={"title": name})
 
 
 def build_overview(df: pd.DataFrame) -> dict:
@@ -29,13 +68,12 @@ def build_overview(df: pd.DataFrame) -> dict:
         d = pd.to_datetime(df[dates[0]], errors="coerce").dropna()
         if len(d):
             metrics.append(Metric(label="Date range", value=f"{d.min():%Y-%m-%d} → {d.max():%Y-%m-%d}", detail=dates[0]))
-    plot_df = df.sample(SAMPLE_FOR_PLOTS, random_state=0) if len(df) > SAMPLE_FOR_PLOTS else df
     charts: list[ChartBlock] = []
     for c in p.columns:
         if len(charts) >= MAX_DISTRIBUTIONS:
             break
         if c.semantic == "numeric":
-            fig = px.histogram(plot_df, x=c.name, nbins=40, title=c.name)
+            fig = _histogram(df[c.name], c.name)
         elif c.semantic in ("categorical", "boolean") and c.top_values:
             top = pd.DataFrame(c.top_values)
             top["value"] = top["value"].astype(str)

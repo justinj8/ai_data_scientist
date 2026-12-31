@@ -2,7 +2,7 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Download, Ellipsis, GripVertical, Trash2 } from "lucide-react";
 import { motion } from "motion/react";
-import { lazy, Suspense, useRef, useState, type KeyboardEvent } from "react";
+import { Suspense, useRef, useState, type KeyboardEvent } from "react";
 import { toast } from "sonner";
 import type { Insight, UIBlock } from "../../api/types";
 import { downloadCsv } from "../../components/csv";
@@ -13,9 +13,9 @@ import { Menu, type MenuItem } from "../../ui/Menu";
 import { useReducedMotionSafe } from "../../ui/motion";
 import { Shimmer } from "../../ui/Shimmer";
 import { CARD_GAP, cardDomId } from "./layout";
+import { Chart as PlotlyChart } from "../../components/lazyChart";
 
 // Plotly is large; load it only when the board has a chart.
-const PlotlyChart = lazy(() => import("../../components/PlotlyChart").then((m) => ({ default: m.PlotlyChart })));
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const CHART_HEIGHT = 240;

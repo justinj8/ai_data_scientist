@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
@@ -16,6 +18,8 @@ from adsci.data.base import DataRef
 from adsci.data.sql_guard import UnsafeSQLError, random_sample_sql
 from adsci.kernel.pool import PoolExhausted
 from adsci.llm.types import INVALID_ARGS_KEY, ToolSpec
+
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- UI blocks
 
@@ -131,30 +135,64 @@ class ToolContext:
         return s.notebook
 
     async def kernel(self):
+        """The workspace's kernel, started on first use. Callers share one start: a step that needs the kernel
+        while ``prestart_kernel`` is still starting it waits for that start rather than starting another."""
+        s = self.session
+        if s.kernel is None:
+            if s.kernel_starting is None:
+                s.kernel_starting = asyncio.ensure_future(self._start_kernel())
+            task = s.kernel_starting
+            try:
+                await asyncio.shield(task)  # a step that is cancelled leaves the start to finish for the next one
+            finally:
+                if task.done() and s.kernel_starting is task:
+                    s.kernel_starting = None
+        return s.kernel
+
+    def prestart_kernel(self) -> None:
+        """Start the kernel in the background if it isn't running, so the first Python step finds it ready.
+        Only where kernels aren't drawn from a limited sandbox pool, and only when ``prestart_kernel`` is on."""
+        s = self.session
+        if not self.settings.prestart_kernel or s.kernel is not None or s.kernel_starting is not None:
+            return
+        if s.kernel_pool is not None and s.kernel_pool.enabled:
+            return
+        task = s.kernel_starting = asyncio.ensure_future(self._start_kernel())
+
+        def done(t: asyncio.Task) -> None:
+            if s.kernel_starting is t:
+                s.kernel_starting = None
+            if not t.cancelled() and t.exception() is not None:
+                # The step that needs the kernel starts it again and reports the failure itself.
+                log.info("kernel prestart failed: %s", t.exception())
+
+        task.add_done_callback(done)
+
+    async def _start_kernel(self) -> None:
         from adsci.kernel.manager import KernelSession
 
         s = self.session
-        if s.kernel is None:
-            user = s.kernel_pool.acquire() if s.kernel_pool is not None else None
-            root = self.settings.kernel_work_root
-            k = KernelSession(
-                s.id,
-                (root / s.id) if root else s.dir / "work",
-                internal_url=self.settings.internal_base_url,
-                token=s.internal_token,
-                preview_rows=self.settings.preview_rows,
-                run_as=user,
-                group=user,  # each sandbox user has a same-named private group
-            )
-            try:
-                await k.start()
-            except BaseException:
-                if s.kernel_pool is not None:
-                    s.kernel_pool.release(user, k.workdir)
-                raise
-            s.kernel = k
-            s.kernel_user = user
-        return s.kernel
+        user = s.kernel_pool.acquire() if s.kernel_pool is not None else None
+        root = self.settings.kernel_work_root
+        k = KernelSession(
+            s.id,
+            (root / s.id) if root else s.dir / "work",
+            internal_url=self.settings.internal_base_url,
+            token=s.internal_token,
+            preview_rows=self.settings.preview_rows,
+            run_as=user,
+            group=user,  # each sandbox user has a same-named private group
+        )
+        try:
+            await k.start()
+        except BaseException:
+            with contextlib.suppress(Exception):
+                k.close_sync()  # a start that failed or was cancelled halfway leaves no kernel process behind
+            if s.kernel_pool is not None:
+                s.kernel_pool.release(user, k.workdir)
+            raise
+        s.kernel = k
+        s.kernel_user = user
 
     async def query(self, source: str, sql: str, limit: int | None = None) -> pd.DataFrame:
         src = self.session.get_source(source)
