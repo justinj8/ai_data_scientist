@@ -13,6 +13,7 @@ def registry_tools() -> list:
     )
     from adsci.tools.causal_tools import DiDTool, ITSTool, PropensityTool
     from adsci.tools.chart_tool import CreateChartTool
+    from adsci.tools.context_tool import SearchContextTool
     from adsci.tools.experiment_tools import ABTestTool, CohortTool, WhatIfTool
     from adsci.tools.insight_tools import ExplainChangeTool, RegressionTool
     from adsci.tools.model_tool import TrainModelTool
@@ -25,4 +26,4 @@ def registry_tools() -> list:
     return [ProfileTool(), RunSQLTool(), RunPythonTool(), CreateChartTool(), StatsTestTool(), TrainModelTool(), ForecastTool(), AnomalyTool(), SegmentTool(),
             ABTestTool(), CohortTool(), WhatIfTool(), ExplainChangeTool(), RegressionTool(),
             SurvivalTool(), FunnelTool(), RFMTool(), ConcentrationTool(), ChangePointTool(), BootstrapTool(),
-            PlanExperimentTool(), DiDTool(), PropensityTool(), ITSTool()]
+            PlanExperimentTool(), DiDTool(), PropensityTool(), ITSTool(), SearchContextTool()]

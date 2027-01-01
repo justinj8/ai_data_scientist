@@ -37,7 +37,8 @@ CRITIC_SYSTEM = (
     "drives, leads to) drawn from observational data, unless it comes from a difference-in-differences, propensity "
     "weighting or interrupted time series result and the answer states the assumption it rests on; causal claims "
     "that ignore a failed check in those results (parallel trends, overlap or balance, placebo); ignoring failed assumptions or warnings shown in the "
-    "results; presenting a non-significant result as a real difference; conclusions from very small samples. "
+    "results; presenting a non-significant result as a real difference; conclusions from very small samples; "
+    "computing a metric differently from a business definition the user set, when definitions are given. "
     "Long tool results are shown clipped (marked …[clipped]…), so a supporting number may be in the hidden part: "
     "do not flag a claim as unsupported only because its evidence could be in a clipped result. "
     'Return JSON {"issues": [...]} with at most 5 short, specific items, or an empty list if the answer is sound.'
@@ -159,14 +160,18 @@ class Verifier:
         self.settings = settings
 
     async def verify(self, question: str, answer: str, outputs: list, adapter, model,
-                     prior_evidence: list[str] | None = None) -> VerificationResult:
+                     prior_evidence: list[str] | None = None, definitions: str = "") -> VerificationResult:
         """Check ``answer`` against this run's ``outputs``.
 
         ``prior_evidence`` (earlier tool results and answers in the conversation) also grounds numbers, so a
         follow-up may reuse figures already established; the critic still sees only this run's results.
+        ``definitions`` (the workspace's metric definitions and rules) let the critic flag an answer that computes
+        a defined metric some other way.
         """
         evidence: list = list(prior_evidence or [])
         for o in outputs:
+            if not getattr(o, "grounds", True):
+                continue
             evidence.append(o.summary)
             if o.data is not None:
                 evidence.append(o.data)
@@ -174,8 +179,10 @@ class Verifier:
         result = VerificationResult(ungrounded=list(dict.fromkeys(m.raw for m in ungrounded)))
         if self.settings.verifier_critic and outputs:
             results_text = evidence_prompt([o.summary for o in outputs])
+            defs = (f"Business definitions and rules the user set (the answer must follow them):\n{definitions}\n\n"
+                    if definitions else "")
             prompt = (
-                f"Question:\n{question}\n\nTool results:\n{results_text}\n\n"
+                f"Question:\n{question}\n\n{defs}Tool results:\n{results_text}\n\n"
                 f"Answer to review:\n{answer}"
             )
             try:

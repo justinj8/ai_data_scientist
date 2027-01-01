@@ -126,6 +126,7 @@ export function CommandPalette({
         openTable: (target) => store.dispatch(wid, { type: "inspect", target }),
         combine: () => data.combine(),
         openDataMap: () => store.dispatch(wid, { type: "view", view: "data" }),
+        openContext: () => store.dispatch(wid, { type: "view", view: "context" }),
         openDashboard: () => store.dispatch(wid, { type: "view", view: "dashboard" }),
         refreshSnapshots: () => {
           api

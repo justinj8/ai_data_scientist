@@ -19,6 +19,7 @@ from adsci.app.public.connections import check_public_connection, is_sample_db, 
 from adsci.app.store import WorkspaceRow, WorkspaceStore
 from adsci.auth.store import load_store_key
 from adsci.config import Settings
+from adsci.context.models import WorkspaceContext
 from adsci.data.base import DataSource
 from adsci.data.databases import ConnectionConfig, ConnectionFailed, SQLAlchemyDataSource
 from adsci.data.files import FileDataSource
@@ -109,6 +110,7 @@ class Session:
     kernel_starting: Any = None  # the asyncio.Task starting ``kernel``, while it starts
     kernel_user: str | None = None
     kernel_pool: KernelUserPool | None = None
+    context: WorkspaceContext = field(default_factory=WorkspaceContext)  # the user's business context
     combine: Any = None  # CombineService: the workspace's combined datasets (set when the session is built)
     internal_token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     last_active: datetime = field(default_factory=_now)
@@ -249,9 +251,27 @@ class SessionManager:
         # Unloadable question rows simply stay in the table: questions are saved by upsert, never replace-all.
         s.questions, _ = _load_rows(row.id, "question", QuestionRecord, self.store.questions(row.id))
         s.insights, s.unloaded_insights = _load_rows(row.id, "insight", Insight, self.store.insights(row.id))
+        s.context = self._load_context(row.id)
         for n, ins in enumerate(s.insights):
             ins.order = n
         return s
+
+    def _load_context(self, wid: str) -> WorkspaceContext:
+        raw = self.store.context(wid)
+        if raw is None:
+            return WorkspaceContext()
+        try:
+            return WorkspaceContext.model_validate(raw)
+        except ValidationError as e:
+            # Kept in the store untouched until the user saves a new context; the agent works without it meanwhile.
+            log.warning("Workspace %s: business context could not be loaded (%s)", wid, _why(e))
+            return WorkspaceContext()
+
+    def save_context(self, s: Session, ctx: WorkspaceContext) -> None:
+        """Write the context through, then make it the session's."""
+        self.store.put_context(s.id, ctx.model_dump(mode="json"))
+        s.context = ctx
+        self.store.touch(s.id)
 
     def _restore_datasets(self, s: Session) -> None:
         """Attach the combined-dataset service, recreate missing views and register the ``combined`` source."""

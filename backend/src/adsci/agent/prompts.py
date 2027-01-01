@@ -6,6 +6,8 @@ from adsci.combine.source import COMBINED_SOURCE
 from adsci.llm.types import ToolSpec
 
 SCHEMA_BUDGET = 12_000
+CONTEXT_BUDGET = 8_000
+MAX_VERIFIED_LISTED = 30
 
 ROLE = """You are an expert data scientist working with a user on their data. You answer questions by \
 running analyses with your tools, not from memory. Work like a careful senior data scientist: \
@@ -55,6 +57,16 @@ soften the claim when its check failed.
 questions. Use short Markdown sections and bullet points. Do not repeat tables the user already sees."""
 
 
+CONTEXT_RULES = """Business context:
+- The user wrote the business context below. Follow it: its metric definitions, rules and column notes override \
+your own assumptions about what the data means.
+- When a question involves a defined metric, compute it exactly as defined (run its SQL if it has one) and name the \
+definition you used in the answer.
+- When a verified answer matches the question, fetch it with search_context and reuse its method, re-running its \
+queries: the data may have changed since. Say that you followed a verified answer.
+- If the context doesn't define something the question depends on, say which assumption you made."""
+
+
 KERNEL_NOTE = (
     "Note: the Python kernel was restarted since earlier questions; variables from earlier steps "
     "no longer exist, so re-create anything you need."
@@ -100,9 +112,59 @@ def schema_section(session) -> str:
     return text or "\n(No data sources are connected yet. Ask the user to upload a file or connect a database.)"
 
 
+def context_section(ctx) -> str:
+    """The workspace's business context as prompt text, within ``CONTEXT_BUDGET`` (the rest is a search away)."""
+    if ctx is None or ctx.empty:
+        return ""
+    parts: list[str] = []
+    if ctx.about:
+        parts.append(f"About the business:\n{ctx.about}")
+    if ctx.rules:
+        parts.append("Rules:\n" + "\n".join(f"- {r}" for r in ctx.rules))
+    if ctx.metrics:
+        lines = ["Metric definitions:"]
+        for m in ctx.metrics:
+            unit = f" ({m.unit})" if m.unit else ""
+            lines.append(f"- {m.name}{unit}: {m.definition}")
+            if m.sql:
+                lines.append(f"  SQL{f' on source {m.source}' if m.source else ''}: {m.sql}")
+        parts.append("\n".join(lines))
+    if ctx.columns:
+        by_table: dict[tuple[str, str], list[str]] = {}
+        for n in ctx.columns:
+            by_table.setdefault((n.source, n.table), []).append(f"{n.column}: {n.description}")
+        parts.append("Column notes:\n" + "\n".join(f"- {s}.{t}: " + "; ".join(v) for (s, t), v in by_table.items()))
+    if ctx.verified:
+        shown = ctx.verified[-MAX_VERIFIED_LISTED:]
+        more = len(ctx.verified) - len(shown)
+        lines = ["Verified answers (use search_context to see their answers and queries):"]
+        lines += [f"- [{v.id}] {v.question[:200]}" for v in shown]
+        if more:
+            lines.append(f"- ...and {more} older ones (search_context finds them).")
+        parts.append("\n".join(lines))
+    text = "\n\n".join(parts)
+    if len(text) > CONTEXT_BUDGET:
+        text = text[: CONTEXT_BUDGET - 120].rsplit("\n", 1)[0] + (
+            "\n(The business context is long and was cut here; use search_context to find the rest.)")
+    return text
+
+
+def definitions_text(ctx) -> str:
+    """Metric definitions and rules, for the reviewer: what the answer must agree with."""
+    if ctx is None:
+        return ""
+    lines = [f"- Metric {m.name}: {m.definition}" + (f" (SQL: {m.sql})" if m.sql else "") for m in ctx.metrics]
+    lines += [f"- Rule: {r}" for r in ctx.rules]
+    return "\n".join(lines)[:CONTEXT_BUDGET]
+
+
 def build_system_prompt(session, tools: list[ToolSpec]) -> str:
     tool_lines = "\n".join(f"- {t.name}: {t.description}" for t in tools)
-    prompt = f"{ROLE}\n\n{RULES}\n\nTools:\n{tool_lines}\n\nData sources:{schema_section(session)}"
+    ctx_text = context_section(getattr(session, "context", None))
+    rules = f"{RULES}\n\n{CONTEXT_RULES}" if ctx_text else RULES
+    prompt = f"{ROLE}\n\n{rules}\n\nTools:\n{tool_lines}\n\nData sources:{schema_section(session)}"
+    if ctx_text:
+        prompt += f"\n\nBusiness context (from the user):\n{ctx_text}"
     if session.kernel_is_new:
         prompt += f"\n\n{KERNEL_NOTE}"
     return prompt
