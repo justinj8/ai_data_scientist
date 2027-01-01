@@ -1,6 +1,7 @@
 import { BarChart3, Check, Code2, Database, FlaskConical, LineChart, ScanSearch, Sparkles, X, type LucideIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { useElapsed } from "../../hooks/useElapsed";
 import { useReducedMotionSafe } from "../../ui/motion";
 import { Spinner } from "../../ui/Spinner";
 import { formatDuration } from "./headline";
@@ -18,16 +19,6 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   detect_anomalies: ScanSearch,
   segment: Sparkles,
 };
-
-/** Seconds since `since`, ticking ten times a second while mounted. */
-function useElapsed(since: number) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 100);
-    return () => clearInterval(id);
-  }, []);
-  return Math.max(0, (now - since) / 1000);
-}
 
 /** While a question runs: each step as it starts, with a spinner until it finishes and then its time, and
  *  a last line for what the model is doing between steps. */
@@ -67,12 +58,12 @@ export function LiveSteps({ turn }: { turn: Turn }) {
   );
 }
 
-function Marker({ tone = "idle", children }: { tone?: "idle" | "ok" | "bad"; children: ReactNode }) {
+export function Marker({ tone = "idle", children }: { tone?: "idle" | "ok" | "bad"; children: ReactNode }) {
   const ring = tone === "ok" ? "bg-green text-white" : tone === "bad" ? "bg-red text-white" : "bg-bg text-secondary";
   return <span className={`relative z-10 flex size-[19px] shrink-0 items-center justify-center rounded-full ${ring}`}>{children}</span>;
 }
 
-function StepRow({ step }: { step: Step }) {
+export function StepRow({ step }: { step: Step }) {
   const Icon = TOOL_ICONS[step.tool] ?? Code2;
   const done = step.output !== undefined;
   const failed = step.output?.is_error ?? false;

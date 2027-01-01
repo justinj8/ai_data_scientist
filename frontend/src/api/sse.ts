@@ -1,5 +1,5 @@
 import { getModelKey } from "./publicMode";
-import type { AgentEvent } from "./types";
+import type { AgentEvent, AskMode } from "./types";
 
 /** Incremental Server-Sent Events parser: feed it text chunks, it calls back once per complete frame. */
 export class SSEParser {
@@ -65,6 +65,7 @@ export async function streamAsk(
   signal: AbortSignal | undefined,
   onEvent: (e: AgentEvent) => void,
   idleMs: number = STREAM_IDLE_MS,
+  mode: AskMode = "ask",
 ): Promise<void> {
   // Our own controller, so the idle watchdog can end the request without it looking like the user's Stop.
   const local = new AbortController();
@@ -82,7 +83,7 @@ export async function streamAsk(
   };
   try {
     arm();
-    await readStream(workspaceId, question, model, local.signal, onEvent, arm);
+    await readStream(workspaceId, question, model, local.signal, onEvent, arm, mode);
   } catch (e) {
     if (idle && !signal?.aborted) throw new StreamIdleError();
     throw e;
@@ -99,6 +100,7 @@ async function readStream(
   signal: AbortSignal,
   onEvent: (e: AgentEvent) => void,
   alive: () => void,
+  mode: AskMode,
 ): Promise<void> {
   // The hosted demo asks with the visitor's own key, sent per request.
   const own = getModelKey();
@@ -109,7 +111,7 @@ async function readStream(
       Accept: "text/event-stream",
       ...(own && { "X-Model-Provider": own.provider, "X-Model-Key": own.key }),
     },
-    body: JSON.stringify({ question, model: model ?? null }),
+    body: JSON.stringify({ question, model: model ?? null, ...(mode === "investigate" && { mode }) }),
     signal,
   });
   if (!res.ok || !res.body) {

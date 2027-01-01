@@ -20,6 +20,8 @@ const turn = (steps: Turn["steps"]): Turn => ({
   startedAt: Date.now(),
   durationS: null,
   model: null,
+  mode: "ask",
+  investigation: null,
 });
 
 test("finished steps show their time; the running one spins; nothing else is pending", () => {

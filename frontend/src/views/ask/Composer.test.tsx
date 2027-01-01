@@ -75,3 +75,17 @@ test("the unsent draft survives the composer unmounting, and clears once sent", 
   expect(onSend).toHaveBeenCalledWith("Half a thought");
   expect(store.getWorkspace(WID).draft).toBe("");
 });
+
+test("Investigate sends the next question as an investigation, then switches itself off", async () => {
+  const onSend = vi.fn();
+  render(<Harness onSend={onSend} />);
+  const toggle = screen.getByRole("button", { name: "Investigate" });
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute("aria-pressed", "true");
+  expect(box()).toHaveAttribute("placeholder", expect.stringMatching(/why something changed/));
+  await user.type(box(), "Why did revenue fall?{Enter}");
+  expect(onSend).toHaveBeenCalledWith("Why did revenue fall?", "investigate");
+  expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await user.type(box(), "And orders?{Enter}");
+  expect(onSend).toHaveBeenLastCalledWith("And orders?");
+});

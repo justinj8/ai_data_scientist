@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -16,6 +17,7 @@ from adsci.agent.events import (
     AnswerStartEvent,
     DoneEvent,
     ErrorEvent,
+    Investigation,
     ModelEvent,
     NoteEvent,
     PlanEvent,
@@ -76,6 +78,7 @@ class StepRecord(BaseModel):
     source: str | None = None  # the data source a SQL step ran against
     blocks: list = []
     is_error: bool = False
+    hypothesis_id: str | None = None  # Investigate mode: the branch ("scope", "H1"..., "report") it belongs to
 
 
 class QuestionRecord(BaseModel):
@@ -86,6 +89,8 @@ class QuestionRecord(BaseModel):
     steps: list[StepRecord] = []
     answer: str = ""
     verification: VerificationResult | None = None
+    mode: Literal["ask", "investigate"] = "ask"
+    investigation: Investigation | None = None
 
 
 @dataclass
@@ -101,6 +106,10 @@ class _Run:
     error_counts: dict[tuple[str, str], int] = field(default_factory=dict)
     # Tool results and answers from earlier questions: numbers a follow-up may reuse.
     prior_evidence: list[str] = field(default_factory=list)
+    # Investigate mode: the branch this run's steps belong to, and the lock that keeps branches running at the
+    # same time from using the workspace's one kernel at once.
+    hypothesis_id: str | None = None
+    kernel_lock: asyncio.Lock | None = None
 
 
 def _add_usage(total: Usage, u: Usage) -> Usage:
@@ -193,6 +202,12 @@ class Orchestrator:
         session.model_id = model.id
         yield DoneEvent(question_id=qid, answer=run.answer, steps=run.steps)
 
+    def investigate(self, session, question: str, adapter: LLMAdapter, model: ModelInfo) -> AsyncIterator:
+        """Investigate mode: scope the change, test hypotheses in parallel branches, write a ranked, cited report."""
+        from adsci.agent.investigate import investigate
+
+        return investigate(self, session, question, adapter, model)
+
     async def _revise(self, run: _Run, first: VerificationResult, question: str, ctx: ToolContext,
                       adapter: LLMAdapter, model: ModelInfo, system: str, tools,
                       definitions: str = "") -> AsyncIterator:
@@ -272,9 +287,14 @@ class Orchestrator:
         pre_code, lang = ((args.get("query"), "sql") if c.name == "run_sql"
                           else (args.get("code"), "python") if c.name == "run_python" else (None, None))
         return StepStartEvent(step_id=f"{run.record.id}-{run.steps}", tool=c.name, purpose=args.get("purpose"),
-                              code=pre_code, language=lang, args=args)
+                              code=pre_code, language=lang, args=args, hypothesis_id=run.hypothesis_id)
 
-    async def _timed_execute(self, c: ToolCallPart, ctx: ToolContext) -> tuple[ToolOutput, float]:
+    async def _timed_execute(self, c: ToolCallPart, ctx: ToolContext, run: _Run) -> tuple[ToolOutput, float]:
+        if run.kernel_lock is not None and c.name not in PARALLEL_SAFE_TOOLS:
+            async with run.kernel_lock:  # timed from when the kernel is free, not while waiting for it
+                t0 = time.monotonic()
+                out = await self.registry.execute(c.name, c.arguments, ctx)
+                return out, round(time.monotonic() - t0, 3)
         t0 = time.monotonic()
         out = await self.registry.execute(c.name, c.arguments, ctx)
         return out, round(time.monotonic() - t0, 3)
@@ -288,9 +308,10 @@ class Orchestrator:
         run.record.steps.append(StepRecord(step_id=step_id, tool=c.name, purpose=args.get("purpose"),
                                            code=out.code, language=out.language,
                                            source=args.get("source") if c.name == "run_sql" else None,
-                                           blocks=[b.model_dump() for b in out.ui], is_error=out.is_error))
+                                           blocks=[b.model_dump() for b in out.ui], is_error=out.is_error,
+                                           hypothesis_id=run.hypothesis_id))
         event = StepOutputEvent(step_id=step_id, blocks=out.ui, is_error=out.is_error, duration_s=duration,
-                                code=out.code, language=out.language)
+                                code=out.code, language=out.language, hypothesis_id=run.hypothesis_id)
         return event, ToolResultPart(tool_call_id=c.id, content=out.summary, is_error=out.is_error)
 
     async def _loop(self, run: _Run, ctx: ToolContext, adapter: LLMAdapter, model: ModelInfo, system: str,
@@ -384,7 +405,7 @@ class Orchestrator:
                     start = self._start_step(run, c)
                     started.append((c, start))
                     yield start
-                done = await asyncio.gather(*(self._timed_execute(c, ctx) for c in runnable))
+                done = await asyncio.gather(*(self._timed_execute(c, ctx, run) for c in runnable))
                 for (c, start), (out, duration) in zip(started, done, strict=True):
                     event, result = self._finish_step(run, c, start.step_id, out, duration)
                     results.append(result)
@@ -393,7 +414,7 @@ class Orchestrator:
                 for c in runnable:
                     start = self._start_step(run, c)
                     yield start
-                    out, duration = await self._timed_execute(c, ctx)
+                    out, duration = await self._timed_execute(c, ctx, run)
                     event, result = self._finish_step(run, c, start.step_id, out, duration)
                     results.append(result)
                     yield event

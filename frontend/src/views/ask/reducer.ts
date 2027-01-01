@@ -1,4 +1,4 @@
-import type { AgentEvent, QuestionRecord, UIBlock, UserAction } from "../../api/types";
+import type { AgentEvent, AskMode, Investigation, QuestionRecord, UIBlock, UserAction } from "../../api/types";
 
 export type StepOutput = { blocks: UIBlock[]; is_error: boolean; duration_s: number };
 
@@ -11,6 +11,8 @@ export type Step = {
   output?: StepOutput;
   /** How many notes came before this step, so "How I got this" can interleave them in order. */
   notesBefore: number;
+  /** Investigate mode: the branch it ran in ("scope", "H1"…, "report"). */
+  hypothesis_id?: string | null;
 };
 
 export type Verification = NonNullable<QuestionRecord["verification"]>;
@@ -38,12 +40,15 @@ export type Turn = {
   startedAt: number;
   durationS: number | null;
   model: string | null;
+  /** "investigate": scoped, tested hypothesis by hypothesis, then answered with a ranked report. */
+  mode: AskMode;
+  investigation: Investigation | null;
 };
 
 export type ThreadState = { turns: Turn[] };
 
 export type ThreadAction =
-  | { type: "ask"; question: string; key?: string }
+  | { type: "ask"; question: string; key?: string; mode?: AskMode }
   /** `turn` binds the event to one turn's key; without it the event goes to the last turn. */
   | { type: "event"; event: AgentEvent; turn?: string }
   | { type: "stopped"; turn: string }
@@ -93,12 +98,15 @@ function fromRecord(r: QuestionRecord): Turn {
       language: st.language,
       output: { blocks: st.blocks, is_error: st.is_error, duration_s: 0 },
       notesBefore: 0,
+      hypothesis_id: st.hypothesis_id ?? null,
     })),
     verification: r.verification ?? null,
     error: null,
     startedAt: 0,
     durationS: null,
     model: r.model_id,
+    mode: r.mode ?? "ask",
+    investigation: r.investigation ?? null,
   };
 }
 
@@ -121,7 +129,15 @@ function applyEvent(t: Turn, e: AgentEvent): Turn {
         provisional: "",
         steps: [
           ...t.steps,
-          { step_id: e.step_id, tool: e.tool, purpose: e.purpose, code: e.code, language: e.language, notesBefore: t.notes.length },
+          {
+            step_id: e.step_id,
+            tool: e.tool,
+            purpose: e.purpose,
+            code: e.code,
+            language: e.language,
+            notesBefore: t.notes.length,
+            hypothesis_id: e.hypothesis_id ?? null,
+          },
         ],
       };
     case "step_output":
@@ -138,6 +154,16 @@ function applyEvent(t: Turn, e: AgentEvent): Turn {
             : st,
         ),
       };
+    case "investigation":
+      return { ...t, provisional: "", investigation: { finding: e.finding, hypotheses: e.hypotheses } };
+    case "hypothesis": {
+      const inv = t.investigation;
+      if (!inv) return t;
+      const h = e.hypothesis;
+      const known = inv.hypotheses.some((x) => x.id === h.id);
+      const hypotheses = known ? inv.hypotheses.map((x) => (x.id === h.id ? h : x)) : [...inv.hypotheses, h];
+      return { ...t, investigation: { ...inv, hypotheses } };
+    }
     case "answer_start":
       return { ...t, final: true };
     case "answer":
@@ -180,6 +206,8 @@ export function threadReducer(s: ThreadState, a: ThreadAction): ThreadState {
         startedAt: Date.now(),
         durationS: null,
         model: null,
+        mode: a.mode ?? "ask",
+        investigation: null,
       };
       return { turns: [...s.turns, turn] };
     }

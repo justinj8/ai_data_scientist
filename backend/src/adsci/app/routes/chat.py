@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
@@ -25,6 +25,8 @@ NOT_SAVED = "Your answer is shown but couldn't be saved. Ask again to keep it in
 class AskBody(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
     model: str | None = None  # "opus" | "sonnet" | "gpt" | "grok" | a model id; default: opus
+    # "investigate": scope the change, test several hypotheses in parallel and write a ranked, cited report.
+    mode: Literal["ask", "investigate"] = "ask"
 
 
 @router.post("/workspaces/{wid}/ask", dependencies=[Depends(owned_workspace), Depends(ask_limit)])
@@ -80,7 +82,8 @@ async def ask(request: Request, wid: str, body: AskBody) -> EventSourceResponse:
             except Exception as e:  # noqa: BLE001 - always end the stream with an event the UI understands
                 yield out(ErrorEvent(message=f"Could not start the model: {e}", user_action="retry"))
                 return
-            async for event in orchestrator.run(session, body.question, adapter, model):
+            runner = orchestrator.investigate if body.mode == "investigate" else orchestrator.run
+            async for event in runner(session, body.question, adapter, model):
                 if isinstance(event, DoneEvent):
                     # Saved before the client hears "done", so a finished question is never lost.
                     try:

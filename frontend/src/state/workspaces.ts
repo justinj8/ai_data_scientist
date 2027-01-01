@@ -1,5 +1,5 @@
 import { createContext, createElement, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { AgentEvent, QuestionRecord } from "../api/types";
+import type { AgentEvent, AskMode, QuestionRecord } from "../api/types";
 import { emptyThread, threadReducer, type ThreadState } from "../views/ask/reducer";
 
 export type View = "briefing" | "dashboard" | "ask" | "board" | "data" | "context";
@@ -30,7 +30,7 @@ export type WorkspaceAction =
   | { type: "view"; view: View }
   /** `turn` binds the event to the turn with that key (see the Ask stream); without it, the last turn. */
   | { type: "event"; event: AgentEvent; turn?: string }
-  | { type: "ask"; question: string; key?: string }
+  | { type: "ask"; question: string; key?: string; mode?: AskMode }
   | { type: "stopped"; turn: string }
   | { type: "hydrate"; questions: QuestionRecord[] }
   /** Saved answers that replace turns whose stream dropped (see the thread reducer); allowed mid-stream. */

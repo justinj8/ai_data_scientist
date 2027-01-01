@@ -1,6 +1,6 @@
 import { api } from "../../api/client";
 import { StreamIdleError, WorkspaceBusyError } from "../../api/sse";
-import type { AgentEvent } from "../../api/types";
+import type { AgentEvent, AskMode } from "../../api/types";
 import type { WorkspaceStore } from "../../state/workspaces";
 import { newTurnKey } from "./reducer";
 
@@ -60,7 +60,13 @@ export function loadHistory(store: WorkspaceStore, wid: string): Promise<boolean
  * captured up front, so switching workspaces or asking again never sends events to the wrong place; events
  * that arrive after Stop (or after the workspace is deleted) are dropped.
  */
-export async function runAsk(store: WorkspaceStore, wid: string, question: string, model: string | null): Promise<void> {
+export async function runAsk(
+  store: WorkspaceStore,
+  wid: string,
+  question: string,
+  model: string | null,
+  mode: AskMode = "ask",
+): Promise<void> {
   const text = question.trim();
   if (!text || store.getWorkspace(wid).streaming) return;
   const turn = newTurnKey();
@@ -73,7 +79,7 @@ export async function runAsk(store: WorkspaceStore, wid: string, question: strin
     if (!controller.signal.aborted && alive()) store.dispatch(wid, { type: "event", event, turn });
   };
 
-  store.dispatch(wid, { type: "ask", question: text, key: turn });
+  store.dispatch(wid, { type: "ask", question: text, key: turn, ...(mode === "investigate" && { mode }) });
   store.dispatch(wid, { type: "stream", controller });
   // Stop frees the composer at once instead of waiting for the request to unwind.
   controller.signal.addEventListener("abort", () => {
@@ -111,7 +117,9 @@ export async function runAsk(store: WorkspaceStore, wid: string, question: strin
   /** Waits out a 409 (see `recover`), then asks once more. */
   const ask = async (): Promise<void> => {
     try {
-      await api.streamAsk(wid, text, model, controller.signal, send);
+      await (mode === "investigate"
+        ? api.streamAsk(wid, text, model, controller.signal, send, undefined, mode)
+        : api.streamAsk(wid, text, model, controller.signal, send));
     } catch (e) {
       if (!(e instanceof WorkspaceBusyError)) throw e;
       const until = Date.now() + BUSY_WAIT_MS;
@@ -123,7 +131,9 @@ export async function runAsk(store: WorkspaceStore, wid: string, question: strin
         if (r && !r.busy) break;
         if (Date.now() >= until) throw e;
       }
-      await api.streamAsk(wid, text, model, controller.signal, send);
+      await (mode === "investigate"
+        ? api.streamAsk(wid, text, model, controller.signal, send, undefined, mode)
+        : api.streamAsk(wid, text, model, controller.signal, send));
     }
   };
 

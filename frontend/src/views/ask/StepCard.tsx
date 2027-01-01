@@ -13,9 +13,23 @@ import { preloadable } from "../../ui/preloadable";
 const BlockView = preloadable(() => import("../../components/BlockView").then((m) => ({ default: m.BlockView })));
 
 /** One step in "How I got this": a row that opens to its SQL or Python and its output. */
-export function StepCard({ step, index }: { step: Step; index: number }) {
+export function StepCard({
+  step,
+  index,
+  label,
+  initiallyOpen = false,
+  anchorId,
+}: {
+  step: Step;
+  index: number;
+  /** Shown in place of the index: an Investigate citation label such as "H2.3". */
+  label?: string;
+  initiallyOpen?: boolean;
+  /** The row's element id, so a citation can scroll to it. */
+  anchorId?: string;
+}) {
   useEffect(() => BlockView.preload(), []); // so opening a step shows its tables at once
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const id = useId();
   const { transition } = useReducedMotionSafe();
   const running = !step.output;
@@ -27,7 +41,7 @@ export function StepCard({ step, index }: { step: Step; index: number }) {
   const seconds = step.output && step.output.duration_s > 0 ? `${step.output.duration_s.toFixed(1)}s` : null;
 
   return (
-    <li>
+    <li id={anchorId} className="scroll-mt-24">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -36,8 +50,10 @@ export function StepCard({ step, index }: { step: Step; index: number }) {
         aria-controls={hasDetail ? id : undefined}
         className="flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors duration-150 hover:bg-fill disabled:cursor-default disabled:hover:bg-transparent"
       >
-        <span className="flex w-4 shrink-0 justify-end text-[12px] leading-4 text-tertiary tabular-nums">
-          {failed ? <AlertTriangle size={13} strokeWidth={1.75} className="text-orange" aria-label="Failed" /> : index}
+        <span
+          className={`flex shrink-0 justify-end text-[12px] leading-4 text-tertiary tabular-nums ${label ? "w-8" : "w-4"}`}
+        >
+          {failed ? <AlertTriangle size={13} strokeWidth={1.75} className="text-orange" aria-label="Failed" /> : (label ?? index)}
         </span>
         <span className="min-w-0 flex-1 truncate text-[14px] leading-[19px] text-label">{title}</span>
         {step.purpose && <span className="hidden shrink-0 text-[12px] leading-4 text-tertiary sm:inline">{tool}</span>}
