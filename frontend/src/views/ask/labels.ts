@@ -10,6 +10,9 @@ export const TOOL_LABELS: Record<string, string> = {
   forecast: "Forecast",
   detect_anomalies: "Anomaly check",
   segment: "Segmentation",
+  diff_in_diff: "Difference in differences",
+  propensity_weighting: "Propensity weighting",
+  interrupted_time_series: "Interrupted time series",
 };
 
 /** Suggested first questions, based on what's loaded. */
