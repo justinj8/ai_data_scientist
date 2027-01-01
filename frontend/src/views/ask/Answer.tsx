@@ -1,13 +1,15 @@
 import { ImageDown } from "lucide-react";
-import { Suspense, useRef } from "react";
+import { Suspense, useCallback, useRef, useState } from "react";
 import type { ChartBlock } from "../../api/types";
-import { Markdown } from "../../components/Markdown";
+import { linkCitations, Markdown } from "../../components/Markdown";
 import { fileStem } from "../../components/csv";
 import { IconButton } from "../../ui/IconButton";
 import { Shimmer } from "../../ui/Shimmer";
 import { FollowUps } from "./FollowUps";
 import { splitFollowUps, splitHeadline } from "./headline";
+import { formatDuration } from "./headline";
 import { HowIGotThis } from "./HowIGotThis";
+import { InvestigationEvidence, type Focus } from "./Investigation";
 import type { Step, Turn } from "./reducer";
 import { VerificationBadge } from "./VerificationBadge";
 import { Chart as PlotlyChart } from "../../components/lazyChart";
@@ -45,8 +47,11 @@ export function Answer({
   busy: boolean;
   onAsk: (question: string) => void;
 }) {
+  const investigated = turn.mode === "investigate" && turn.investigation !== null;
   const { headline, body } = splitHeadline(text);
   const { body: main, followUps } = splitFollowUps(body);
+  const [focus, setFocus] = useState<Focus>(null);
+  const onCite = useCallback((label: string) => setFocus((f) => ({ label, n: (f?.n ?? 0) + 1 })), []);
   const chart = firstChart(turn.steps);
   const settled = turn.status !== "running";
   const figureRef = useRef<HTMLElement>(null);
@@ -65,7 +70,7 @@ export function Answer({
       )}
       {main && (
         <div className="text-[15px] leading-[22px] text-label [&_.prose-answer>:first-child]:mt-0">
-          <Markdown text={main} />
+          {investigated ? <Markdown text={linkCitations(main)} onCite={onCite} /> : <Markdown text={main} />}
         </div>
       )}
       {chart && (
@@ -86,10 +91,20 @@ export function Answer({
           {chart.title && <figcaption className="sr-only">{chart.title}</figcaption>}
         </figure>
       )}
-      <HowIGotThis
-        turn={turn}
-        trailing={<VerificationBadge v={turn.verification} checking={!settled && turn.answer !== null} />}
-      />
+      {investigated ? (
+        <>
+          <InvestigationEvidence turn={turn} focus={focus} />
+          <div className="mt-3 flex flex-wrap items-center gap-y-2">
+            <span className="text-[13px] leading-[18px] text-tertiary tabular-nums">{investigationLabel(turn)}</span>
+            <VerificationBadge v={turn.verification} checking={!settled && turn.answer !== null} />
+          </div>
+        </>
+      ) : (
+        <HowIGotThis
+          turn={turn}
+          trailing={<VerificationBadge v={turn.verification} checking={!settled && turn.answer !== null} />}
+        />
+      )}
       {settled && turn.answer !== null && (
         <FollowUps
           wid={wid}
@@ -103,4 +118,12 @@ export function Answer({
       )}
     </div>
   );
+}
+
+/** "Investigated · 4 hypotheses · 17 steps · 1m 12s" */
+function investigationLabel(turn: Turn): string {
+  const n = turn.investigation?.hypotheses.length ?? 0;
+  const parts = ["Investigated", `${n} ${n === 1 ? "hypothesis" : "hypotheses"}`, `${turn.steps.length} ${turn.steps.length === 1 ? "step" : "steps"}`];
+  if (turn.durationS !== null) parts.push(formatDuration(turn.durationS));
+  return parts.join(" · ");
 }

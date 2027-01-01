@@ -72,6 +72,13 @@ code so you can verify it.
   assumption it rests on, and the reviewer flags causal language that isn't backed by one of these designs or
   that ignores a failed check. On the sample data, propensity weighting puts the promo uplift on order revenue at
   7.0% (95% CI 5.6% to 8.5%, after adjusting for region, category and channel), close to the 7.6% planted in it.
+- **Investigate mode:** switch on *Investigate* in the composer and ask "why did churn rise?". The agent first
+  pins down what changed (how much, when, where), writes three to five testable hypotheses, then tests each one
+  in its own branch (up to three at a time, each with its own step budget, about 35 steps in all instead of
+  12). Each branch ends with a verdict (supported, partly, ruled out or unclear), a confidence and the effect's
+  size. The report ranks the causes, lists what was ruled out and cites the step behind each claim (`[H2.3]`
+  opens hypothesis 2's third step). It is verified like any answer, against every result of the investigation.
+  Limits are in `ADSCI_INVESTIGATE_*` settings.
 - **Verified answers:** every number in an answer must appear in a tool result (at the precision shown), and a
   reviewer pass checks for causal over-reach, ignored assumptions and small samples. Problems trigger one revision;
   the answer is stamped *Verified* or *Needs review*.

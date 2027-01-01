@@ -43,6 +43,7 @@ class StepStartEvent(BaseModel):
     code: str | None = None
     language: Literal["sql", "python"] | None = None
     args: dict
+    hypothesis_id: str | None = None
 
 
 class StepOutputEvent(BaseModel):
@@ -53,6 +54,43 @@ class StepOutputEvent(BaseModel):
     duration_s: float
     code: str | None = None
     language: Literal["sql", "python"] | None = None
+    hypothesis_id: str | None = None
+
+
+class Hypothesis(BaseModel):
+    """One possible explanation an investigation tests, and (once tested) what the evidence said."""
+
+    id: str  # "H1", "H2"...
+    title: str
+    why: str = ""  # why it is plausible
+    test: str = ""  # how it will be checked
+    status: Literal["pending", "running", "done", "failed"] = "pending"
+    verdict: Literal["supported", "partly", "rejected", "inconclusive"] | None = None
+    confidence: Literal["high", "medium", "low"] | None = None
+    impact: str = ""  # its size, in words: "explains about 60% of the rise"
+    summary: str = ""  # the finding in two or three sentences, with its key numbers
+    detail: str = ""  # the branch's full write-up
+    error: str | None = None
+
+
+class Investigation(BaseModel):
+    finding: str = ""  # what changed, established before the hypotheses were written
+    hypotheses: list[Hypothesis] = []
+
+
+class InvestigationEvent(BaseModel):
+    """Investigate mode: the change was scoped and these hypotheses will be tested."""
+
+    type: Literal["investigation"] = "investigation"
+    finding: str
+    hypotheses: list[Hypothesis]
+
+
+class HypothesisEvent(BaseModel):
+    """Investigate mode: one hypothesis started, finished or failed (the whole, updated hypothesis)."""
+
+    type: Literal["hypothesis"] = "hypothesis"
+    hypothesis: Hypothesis
 
 
 class AnswerStartEvent(BaseModel):
@@ -96,7 +134,7 @@ class ErrorEvent(BaseModel):
 
 AgentEvent = Annotated[
     ModelEvent | TextDeltaEvent | PlanEvent | NoteEvent | StepStartEvent | StepOutputEvent | AnswerStartEvent
-    | AnswerEvent
+    | AnswerEvent | InvestigationEvent | HypothesisEvent
     | VerificationEvent | UsageEvent | DoneEvent | ErrorEvent,
     Field(discriminator="type"),
 ]

@@ -90,6 +90,7 @@ export type AgentEvent =
       code?: string | null;
       language?: "sql" | "python" | null;
       args: Record<string, unknown>;
+      hypothesis_id?: string | null;
     }
   | {
       type: "step_output";
@@ -100,6 +101,8 @@ export type AgentEvent =
       code?: string | null;
       language?: "sql" | "python" | null;
     }
+  | { type: "investigation"; finding: string; hypotheses: Hypothesis[] }
+  | { type: "hypothesis"; hypothesis: Hypothesis }
   | { type: "answer_start" }
   | { type: "answer"; text: string; revised: boolean }
   | { type: "verification"; status: "verified" | "warnings"; ungrounded: string[]; issues: string[]; notes: string[] }
@@ -137,7 +140,27 @@ export type StepRecord = {
   language?: string | null;
   blocks: UIBlock[];
   is_error: boolean;
+  /** Investigate mode: "scope", "H1"…, or "report". */
+  hypothesis_id?: string | null;
 };
+
+export type AskMode = "ask" | "investigate";
+export type Verdict = "supported" | "partly" | "rejected" | "inconclusive";
+/** Investigate mode: one explanation that was tested, and what the evidence said. */
+export type Hypothesis = {
+  id: string;
+  title: string;
+  why: string;
+  test: string;
+  status: "pending" | "running" | "done" | "failed";
+  verdict?: Verdict | null;
+  confidence?: "high" | "medium" | "low" | null;
+  impact: string;
+  summary: string;
+  detail: string;
+  error?: string | null;
+};
+export type Investigation = { finding: string; hypotheses: Hypothesis[] };
 export type QuestionRecord = {
   id: string;
   question: string;
@@ -146,6 +169,8 @@ export type QuestionRecord = {
   steps: StepRecord[];
   answer: string;
   verification?: { status: "verified" | "warnings"; ungrounded: string[]; issues: string[]; notes: string[] } | null;
+  mode?: AskMode;
+  investigation?: Investigation | null;
 };
 
 export type Workspace = {

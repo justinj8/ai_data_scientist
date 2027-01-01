@@ -12,6 +12,13 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
     max_agent_steps: int = 12
+    # Investigate mode ("why did churn rise?"): a few steps to scope the change, then up to this many hypotheses,
+    # each tested in its own branch with its own step budget, a few at a time, then a ranked report.
+    investigate_scope_steps: int = 4
+    investigate_max_hypotheses: int = 5
+    investigate_steps_per_hypothesis: int = 6
+    investigate_parallel: int = 3
+    investigate_report_steps: int = 2
     history_char_budget: int = 600_000
     verifier_critic: bool = True
     kernel_timeout_s: int = 60

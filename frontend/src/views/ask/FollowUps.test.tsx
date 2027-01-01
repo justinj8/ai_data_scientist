@@ -19,6 +19,7 @@ const EMPTY: WorkspaceContext = { about: "", rules: [], metrics: [], columns: []
 const turn = (id: string): Turn => ({
   key: "k", id, question: "Revenue by region?", status: "done", provisional: "", final: true, answer: "West led.",
   revised: false, plan: null, notes: [], steps: [], verification: null, error: null, startedAt: 0, durationS: 1, model: "m",
+  mode: "ask", investigation: null,
 });
 
 function renderIt(id: string) {

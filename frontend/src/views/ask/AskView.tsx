@@ -10,9 +10,11 @@ import { useReducedMotionSafe } from "../../ui/motion";
 import { Answer } from "./Answer";
 import { Composer } from "./Composer";
 import { starterQuestions } from "./labels";
+import { InvestigationLive } from "./Investigation";
 import { LiveSteps } from "./LiveSteps";
 import { PILL } from "./pill";
 import { emptyThread, type Turn } from "./reducer";
+import type { AskMode } from "../../api/types";
 import { loadHistory, runAsk, stopAsk } from "./stream";
 import { preloadChartsWhenIdle } from "../../components/lazyChart";
 
@@ -49,8 +51,8 @@ export default function AskView({ wid, openSettings }: ViewProps) {
 
   // Stable callbacks, so finished turns (memoized) don't re-render on every streamed token.
   const ask = useCallback(
-    (question: string) => {
-      void runAsk(store, wid, question, model).finally(() => qc.invalidateQueries({ queryKey: ["models"] }));
+    (question: string, mode: AskMode = "ask") => {
+      void runAsk(store, wid, question, model, mode).finally(() => qc.invalidateQueries({ queryKey: ["models"] }));
     },
     [store, wid, model, qc],
   );
@@ -126,11 +128,12 @@ const TurnView = memo(function TurnView({
   wid: string;
   turn: Turn;
   busy: boolean;
-  onAsk: (question: string) => void;
+  onAsk: (question: string, mode?: AskMode) => void;
   openSettings: () => void;
 }) {
   const live = turn.status === "running";
   const streaming = live && !turn.final && turn.provisional !== "";
+  const Progress = turn.mode === "investigate" ? InvestigationLive : LiveSteps;
   const answerText = turn.final && turn.provisional ? turn.provisional : turn.answer;
 
   return (
@@ -147,7 +150,7 @@ const TurnView = memo(function TurnView({
       <div className="glass mt-[14px] rounded-[var(--r-pane)] px-6 pt-5 pb-5 max-[560px]:px-4" aria-busy={live}>
         {streaming ? (
           <>
-            <LiveSteps turn={turn} />
+            <Progress turn={turn} />
             <p className="mt-4 text-[15px] leading-[22px] break-words whitespace-pre-wrap text-secondary">
               {turn.provisional.length > LIVE_TAIL ? `…${turn.provisional.slice(-LIVE_TAIL)}` : turn.provisional}
               <span
@@ -160,7 +163,7 @@ const TurnView = memo(function TurnView({
         ) : answerText !== null ? (
           <Answer wid={wid} turn={turn} text={answerText} busy={busy} onAsk={onAsk} />
         ) : live ? (
-          <LiveSteps turn={turn} />
+          <Progress turn={turn} />
         ) : (
           turn.status === "done" && <p className="text-[15px] text-secondary">No answer was saved for this question.</p>
         )}
@@ -175,7 +178,7 @@ const TurnView = memo(function TurnView({
                 </button>
               )}
               {(turn.error.action === "retry" || turn.error.action === "switch_model") && (
-                <button type="button" onClick={() => onAsk(turn.question)} disabled={busy} className="text-accent hover:underline disabled:opacity-40">
+                <button type="button" onClick={() => onAsk(turn.question, turn.mode)} disabled={busy} className="text-accent hover:underline disabled:opacity-40">
                   Try again
                 </button>
               )}
@@ -185,7 +188,7 @@ const TurnView = memo(function TurnView({
         {turn.status === "stopped" && (
           <p className="mt-3 flex items-center gap-3 text-[13px] leading-[18px] text-tertiary">
             <span>Stopped.</span>
-            <button type="button" onClick={() => onAsk(turn.question)} disabled={busy} className="font-medium text-accent hover:underline disabled:opacity-40">
+            <button type="button" onClick={() => onAsk(turn.question, turn.mode)} disabled={busy} className="font-medium text-accent hover:underline disabled:opacity-40">
               Ask again
             </button>
           </p>

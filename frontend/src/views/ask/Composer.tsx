@@ -1,4 +1,5 @@
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp, Microscope, Square } from "lucide-react";
+import type { AskMode } from "../../api/types";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useWorkspaceStore, useWorkspaceStoreApi } from "../../state/workspaces";
 import { Button } from "../../ui/Button";
@@ -13,6 +14,9 @@ const ROUND_BUTTON =
  * runs (Escape stops it too). ArrowUp in an empty composer brings back the last question asked. It focuses
  * when the view opens, takes a draft handed over in the store's `prefill`, and keeps its unsent text in the
  * store's `draft`, so the text is still there after switching views. Mount it with `key={wid}`.
+ *
+ * The Investigate switch sends the next question as an investigation (hypotheses tested one by one, then a
+ * ranked, cited report). It turns itself off after sending: an investigation takes minutes and many model turns.
  */
 export function Composer({
   wid,
@@ -29,7 +33,7 @@ export function Composer({
   /** False while the model for sending is still loading; a queued question waits for it. */
   ready?: boolean;
   placeholder: string;
-  onSend: (question: string) => void;
+  onSend: (question: string, mode?: AskMode) => void;
   onStop: () => void;
   /** The public demo, before the visitor has added their own key: Ask can't run yet. */
   needsKey?: boolean;
@@ -40,6 +44,7 @@ export function Composer({
   const [draft, setDraft] = useState(() => store.getWorkspace(wid).draft);
   const input = useRef<HTMLTextAreaElement>(null);
   const id = useId();
+  const [investigate, setInvestigate] = useState(false);
 
   useEffect(() => {
     input.current?.focus();
@@ -92,8 +97,10 @@ export function Composer({
   const send = () => {
     const text = draft.trim();
     if (!text || running) return;
-    onSend(text);
+    if (investigate) onSend(text, "investigate");
+    else onSend(text);
     setDraft("");
+    setInvestigate(false);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -143,10 +150,30 @@ export function Composer({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder={placeholder}
+            placeholder={investigate ? "Ask why something changed, e.g. why did revenue fall in March?" : placeholder}
             className="min-h-8 flex-1 resize-none bg-transparent py-[5px] text-[15px] leading-[22px] text-label placeholder:text-tertiary focus:outline-none focus-visible:outline-none"
           />
         </>
+      )}
+      {!needsKey && (
+        <button
+          type="button"
+          onClick={() => {
+            setInvestigate((v) => !v);
+            input.current?.focus();
+          }}
+          aria-pressed={investigate}
+          disabled={running}
+          title="Investigate: test several explanations in parallel and get a ranked report that cites its evidence"
+          className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] leading-[18px] font-medium transition-colors duration-150 disabled:opacity-30 ${
+            investigate
+              ? "bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-accent"
+              : "text-secondary hover:bg-fill hover:text-label"
+          }`}
+        >
+          <Microscope size={15} strokeWidth={1.75} aria-hidden="true" />
+          <span className="max-[420px]:sr-only">Investigate</span>
+        </button>
       )}
       {needsKey ? null : running ? (
         <button type="button" onClick={onStop} aria-label="Stop" className={ROUND_BUTTON}>
