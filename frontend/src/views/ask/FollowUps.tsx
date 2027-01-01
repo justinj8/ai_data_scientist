@@ -1,5 +1,5 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Pencil, Pin, RotateCcw } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { BadgeCheck, Check, Copy, Pencil, Pin, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api } from "../../api/client";
@@ -22,7 +22,8 @@ function insightFor(turn: Turn, headline: string | null, chart: ChartBlock | nul
   };
 }
 
-/** Suggested follow-up questions as pills, plus "Pin to Board", "Copy", "Ask again" and "Edit question". */
+/** Suggested follow-up questions as pills, plus "Pin to Board", "Mark verified", "Copy", "Ask again" and
+ *  "Edit question". */
 export function FollowUps({
   wid,
   turn,
@@ -58,6 +59,26 @@ export function FollowUps({
     store.dispatch(wid, { type: "prefill", text: turn.question });
   };
 
+  // "Mark verified" saves the answer, with its queries, to the workspace's business context.
+  const saved = !turn.id.startsWith("local-");
+  const context = useQuery({ queryKey: ["context", wid], queryFn: () => api.getContext(wid), enabled: saved });
+  const verifiedId = context.data?.verified.find((v) => v.question_id === turn.id)?.id ?? null;
+  const verify = useMutation({
+    mutationFn: () => (verifiedId ? api.removeVerified(wid, verifiedId) : api.verifyAnswer(wid, turn.id)),
+    onSuccess: (ctx) => {
+      qc.setQueryData(["context", wid], ctx);
+      if (verifiedId) {
+        toast("No longer a verified answer");
+        return;
+      }
+      toast("Marked as a verified answer", {
+        description: "Apollo will reuse its method for similar questions.",
+        action: { label: "Open Context", onClick: () => store.dispatch(wid, { type: "view", view: "context" }) },
+      });
+    },
+    onError: (e) => toast.error(`Couldn't update the verified answer. ${e.message}`),
+  });
+
   const pin = useMutation({
     mutationFn: () => api.createInsight(wid, insightFor(turn, headline, chart)),
     onSuccess: (insight) => {
@@ -92,6 +113,19 @@ export function FollowUps({
         {pinned ? <Check {...ICON} aria-hidden="true" /> : <Pin {...ICON} aria-hidden="true" />}
         {pinned ? "Pinned" : pin.isPending ? "Pinning…" : "Pin to Board"}
       </button>
+      {saved && (
+        <button
+          type="button"
+          onClick={() => verify.mutate()}
+          disabled={verify.isPending || context.isPending}
+          aria-pressed={verifiedId !== null}
+          title={verifiedId ? "Remove from verified answers" : "Save this answer and its queries as a verified answer"}
+          className={PILL}
+        >
+          <BadgeCheck {...ICON} aria-hidden="true" className={verifiedId ? "text-green" : undefined} />
+          {verifiedId ? "Verified" : "Mark verified"}
+        </button>
+      )}
       <button type="button" onClick={() => void copy()} className={PILL}>
         {copied ? <Check {...ICON} aria-hidden="true" /> : <Copy {...ICON} aria-hidden="true" />}
         {copied ? "Copied" : "Copy"}

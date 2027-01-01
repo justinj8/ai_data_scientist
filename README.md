@@ -34,8 +34,15 @@ code so you can verify it.
   | `plan_experiment` | Sizing a test before it runs | Sample size per variant and run time for a target lift, power and alpha, Bonferroni for several arms |
   | `cohort_retention` | Retention by signup cohort | Cohort matrix and retention curves |
   | `what_if` | Scenario on a fitted model | Reports a model prediction, not a causal estimate |
-  | `run_sql`, `run_python`, `create_chart` | Anything else | Read-only SQL guard; a stateful Jupyter kernel |
+  | `search_context` | Look up the business context | Metric definitions and their SQL, rules, column notes, verified answers and their queries; numbers in a verified answer never count as evidence for a new one |
+| `run_sql`, `run_python`, `create_chart` | Anything else | Read-only SQL guard; a stateful Jupyter kernel |
 
+- **Business context:** tell Apollo what your data means on the **Context** page: a few lines about the business,
+  rules every answer must respect, metric definitions (with optional SQL), and notes on columns. **Draft from data**
+  fills empty column notes with types, ranges and common values for you to correct. In Ask, **Mark verified** keeps an
+  answer and the queries behind it. The agent follows the context in every answer, reuses a verified answer's method
+  for similar questions (running its queries again on today's data), and the reviewer flags an answer that computes
+  a defined metric some other way. See [Business context](#business-context).
 - **Combine data:** join, stack or summarize tables from any mix of sources (a database table and an uploaded
   sheet, say) into one saved dataset. It shows up under Data like any other table and works in the briefing, Ask,
   the Board, the inspector, the palette and notebook exports. See [Combine data](#combine-data).
@@ -129,6 +136,25 @@ flowchart LR
   have side effects (`OPENQUERY`, `EXTERNAL_QUERY`, `query_to_xml`, `SYSTEM$…`, `pg_terminate_backend`, …), but
   a parser can't know every vendor function. A read-only login is the real guarantee, especially on SQL Server,
   which has no read-only session mode.
+
+## Business context
+
+Each workspace has a Context page (⌘6). Everything on it is saved as you type and copied with the workspace.
+
+- **About the business** and **Rules** go into the agent's instructions word for word.
+- **Metrics** have a name, a definition, an optional unit and optional SQL with the source it runs on. When a
+  question uses a metric, the agent computes it as defined and names the definition in its answer. The reviewer
+  sees the definitions too, so an answer that computes the metric another way is sent back for one revision.
+- **Columns** hold a note per column. **Draft from data** describes each empty column from up to 50,000 rows (an
+  identifier, a date range, a number range with its median, a category's common values) and never overwrites a
+  note you wrote.
+- **Verified answers** come from Ask: **Mark verified** on an answer keeps the question, the answer and the SQL and
+  Python steps that worked. The agent sees the list of verified questions and fetches one with `search_context`
+  when a question resembles it. It re-runs the queries rather than repeating old numbers: a number that appears
+  only in a verified answer is not accepted as evidence for a new answer.
+
+The context is kept within about 8,000 characters of the prompt. Beyond that, the agent finds the rest with
+`search_context`.
 
 ## Combine data
 

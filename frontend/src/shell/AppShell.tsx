@@ -92,7 +92,7 @@ export function AppShell({ views = DEFAULT_VIEWS }: { views?: ViewComponents }) 
     return () => cancel(id);
   }, [views]);
 
-  // ⌘1–⌘5 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field;
+  // ⌘1–⌘6 (Ctrl on other platforms) switch views. ⌘K opens the palette from anywhere, even a text field;
   // ? shows the shortcuts, except while typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

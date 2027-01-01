@@ -77,6 +77,7 @@ class ToolOutput(BaseModel):
     language: Literal["sql", "python"] | None = None
     is_error: bool = False
     data: dict[str, Any] | None = None  # structured results, used for numeric grounding
+    grounds: bool = True  # False: the reviewer reads it, but its numbers don't count as evidence (stored context)
 
 
 # ---------------------------------------------------------------- helpers

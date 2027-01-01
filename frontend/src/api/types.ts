@@ -409,3 +409,28 @@ export type Dashboard =
       pivot: DashPivot | null;
       quality: DashQuality;
     };
+
+// business context
+export type MetricDef = {
+  id?: string;
+  name: string;
+  definition: string;
+  sql?: string | null;
+  source?: string | null;
+  unit?: string | null;
+};
+export type ColumnNote = { source: string; table: string; column: string; description: string };
+export type VerifiedQuery = { source?: string | null; sql: string; language?: "sql" | "python" };
+export type VerifiedAnswer = {
+  id: string;
+  question: string;
+  answer: string;
+  queries: VerifiedQuery[];
+  question_id?: string | null;
+  model_id?: string | null;
+  created_at: string;
+};
+/** The parts of the business context the user edits on the Context page. */
+export type ContextEdit = { about: string; rules: string[]; metrics: MetricDef[]; columns: ColumnNote[] };
+export type WorkspaceContext = ContextEdit & { verified: VerifiedAnswer[]; updated_at?: string | null };
+export type ColumnDraft = { source: string; table: string; columns: Record<string, string>; sampled: boolean };
